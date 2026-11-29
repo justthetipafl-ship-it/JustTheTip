@@ -3125,11 +3125,44 @@ function buildIndexes(key){
   (od.matchOdds || []).forEach(function(m){
     if (m && m.home && m.away) ix.matchOddsIdx[m.home+'|'+m.away] = m;
   });
-  ix.nextOpp = {};
-  (asArray(d.fixture) || []).forEach(function(g){
+  /* nextOpp is no longer built here. It was filled by walking the whole fixture and letting each
+     game overwrite the one before, so what it held for every team was its LAST opponent of the
+     season, not its next - see nextOppFor() below, which answers from the clock instead. */
+}
+
+/* WHO A TEAM PLAYS NEXT. The fixture files for the NBA, NHL and NBL hold the whole season, and
+   the map this replaces kept whichever game came last in the file: on 29 November it had Houston
+   "next" playing Minnesota, their final game in April, on a night they were at home to
+   Philadelphia. Check My Bet printed that opponent, and worse, fed it to the model and the DvP
+   rank - so the read was for the wrong defence. Sports whose file is one round (NFL, EPL) only
+   looked right because their last game and their next are in the same week.
+
+   Next means the earliest game that has not finished: started less than NEXT_GRACE ago, or not
+   yet started. Asked from the clock every time rather than stored at load, so a page left open
+   past a tip-off moves on to the following game by itself. A fixture with no times falls back
+   to file order, first game first. */
+var NEXT_GRACE = 4 * 3600 * 1000;       // a game in progress is still "the" game
+function nextGameFor(key, team, now){
+  var S = state.sports[key]; if (!S || !team) return null;
+  var want = normTeam(team), t = now != null ? now : Date.now();
+  var best = null, bestMs = null, firstUntimed = null, latest = null, latestMs = null;
+  (asArray(S.data.fixture) || []).forEach(function(g){
     if (!g || !g.home || !g.away) return;
-    ix.nextOpp[g.home] = g.away; ix.nextOpp[g.away] = g.home;
+    if (normTeam(g.home) !== want && normTeam(g.away) !== want) return;
+    var st = gameStart(g);
+    if (st.ms == null){ if (!firstUntimed) firstUntimed = g; return; }
+    if (latestMs == null || st.ms > latestMs){ latest = g; latestMs = st.ms; }
+    // a date with no time could be any hour of that day, anywhere - it is not over until the
+    // whole day and a bit has gone
+    if (st.ms + (st.hasTime ? NEXT_GRACE : 36 * 3600 * 1000) < t) return;   // over
+    if (bestMs == null || st.ms < bestMs){ best = g; bestMs = st.ms; }
   });
+  // nothing still to come: an untimed fixture if there is one, else the most recent game on file
+  return best || firstUntimed || latest;
+}
+function nextOppFor(key, team, now){
+  var g = nextGameFor(key, team, now); if (!g) return null;
+  return normTeam(g.home) === normTeam(team) ? g.away : g.home;
 }
 
 /* ---- fixture helpers ---------------------------------------------------- */
@@ -10913,7 +10946,7 @@ function ppOpponent(key, name){
     if (normTeam(f.g.home) === normTeam(team)) return f.g.away;
     if (normTeam(f.g.away) === normTeam(team)) return f.g.home;
   }
-  return team ? (S.idx.nextOpp || {})[team] : null;
+  return team ? nextOppFor(key, team) : null;
 }
 
 /* Player modal: prop calculator, ported from the AFL tool. Dial any line on any market, see the
@@ -14404,13 +14437,9 @@ function trendRows(key, mkt){
 function oppForPlayer(key, name){
   var S = state.sports[key], p = (S.idx.byName || {})[name];
   if (!p || !p.team) return null;
-  var found = null;
-  (asArray(S.data.fixture) || []).some(function(g){
-    if (normTeam(g.home) === normTeam(p.team)){ found = g.away; return true; }
-    if (normTeam(g.away) === normTeam(p.team)){ found = g.home; return true; }
-    return false;
-  });
-  return found;
+  // the same answer ppOpponent gives - this took the first game in the file, which is the next
+  // one only while the build keeps pruning finished games off the top
+  return nextOppFor(key, p.team);
 }
 function trCell(v, n){
   if (v == null) return '<td class="tr-na">\u2014</td>';
@@ -27254,6 +27283,9 @@ window.LAB = {
   ptName: function(n){ state.view.ptName = n; cardRender('score'); },
   ddName: function(n){ state.view.ddName = n; cardRender('score'); },
   skName: function(n){ state.view.skName = n; cardRender('score'); },
+  nextOppProbe: function(key, team, now){ return nextOppFor(key, team, now); },
+  nextGameProbe: function(key, team, now){ return nextGameFor(key, team, now); },
+  ppOppProbe: function(key, name){ return ppOpponent(key, name); },
   nbPick: function(n){ state.view.nbSel = (state.view.nbSel === n ? null : n); cardRender('score'); },
   boardProbe: function(key, g, src){ return nbaBoard(key, g, src); },
   boardRowsProbe: function(key, g, src){ return nbBoardRows(key, g, src); },

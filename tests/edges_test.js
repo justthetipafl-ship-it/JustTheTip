@@ -64,7 +64,12 @@ const text = (h) => String(h || '').replace(/<img(?:[^>"]|"[^"]*")*>/g, '').repl
   ok('its gap is measured against the league (' + rim.gap.toFixed(2) + ')',
      Math.abs(rim.gap - (rim.allowed - zf.league.rim.pct) * 100) < 1e-9);
   const softer = Object.values(zf.defence).filter((d) => d.rim.pct > rim.allowed).length;
-  ok('rank 1 allows the most (' + rim.rank.rank + ' of ' + rim.rank.of + ')', rim.rank.rank === softer + 1);
+  /* Two defences can allow exactly the same percentage (the file rounds to three places), and
+     which of a tied pair is listed first is arbitrary - so the rank is right anywhere inside
+     the tie. This failed on a day two teams were level, on a page that was fine. */
+  const level = Object.values(zf.defence).filter((d) => d.rim.pct === rim.allowed).length;
+  ok('rank 1 allows the most (' + rim.rank.rank + ' of ' + rim.rank.of + ')',
+     rim.rank.rank >= softer + 1 && rim.rank.rank <= softer + level);
   ok('leans are ordered by how much of the offence they touch',
      R.edges.every((r, i) => !i || R.edges[i - 1].weight >= r.weight - 1e-12));
 
