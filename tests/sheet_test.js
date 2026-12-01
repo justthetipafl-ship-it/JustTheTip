@@ -151,10 +151,16 @@ const { boot, ok, done } = require('./harness');
        rows.every((r) => (bothTails ? Math.abs(r.pct) >= 5 : r.pct > 0)));
     /* No team may fill the list. One team's three markets took three of ten places before this
        cap, which turns a view of the day into a view of that team. */
-    const per = {};
-    rows.forEach((r) => { per[r.k + '|' + r.team] = (per[r.k + '|' + r.team] || 0) + 1; });
-    const hogs = Object.keys(per).filter((x) => per[x] > 2);
-    ok(label + ': no team takes more than two places (' + hogs.join(', ') + ')', hogs.length === 0);
+    /* ...for the soft-matchup list only. Offences and defences print ONE ROW PER MARKET, the
+       leader of each, so a team that leads three markets takes three rows and that is a fact
+       about the slate, not a list being hogged. On 2026-12-01 Cleveland led three defensive
+       markets among the teams playing and this check failed on a correct table. */
+    if (!bothTails) {
+      const per = {};
+      rows.forEach((r) => { per[r.k + '|' + r.team] = (per[r.k + '|' + r.team] || 0) + 1; });
+      const hogs = Object.keys(per).filter((x) => per[x] > 2);
+      ok(label + ': no team takes more than two places (' + hogs.join(', ') + ')', hogs.length === 0);
+    }
   });
 
   /* THE RANK AND THE MATCHUP, which are what the row now says out loud. */

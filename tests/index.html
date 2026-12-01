@@ -21287,7 +21287,13 @@ function nbaQ1Index(key){
     var tot = 0, k;
     for (k in per) tot += (+per[k].points || 0);
     var share = tot > 0 ? (+one.points || 0) / tot : null;
-    var presence = one.games > 0 ? one.activeIn / one.games : null;
+    /* ON THE FLOOR, COUNTED RATHER THAN INFERRED. activeIn is the games where he RECORDED something
+       in the first - a starter who plays ten quiet minutes without a point, board or assist was
+       scored as absent. The builder now rebuilds the floor from substitutions, so "on" is the
+       games he actually stepped out there. The old figure stays as the fallback for a file built
+       before minutes existed. */
+    var presence = one.minGames > 0 ? one.on / one.minGames
+                 : (one.games > 0 ? one.activeIn / one.games : null);
     out[cmbNameKey(n)] = { q1:one, tot:tot, share:share, presence:presence };
     /* THE BAND IS BUILT FROM THE SAME POPULATION IT IS APPLIED TO. Two filters matter: a man on
        two points a game has a share that swings on one basket, and a substitute who is rarely out
@@ -21312,6 +21318,17 @@ function nbaQ1For(key, name){
   return ix ? (ix[cmbNameKey(name)] || null) : null;
 }
 var Q1_STATS = [['points', 'pts'], ['rebounds', 'reb'], ['assists', 'ast'], ['threes', '3pm']];
+/* MINUTES IN A PERIOD. This season's regular-season figure once he has three games of it, because
+   a first-quarter role is the thing most likely to have changed over summer; otherwise the pooled
+   one the averages beside it are built on. Returns null for a file built before minutes existed,
+   and every caller draws nothing in that case. */
+var Q_MIN_NOW_GAMES = 3;
+function nbaQMin(r){
+  if (!r || r.min == null) return null;
+  var now = r.minNow != null && (+r.gamesNow || 0) >= Q_MIN_NOW_GAMES;
+  return { min: now ? +r.minNow : +r.min, games: now ? +r.gamesNow : +r.minGames, now: now,
+           l5: now && r.minL5 != null && r.gamesNow >= 5 ? +r.minL5 : null };
+}
 function nbaQ1Section(key, g){
   if (key !== 'nba') return '';
   if (!g || !g.home || !g.away) return '';
@@ -21368,7 +21385,14 @@ function nbaQ1Section(key, g){
         + '<div class="gl-nm"><b>' + esc(x.p.name) + '</b>'
           + '<span class="gl-tag">' + esc(abbrOf(key, x.team)) + (x.priced ? ' · PRICED' : '')
           + '</span></div>'
-        + '<div class="gl-why">' + chips
+        + '<div class="gl-why">' + (function(){
+            var m = nbaQMin(one);
+            if (!m) return '';
+            return '<span class="gl-chip" title="Minutes on the floor in the first quarter, per game'
+              + (m.now ? ', this season' : '') + ' (' + m.games + ' games)">'
+              + m.min.toFixed(1) + ' min' + (m.l5 != null ? ' · L5 ' + m.l5.toFixed(1) : '')
+              + '</span>';
+          })() + chips
           + (word ? '<span class="gl-chip' + (fast ? ' good' : (slow ? ' bad' : '')) + '">'
               + esc(word) + '</span>' : '')
           + (x.q.presence != null
@@ -21389,7 +21413,16 @@ function nbaQ1Section(key, g){
     + 'own scoring arrives in the first: a quarter is 25% of a game, and among the ' + ix._n
     + ' players who are regularly out there for it, the '
     + 'middle eighty per cent sit between ' + pc(Q1_BAND_LO) + ' and ' + pc(Q1_BAND_HI)
-    + ' — so green front-loads and red starts slow. The last column is how often he was '
+    + ' — so green front-loads and red starts slow. '
+    + (function(){
+        var mc = (state.sports[key].data.quarters || {}).minutesCheck;
+        if (!mc) return '';
+        return 'The minutes chip is his time on the floor in the first quarter this season, with his '
+          + 'last five beside it, rebuilt from every substitution in the play-by-play; across '
+          + (+mc.playerGames).toLocaleString() + ' player-games that rebuild lands within '
+          + (+mc.avgGapMin).toFixed(2) + ' of a minute of the box score on average. ';
+      })()
+    + 'The last column is how often he was '
     + 'actually on the floor for it; substitutes under half are left out entirely, because their '
     + 'first-quarter average is a number divided by games they watched. '
     + '<b>No book here posts first-quarter player props</b>, so this carries no price and is not '
@@ -23118,14 +23151,22 @@ function ddNbaQuarters(key, p, mkt){
     return '<div class="qt-row"><span class="qt-q">Q' + r.period + '</span>'
       + '<span class="dv-bars"><span class="dv-bar-t"><i class="soft" style="width:'
       + Math.max(4, Math.round(v / top * 100)) + '%"></i></span></span>'
-      + '<b>' + v.toFixed(1) + '</b></div>';
+      + '<b>' + v.toFixed(1) + '</b>'
+      + (function(){
+          var m = nbaQMin(r);
+          return m ? '<span class="qt-sh" style="flex:none;min-width:54px;text-align:right">'
+            + m.min.toFixed(1) + ' min</span>' : '';
+        })() + '</div>';
   }).join('');
   var tot = rows.reduce(function(a, r){ return a + (+r[stat] || 0); }, 0);
   var q1 = rows[0] ? (+rows[0][stat] || 0) : 0;
   return '<div class="dd-sec"><div class="dd-h">By quarter</div>'
     + '<div class="dd-note">' + esc(mktLabel(key, stat)) + ' a game, split by period. '
     + (tot ? 'He takes ' + Math.round(q1 / tot * 100) + '% of it in the first.' : '')
-    + ' Over ' + (rows[0] ? rows[0].games : 0) + ' games.</div>' + bars + '</div>';
+    + ' Over ' + (rows[0] ? rows[0].games : 0) + ' games.'
+    + (nbaQMin(rows[0]) ? ' The right-hand figure is his minutes on the floor in that quarter'
+        + (nbaQMin(rows[0]).now ? ' this season.' : '.') : '')
+    + '</div>' + bars + '</div>';
 }
 function ddNbaZones(key, p, opp){
   var z = p ? nbaZones(key, p.name) : null;
@@ -28186,6 +28227,13 @@ window.LAB = {
   /* Streakers with the rarity maths attached, across every fixture on the board. Returns the
      rows plus how many lines the scan tested, which is the number that decides whether a run is
      remarkable or merely found. */
+  /* Minutes in a period, as the Q1 tab and the By-quarter table read them. */
+  q1MinProbe: function(key, name){
+    var rows = nbaQuarters(key, name) || [];
+    var q = nbaQ1For(key, name);
+    return { pick: rows.map(nbaQMin), presence: q ? q.presence : null,
+             html: ddNbaQuarters(key, { name:name }, 'points') };
+  },
   streakProbe: function(key, limit){
     // fixture.json can hold a whole season (NBA ships 1,206 games), and walking all of it
     // reports the same man once per fixture. The page only ever renders the focused game.
