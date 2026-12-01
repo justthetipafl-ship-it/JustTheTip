@@ -104,9 +104,23 @@ def classify(type_text):
 
 
 def grab(url):
-    req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (JTT build)'})
-    with urllib.request.urlopen(req, timeout=300) as r:
-        return io.BytesIO(r.read())
+    # RETRIED. These are GitHub release assets served through a short-lived signed redirect, and a
+    # slow hop returns "HTTP Error 618: jwt:expired". One failure used to read as "season not
+    # published", which on 2026-12-01 rebuilt the tool on last season. A 404 is a real absence
+    # and is raised at once; anything else gets four more goes.
+    import time
+    last = None
+    for go in range(5):
+        try:
+            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (JTT build)'})
+            with urllib.request.urlopen(req, timeout=300) as r:
+                return io.BytesIO(r.read())
+        except Exception as e:
+            if getattr(e, 'code', None) == 404:
+                raise
+            last = e
+            time.sleep(3 * (go + 1))
+    raise last
 
 
 def pid(v):

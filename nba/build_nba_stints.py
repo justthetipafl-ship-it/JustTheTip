@@ -159,8 +159,22 @@ def build_game(plays, starters, finals):
 
 def _read_parquet(url):
     import pandas as pd
-    with urllib.request.urlopen(url, timeout=600) as r:
-        return pd.read_parquet(io.BytesIO(r.read()))
+    import time
+    # RETRIED. These are GitHub release assets served through a short-lived signed redirect, and a
+    # slow hop returns "HTTP Error 618: jwt:expired". One failure used to read as "season not
+    # published", which on 2026-12-01 rebuilt the tool on last season. A 404 is a real absence
+    # and is raised at once; anything else gets four more goes.
+    last = None
+    for go in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=600) as r:
+                return pd.read_parquet(io.BytesIO(r.read()))
+        except Exception as e:
+            if getattr(e, 'code', None) == 404:
+                raise
+            last = e
+            time.sleep(3 * (go + 1))
+    raise last
 
 
 def harvest(season, since, out_games, stats):

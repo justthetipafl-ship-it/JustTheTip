@@ -131,9 +131,24 @@ UA = {"User-Agent": "jtt-nba-pipeline/1.0"}
 # ============================================================================
 def _fetch_parquet(url):
     import requests
-    r = requests.get(url, headers=UA, timeout=120)
-    r.raise_for_status()
-    return pd.read_parquet(io.BytesIO(r.content))
+    # RETRIED. These are GitHub release assets served through a short-lived signed redirect, and a
+    # slow hop returns "HTTP Error 618: jwt:expired". One failure used to read as "season not
+    # published", which on 2026-12-01 rebuilt the tool on last season. A 404 is a real absence
+    # and is raised at once; anything else gets four more goes.
+    last = None
+    for go in range(5):
+        try:
+            r = requests.get(url, headers=UA, timeout=120)
+            if r.status_code == 404:
+                r.raise_for_status()
+            r.raise_for_status()
+            return pd.read_parquet(io.BytesIO(r.content))
+        except Exception as e:
+            if getattr(getattr(e, 'response', None), 'status_code', None) == 404:
+                raise
+            last = e
+            time.sleep(3 * (go + 1))
+    raise last
 
 
 def load_frame(lg, ds, season, src_local=None):
