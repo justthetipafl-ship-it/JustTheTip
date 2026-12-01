@@ -870,6 +870,19 @@ def run_league(lg, seasons, current, outroot, password, src_local):
     tb_frames = [filter_real_teams(t, ok) for t in tb_frames]
 
     current = pick_current(logs, current)
+    # NEVER STEP BACK A SEASON. The next-season probe above swallows every error, because "not
+    # published yet" and "download failed" look the same from here. On 2026-12-01 the source
+    # returned "HTTP Error 618: jwt:expired" for the 2026-27 files, the probe read that as nothing
+    # published, and the whole tool was rebuilt on last season six weeks into the new one. If the
+    # files already on disk are for a later season than this run found, the run is wrong.
+    try:
+        _had = int(json.load(open(os.path.join(outdir, "meta.json"))).get("currentSeason") or 0)
+    except Exception:
+        _had = 0
+    if _had and int(current) < _had and not src_local:
+        print(f"  [error] this run found season {current} but the published files are {_had}; "
+              "a source download failed. Keeping every existing file.")
+        sys.exit(1)
     players = build_players(logs, rosters, cfg, current)
     teams   = build_teams(tb_frames, cfg, current, form_only=False)
     teamsF  = build_teams(tb_frames, cfg, current, form_only=True)

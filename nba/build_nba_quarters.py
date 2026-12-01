@@ -75,6 +75,7 @@ def main():
     games = {}        # (pid, period) -> games where he recorded something in that period
     appear = {}       # pid -> games he actually played, the honest denominator
     done = []
+    missed = []       # seasons where a download failed
 
     for season in seasons:
         try:
@@ -83,6 +84,7 @@ def main():
                 'scoring_play', 'score_value'])
         except Exception as e:
             print('  %s: play-by-play not available (%s)' % (season, str(e)[:60]))
+            missed.append(season)
             continue
         try:
             box = pd.read_parquet(grab(BOX % season),
@@ -104,6 +106,7 @@ def main():
         except Exception as e:
             print('  %s: box scores unavailable (%s) - averages will use event games'
                   % (season, str(e)[:50]))
+            missed.append(season)
 
         pbp = pbp[pbp.period_number.isin(PERIODS)]
         scoring = pbp.scoring_play.fillna(False).astype(bool)
@@ -152,6 +155,22 @@ def main():
         rows.append(row)
     rows.sort(key=lambda r: (r['period'], -r['points']))
 
+    # KEEP THE LAST GOOD FILE WHEN A DOWNLOAD FAILS. Without box scores there are no names, and the
+    # page matches by name; without a season's play-by-play the file silently loses that season.
+    # Both happened on 2026-12-01 ("HTTP Error 618: jwt:expired") and the Q1 tab went blank.
+    dest = os.path.join(a.out, 'quarters.json')
+    if os.path.exists(dest):
+        try:
+            prev = json.load(open(dest))
+        except Exception:
+            prev = None
+        if prev and prev.get('players'):
+            lost = [s for s in (prev.get('seasons') or []) if s not in done]
+            if missed or lost:
+                print('quarters: download failed for %s%s - keeping the existing file'
+                      % (', '.join(sorted(set(missed))) or 'none',
+                         ('; would lose ' + ', '.join(lost)) if lost else ''))
+                return
     os.makedirs(a.out, exist_ok=True)
     out = {'seasons': done, 'periods': list(PERIODS), 'minGames': a.min_games,
            'updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
