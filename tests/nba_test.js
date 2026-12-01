@@ -47,9 +47,12 @@ const { boot, ok, done } = require('./harness');
     const logs = (S.idx && S.idx.logsByName) || {};
     let over = 0, checked = 0;
     Object.keys(byName).forEach(n => {
-      if ((qGames[n] || 0) < 40 || !logs[n]) return;
-      const rows = logs[n].filter(r => seasons.indexOf(String(r.Year || r.year)) >= 0);
-      if (rows.length < 40) return;
+      /* The floor was 40 games when the file pooled two seasons. It is one season now, so the
+         floor is ten: the comparison is a sum against the same games' average, which holds at
+         any sample - the floor only keeps out players with a handful of appearances. */
+      if ((qGames[n] || 0) < 10 || !logs[n]) return;
+      const rows = logs[n].filter(r => seasons.indexOf(String(r.Year || r.year)) >= 0 && (+r.minutes || 0) > 0);
+      if (rows.length < 10) return;
       const avg = rows.reduce((a, r) => a + (+r.points || 0), 0) / rows.length;
       if (avg <= 15) return;
       checked++;

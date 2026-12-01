@@ -76,6 +76,9 @@ def grab(url):
     raise last
 
 
+ALONE_GAMES = 150         # ~10 a team: the newest season is used alone from here
+
+
 def cut_periods(spans, periods=(1, 2, 3, 4)):
     """{player: [[on, off], ...]} in game seconds -> {player: {period: seconds on the floor}}.
 
@@ -180,7 +183,15 @@ def main():
     mins = {}         # pid -> [(season, date, season_type, {period: secs})]
     mcheck = [0, 0.0, 0]
 
-    for season in seasons:
+    # THIS SEASON ALONE, ONCE THERE IS ENOUGH OF IT. Pooling last season in is right in October,
+    # when a dozen games is all anyone has, and wrong by December: roles, teams and minutes have
+    # moved and a first-quarter average over 83 games is mostly about a year ago. The newest
+    # season is read first, and if it holds ALONE_GAMES games (about ten a team) the older one is
+    # not read at all. An explicit --seasons list is taken as given.
+    auto = not a.seasons
+    dropped = []
+    order = list(reversed(seasons)) if auto else list(seasons)
+    for season in order:
         try:
             pbp = pd.read_parquet(grab(PBP % season), columns=[
                 'game_id', 'period_number', 'type_text', 'athlete_id_1', 'athlete_id_2',
@@ -253,6 +264,12 @@ def main():
             if who:
                 bump((who, int(r.period_number)), 'rebounds', 1, r.game_id)
         done.append(season)
+        if auto and season == order[0] and pbp.game_id.nunique() >= ALONE_GAMES:
+            dropped = order[1:]
+            print('  %s stands alone (%d games) - not pooling %s'
+                  % (season, pbp.game_id.nunique(), ', '.join(dropped)))
+            break
+    done.sort()
 
     if not acc:
         print('nothing aggregated - no file written'); sys.exit(1)
@@ -295,7 +312,7 @@ def main():
         except Exception:
             prev = None
         if prev and prev.get('players'):
-            lost = [s for s in (prev.get('seasons') or []) if s not in done]
+            lost = [s for s in (prev.get('seasons') or []) if s not in done and s not in dropped]
             if missed or lost:
                 print('quarters: download failed for %s%s - keeping the existing file'
                       % (', '.join(sorted(set(missed))) or 'none',

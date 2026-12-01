@@ -79,6 +79,11 @@ function ok(what, cond, extra) {
      Math.abs(pr.presence - q1(star.name).on / q1(star.name).minGames) < 1e-9);
   ok('the By-quarter table prints the minutes', pr.html.indexOf(q1(star.name).minNow.toFixed(1) + ' min') >= 0);
 
+  const sec = LAB.sectionHtmlProbe('nba', 'q1') || '';
+  ok('the Q1 tab shows minutes and a per-minute rate', / min/.test(sec) && /pts\/min/.test(sec));
+  ok('the file is this season alone once it is deep enough',
+     (q.seasons || []).length === 1 && String(q.seasons[0]) === String(mc.nowSeason), '(' + (q.seasons || []).join(',') + ')');
+
   // a player short of three games this season falls back to the pooled figure
   const thin = Object.assign({}, q1(star.name), { gamesNow: 2 });
   const realRows = q.players;
