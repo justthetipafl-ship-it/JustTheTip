@@ -21859,8 +21859,35 @@ function bkXBooks(key, mkt, r){
       }).join('')
     + '<div class="mk-dim" style="margin-top:8px">Every book that has posted this market for him. The best price each way is highlighted; books do not always agree on the line.</div>';
 }
+/* WHICH TABS A ROW OPENS ON. Form first and Every book last, always. Between them, whatever the
+   sport's own tool already knows about this player for this kind of market - the same sections
+   the player page and the Deep Dive draw, so nothing is computed twice or differently:
+
+     NBA   its deep section for the market, shot zones, quarters, on/off
+     NFL   Air for a receiving market, Ground for rushing, Arm for passing - each only for a man
+           who has that job - then Usage, Coverage and the team Radar
+     all   What drives it (the reads the Deep Dive attaches to this market), Matchup, Game log
+
+   A tab is listed only when the cheap test for it passes; one that turns out empty says so. */
+var BK_NFL_LEAD = { recYds:'air', receptions:'air', longRec:'air', rushYds:'ground', rushAtt:'ground', longRush:'ground',
+                    rushRecYds:'ground', passYds:'arm', passTds:'arm', passAtt:'arm', passInt:'arm', longComp:'arm' };
+function bkXTabs(key, mkt, r){
+  var out = [['form','Form']];
+  if (key === 'nba') out = (BK_XTABS[mkt] || BK_XCOMBO).filter(function(t){ return t[0] !== 'books'; });
+  if (key === 'nfl'){
+    var has = { ground:!!groundRunner(key, r.name), air:!!groundReceiver(key, r.name), arm:!!groundPasser(key, r.name) };
+    var names = { ground:'Ground', air:'Air', arm:'Arm' }, lead = BK_NFL_LEAD[mkt];
+    if (lead && has[lead]) out.push([lead, names[lead]]);
+    out.push(['usage', 'Usage']);
+    ['air', 'ground', 'arm'].forEach(function(k){ if (k !== lead && has[k]) out.push([k, names[k]]); });
+    if (((state.sports[key].idx.byName || {})[r.name] || {}).cov) out.push(['cover', 'Coverage']);
+    out.push(['radar', 'Radar']);
+  }
+  out.push(['why', 'What drives it'], ['match', 'Matchup'], ['log', 'Game log'], ['books', 'Every book']);
+  return out;
+}
 function bkExpand(key, g, mkt, r){
-  var tabs = key === 'nba' ? (BK_XTABS[mkt] || BK_XCOMBO) : [['form','Form'], ['books','Every book']];
+  var tabs = bkXTabs(key, mkt, r);
   var tab = state.view.bkX || 'form';
   if (!tabs.some(function(t){ return t[0] === tab; })) tab = 'form';
   var body = '';
@@ -21881,6 +21908,20 @@ function bkExpand(key, g, mkt, r){
     else if (tab === 'shoots') body = nbaScoringProfile(key, r.name);
     else if (tab === 'q') body = ddNbaQuarters(key, { name:r.name }, ({ points:'points', assists:'assists', rebounds:'rebounds', threes:'threes' })[mkt] || 'points');
     else if (tab === 'wo') body = woSide(key, r.team);
+    else {
+      var P = (state.sports[key].idx.byName || {})[r.name] || { name:r.name, team:r.team };
+      if (tab === 'usage') body = (nflUsageProfile(key, r.name, r.opp) || '') + (tuddyProfile(key, { name:r.name, opp:r.opp }) || '');
+      else if (tab === 'ground') body = groundTab(key, r.name);
+      else if (tab === 'air') body = airTab(key, r.name);
+      else if (tab === 'arm') body = qbTab(key, r.name);
+      else if (tab === 'radar') body = ppRadar(key, r.name);
+      else if (tab === 'cover') body = ppCoverage(key, r.name);
+      else if (tab === 'log') body = ppLogs(key, r.name);
+      else if (tab === 'match') body = (ddTeamSection(key, r.team, r.opp, mkt) || '') + (ppDvp(key, r.name) || '') + (ddScript(key, r.team, r.opp) || '');
+      else if (tab === 'why') body = (ddDriverSection(key, r.name, mkt, r.opp) || '') + (ddNgsSection(key, P, mkt) || '')
+        + (ddFirstRead(key, P, mkt) || '') + (ddNhlScoring(key, P, r.opp, mkt) || '') + (ddNblScoring(key, P, r.opp, mkt) || '')
+        + (ddMlbSection(key, P, r.opp, mkt) || '');
+    }
   } catch(e){ body = ''; }
   finally { CTX_PANE = was; }
   if (!body) body = '<div class="mk-dim">Nothing on file for him here yet.</div>';

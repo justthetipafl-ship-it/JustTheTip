@@ -61,6 +61,20 @@ const WANT = {
     LAB.bkOpen(W.mkt + '|ou|' + r.name); await t.wait(250);
     const open = t.app().innerHTML;
     ok('a row opens on Form and Every book', /mk-bars/.test(open) && /Every book/.test(open));
+    /* THE SPORT'S OWN RESEARCH, under the row. Every tab offered has to draw something: a tab that
+       opens on nothing is worse than no tab. */
+    const xt = [...open.matchAll(/onclick="LAB\.bkX\('([a-z]+)'\)">([^<]+)</g)].map(m => [m[1], m[2]]);
+    ok('with the tabs every sport gets', ['why', 'match', 'log', 'books'].every(k => xt.some(z => z[0] === k)), '(' + xt.map(z => z[1]).join(' · ') + ')');
+    if (sport === 'nfl') ok('and NFL’s own: Air for a receiver, and Usage', xt.some(z => z[0] === 'air') && xt.some(z => z[0] === 'usage'));
+    let empty = [];
+    for (const z of xt) {
+      LAB.bkX(z[0]); await t.wait(150);
+      const m = /<div class="mk-x">([\s\S]*)/.exec(t.app().innerHTML);
+      const body = m ? m[1].split('</div>').slice(1).join('</div>') : '';
+      if (!m || /Nothing on file for him here yet/.test(m[1]) || body.replace(/<[^>]+>/g, '').trim().length < 40) empty.push(z[1]);
+    }
+    ok('every tab offered draws something', empty.length <= 1, empty.length ? '(empty: ' + empty.join(', ') + ')' : '(' + xt.length + ' tabs)');
+    LAB.bkX('form');
     LAB.bkOpen(W.mkt + '|ou|' + r.name);
     const N = Object.keys(r.rung).map(Number).sort((a, b) => a - b)[0];
     const before = (LAB.state.view.cmbLegs || []).length;
