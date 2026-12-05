@@ -1,0 +1,102 @@
+/* THE MARKETS VIEW (bookmaker layout, staging)
+ *
+ *   node tests/markets_test.js
+ *
+ * A game drawn as market tabs, a section per market type and a row per priced player. Every
+ * number on a row is re-derived here from the odds file and the game logs.
+ */
+const { boot } = require('./harness');
+
+let pass = 0, fail = 0;
+function ok(what, cond, extra) {
+  if (cond) { pass++; console.log('  ok   ' + what + (extra ? ' ' + extra : '')); }
+  else { fail++; console.log('  FAIL ' + what + (extra ? ' ' + extra : '')); }
+}
+
+(async () => {
+  const t = await boot('nba');
+  await t.focus(0);
+  const LAB = t.LAB, S = t.S, odds = S.data.odds;
+
+  // ---- off by default away from /tests/, so the live page is untouched ---------------------------
+  ok('the view is off on the live path', !/mk-tabs/.test(t.app().innerHTML));
+  LAB.bkForce(true);
+
+  // the game with the most points prices
+  let g = null, rows = [];
+  for (let i = 0; i < 12; i++) {
+    LAB.focus('nba', i);
+    const f = LAB.state.view.focus; if (!f) break;
+    const r = LAB.bkProbe('nba', f.g, 'points').rows;
+    if (r.length > rows.length) { rows = r; g = f.g; }
+  }
+  if (!g || rows.length < 4) { console.log('  skip - no NBA game has points prices posted right now'); process.exit(0); }
+  LAB.focus('nba', (S.data.fixture || []).indexOf(g));
+  await t.wait(300);
+  let html = t.app().innerHTML;
+  ok('with it on, a game opens on market tabs', /mk-tabs/.test(html) && /Points — Over \/ Under/.test(html), '(' + rows.length + ' players priced)');
+  ok('and the Research switch is offered', /LAB\.bkMode\('research'\)/.test(html));
+
+  // ---- one row, re-derived ----------------------------------------------------------------------
+  const r = rows.find(x => x.ln && x.games >= 10) || rows[0];
+  const teams = [g.home, g.away].map(x => String(x));
+  ok('every row is a player in this game', rows.every(x => teams.indexOf(String(x.team)) >= 0));
+  const mine = (odds.books || odds.lines).filter(o => o.player === r.name && o.market === 'points' && o.line === r.ln.line);
+  const bestOver = Math.max(...mine.filter(o => o.over != null).map(o => +o.over));
+  const bestUnder = Math.max(...mine.filter(o => o.under != null).map(o => +o.under));
+  ok('the over is the best price at his line across the books', r.ln.over.price === bestOver, '(' + r.name + ' ' + r.ln.line + ' @ ' + bestOver + ')');
+  ok('and so is the under', r.ln.under.price === bestUnder);
+  ok('the book named is one that posts that price', mine.some(o => o.book === r.ln.over.book && +o.over === bestOver));
+
+  const logs = (S.idx.logsByName[r.name] || []).filter(x => (+x.minutes || 0) > 0)
+    .sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
+  const last5 = logs.slice(0, 5).map(x => +x.points || 0).reverse();
+  ok('last five are his five most recent games, newest last', JSON.stringify(r.l5) === JSON.stringify(last5), '(' + last5.join(' ') + ')');
+  const l10 = logs.slice(0, 10).map(x => +x.points || 0);
+  ok('L10 counts games over the line', r.over10 === l10.filter(v => v > r.ln.line).length && r.n10 === l10.length);
+  const cs = +S.data.meta.currentSeason;
+  const now = logs.filter(x => +x.Year === cs && +x.st === 2).map(x => +x.points || 0);
+  ok('season figures are this season only', r.games === now.length
+     && Math.abs(r.avg - now.reduce((a, b) => a + b, 0) / now.length) < 1e-9
+     && Math.abs(r.overAll - now.filter(v => v > r.ln.line).length / now.length) < 1e-9, '(' + now.length + ' games)');
+
+  // ---- the ladder --------------------------------------------------------------------------------
+  const N = Object.keys(r.rung).map(Number).sort((a, b) => a - b)[1];
+  const all = (odds.books || odds.lines).concat(odds.alt || [])
+    .filter(o => o.player === r.name && o.market === 'points' && o.over != null && Math.ceil(+o.line) === N);
+  ok('a rung is the best price for N+ across main and alternate lines',
+     r.rung[N].price === Math.max(...all.map(o => +o.over)), '(' + N + '+ @ ' + r.rung[N].price + ')');
+  ok('the ladder section is drawn with rung columns', /To Score N\+ Points/.test(html) && /<span>20\+<\/span>/.test(html));
+  ok('with hit counts under the prices', /<small>\d+\/10<\/small>/.test(html));
+
+  // ---- degen ------------------------------------------------------------------------------------
+  const sig = LAB.bkProbe('nba', g, 'points').sig;
+  const flagged = Object.keys(sig.by);
+  if (flagged.length) {
+    const who = flagged.find(n => rows.some(x => x.name === n));
+    ok('a flagged player carries his tile on his row', !who || html.indexOf('<span class="mk-dg">' + sig.by[who][0].replace(/&/g, '&amp;')) >= 0, '(' + (who || 'none priced') + ')');
+    ok('the Degen tab counts them', new RegExp('Degen · ' + sig.n).test(html));
+  }
+  LAB.bkTab('degen'); await t.wait(200);
+  ok('the Degen tab shows the game’s signals', /sig-tile/.test(t.app().innerHTML) || /No Degen signals/.test(t.app().innerHTML));
+
+  // ---- other tabs and the way back -----------------------------------------------------------------
+  LAB.bkTab('combos'); await t.wait(200);
+  html = t.app().innerHTML;
+  ok('Combos lists a section per market, later ones folded',
+     (html.match(/class="mk-sec"/g) || []).length >= 4 && (html.match(/aria-expanded="false"/g) || []).length >= 3);
+  LAB.bkTab('game'); await t.wait(200);
+  ok('Game shows the match card', /bld-card|mo-/.test(t.app().innerHTML));
+  LAB.bkMode('research'); await t.wait(300);
+  ok('Research is the page as it was', !/mk-tabs/.test(t.app().innerHTML) && /bld-card/.test(t.app().innerHTML));
+  LAB.bkMode('markets'); LAB.bkTab('points'); await t.wait(200);
+
+  // ---- a tapped price becomes a leg ----------------------------------------------------------------
+  const before = (LAB.state.view.cmbLegs || []).length;
+  LAB.bkLeg('nba', r.name, 'points', N); await t.wait(400);
+  const legs = LAB.state.view.cmbLegs || [];
+  ok('tapping a price adds that leg to Check My Bet', legs.length === before + 1, '(' + r.name + ' ' + N + '+)');
+
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();
