@@ -76,6 +76,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -162,22 +163,13 @@ jobs:
       - name: Snapshot odds history
         run: node tools/snapshot-odds.js || echo "(snapshot failed - continuing)"
 
-      - name: Commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add */data/odds.json 2>/dev/null || true
-          # THE OPENING PRICES. fetch_odds.py has written these next to odds.json since it was
-          # built - write_opening() keeps the first price seen for each line each day - and this
-          # step never staged them, so the file was created on the runner and thrown away with
-          # it every single run. Nothing downstream ever saw one: openPrice() and the movement
-          # chip on every signal row read a file that has never existed in the repo for any
-          # sport, and silently rendered nothing. One missing line, a feature that never ran.
-          git add */data/odds_open.json 2>/dev/null || true
-          git add */data/pickem.json 2>/dev/null || true
-          git add */odds-history 2>/dev/null || true
-          if git diff --staged --quiet; then echo "no odds changed"; else
-            git commit -m "chore(odds): $(date -u +%Y-%m-%dT%H:%MZ)"
-            git pull --rebase --autostash origin main || true
-            git push
-          fi
+      - name: Publish data
+        id: publish
+        uses: ./.github/actions/data-out
+        with:
+          message: "Odds"
+          paths: >-
+            */data/odds.json
+            */data/odds_open.json
+            */data/pickem.json
+            */odds-history

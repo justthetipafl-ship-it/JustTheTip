@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/data-in
 
       - name: Snapshot live odds from the Worker
         run: |
@@ -45,21 +46,10 @@ jobs:
                 f"{len(d.get('alt') or [])} alt, {len(d.get('matchOdds') or [])} match games.")
           PY
 
-      - name: Commit if changed
-        run: |
-          git config user.name  "jtt-bot"
-          git config user.email "actions@github.com"
-          git add AFL/data/odds.json
-          if git diff --cached --quiet; then
-            echo "No change to fallback odds — nothing to commit."
-          else
-            git commit -m "chore(afl): odds fallback snapshot $(date -u +%Y-%m-%dT%H:%MZ)"
-            pushed=0
-            for i in 1 2 3 4 5; do
-              if git pull --rebase --autostash origin main && git push; then
-                echo "pushed on attempt $i"; pushed=1; break
-              fi
-              echo "push contended by a concurrent commit, retrying ($i)…"; sleep $((RANDOM % 5 + 2))
-            done
-            if [ "$pushed" != "1" ]; then echo "::error::push failed after retries"; exit 1; fi
-          fi
+      - name: Publish data
+        id: publish
+        uses: ./.github/actions/data-out
+        with:
+          message: "AFL odds fallback snapshot"
+          paths: >-
+            AFL/data/odds.json

@@ -41,6 +41,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
 
       - uses: actions/setup-node@v4
         with:
@@ -75,21 +76,11 @@ jobs:
             --regrade ${{ (github.event_name == 'workflow_dispatch' && inputs.regrade) && 'void' || 'none' }} \
             ${{ (github.event_name == 'workflow_dispatch' && inputs.repair_prices) && '--repair-prices' || '' }}
 
-      - name: Commit
-        run: |
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          # one at a time: git add fails the whole command on a missing path, and the report only
-          # exists once something has been graded - listing both staged neither
-          for f in data/signal_log.json data/signal_report.json; do
-            [ -f "$f" ] && git add "$f" && echo "staged $f"
-          done
-          if git diff --cached --quiet; then
-            echo "nothing changed"
-          else
-            git commit -m "Signal ledger: snapshot and grade"
-            for i in 1 2 3; do
-              git pull --rebase --autostash origin main && git push && break
-              sleep 5
-            done
-          fi
+      - name: Publish data
+        id: publish
+        uses: ./.github/actions/data-out
+        with:
+          message: "Signal ledger"
+          paths: >-
+            data/signal_log.json
+            data/signal_report.json

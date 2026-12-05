@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
 
       # The rule is only worth running if it still passes its own cases. The refusals are the whole
       # signal - a player whose volume collapsed is not a sell at any price - and they are what a
@@ -57,18 +58,13 @@ jobs:
             python3 scripts/build_volumes.py "$sport" --print || true
           done
 
-      - name: Commit
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          # Added one at a time because git add fails the whole command on a path that is not
-          # there, and a sport whose build failed above should cost its own file, not the commit.
-          for f in nfl/data/volumes.json nba/data/volumes.json nbl/data/volumes.json AFL/data/volumes.json; do
-            [ -f "$f" ] && git add "$f"
-          done
-          if git diff --staged --quiet; then
-            echo "No changes."
-          else
-            git commit -m "Volumes $(date -u +%Y-%m-%dT%H:%MZ)"
-            git push
-          fi
+      - name: Publish data
+        id: publish
+        uses: ./.github/actions/data-out
+        with:
+          message: "Volumes"
+          paths: >-
+            nfl/data/volumes.json
+            nba/data/volumes.json
+            nbl/data/volumes.json
+            AFL/data/volumes.json
