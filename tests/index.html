@@ -2081,7 +2081,8 @@
   .mk-bline span{position:absolute;right:0;top:-15px;font-size:10px;color:var(--text-2);background:var(--bg);padding:0 3px;}
   .mk-opps{display:flex;gap:6px;font-size:9px;color:var(--text-3);font-family:var(--font-mono);}
   .mk-opps span{flex:1;text-align:center;overflow:hidden;}
-  .mk-cells{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px;}
+  .mk-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:12px;}
+  .mk-vs{margin-top:2px;}
   .mk-cell{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:9px 10px;}
   .mk-cell small{display:block;font-size:10px;color:var(--text-3);} .mk-cell b{font-size:15px;font-weight:800;}
   .mk-bk{display:grid;grid-template-columns:minmax(0,1fr) 60px 70px 70px;gap:6px;padding:8px 2px;border-top:1px solid var(--border);font-size:12px;align-items:center;}
@@ -2089,6 +2090,25 @@
   .mk-bk span{text-align:center;font-family:var(--font-mono);} .mk-bk span:first-child{text-align:left;font-family:inherit;font-weight:700;}
   .mk-bk .top{color:#f5c451;font-weight:800;}
   @media (max-width:560px){ .mk-cells{grid-template-columns:repeat(2,minmax(0,1fr));} .mk-x{padding:0 10px 12px;} .mk-xt{margin:0 -10px 10px;padding:0 10px;} }
+  /* the home page: games as cards, a section per sport */
+  .mk-hs{display:flex;align-items:baseline;justify-content:space-between;margin:6px 0 10px;}
+  .mk-hs b{font-size:17px;font-weight:800;} .mk-hs span{font-size:11px;color:var(--text-3);}
+  .mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-bottom:22px;}
+  .mk-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:12px 13px;cursor:pointer;
+    color:var(--text);font:inherit;text-align:left;display:flex;flex-direction:column;gap:9px;width:100%;}
+  .mk-card:hover{border-color:var(--accent);}
+  .mk-ct{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-3);font-weight:700;}
+  .mk-ct b{background:var(--surface-3);color:var(--text);border-radius:5px;padding:3px 7px;font-size:10px;letter-spacing:.03em;}
+  .mk-ct b.live{background:var(--accent);color:#04110a;}
+  .mk-tm{display:flex;align-items:center;gap:8px;font-weight:800;font-size:14px;min-width:0;}
+  .mk-tm .fxr-logo{width:24px;height:24px;flex:none;}
+  .mk-tm span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .mk-tm em{font-style:normal;color:#f5c451;font-family:var(--font-mono);font-size:14px;background:var(--bg);
+    border:1px solid var(--border);border-radius:7px;padding:5px 9px;min-width:54px;text-align:center;}
+  .mk-cf{display:flex;justify-content:space-between;font-size:11px;color:var(--text-3);border-top:1px solid var(--border);padding-top:8px;}
+  .mk-cf b{color:var(--text-2);}
+  .mk-chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none;}
+  @media (min-width:1100px){ .mk-chips{display:none;} }
   .nbb{margin:0 0 4px;}
   .nbb-row{display:grid;grid-template-columns:minmax(0,1fr) 34px 42px 38px 40px 96px;gap:9px;
     align-items:center;padding:7px 4px;border-top:1px solid var(--border);cursor:pointer;
@@ -21583,6 +21603,15 @@ function bkRows(key, g, mkt){
               avg:now.length ? now.reduce(function(a, b){ return a + b; }, 0) / now.length : null,
               min5:l5.length ? l5.reduce(function(a, x){ return a + (+x.minutes || 0); }, 0) / l5.length : null,
               rk:cfg ? nbDefRank(key, cfg, opp) : null };
+    /* AGAINST TONIGHT'S OPPONENT: every game on file against them, this season and earlier. It is
+       usually a handful of games, so the count is always printed beside it. */
+    var oppN = normTeam(opp), oppA = String(abbrOf(key, opp) || '').toUpperCase();
+    var vs = logs.filter(function(x){
+      var o = x.Opp != null ? x.Opp : x.opp; if (o == null) return false;
+      return normTeam(o) === oppN || String(o).toUpperCase() === oppA;
+    }).map(function(x){ return bkStat(x, mkt); });
+    r.vs = vs.length ? { n:vs.length, avg:vs.reduce(function(a, b){ return a + b; }, 0) / vs.length,
+                         over:ln ? vs.filter(function(v){ return v > ln.line; }).length : null } : null;
     if (ln){
       r.over10 = l10.filter(function(v){ return v > ln.line; }).length; r.n10 = l10.length;
       r.overAll = now.length ? now.filter(function(v){ return v > ln.line; }).length / now.length : null;
@@ -21638,12 +21667,17 @@ function bkWho(key, r, sig, line, xid){
   if (r.avg != null) bits.push('avg <b>' + r.avg.toFixed(1) + '</b>');
   if (r.min5 != null) bits.push('<b>' + r.min5.toFixed(0) + '</b> min');
   if (r.rk) bits.push(esc(abbrOf(key, r.opp)) + ' allow ' + ordinalish(r.rk.rank) + '-most');
+  var vsLine = r.vs ? '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · '
+      + (r.vs.over != null ? '<b>' + r.vs.over + '/' + r.vs.n + '</b> over · ' : '')
+      + 'avg <b>' + r.vs.avg.toFixed(1) + '</b>' + (r.vs.over == null ? ' in ' + r.vs.n : '')
+      + (r.vs.n === 1 ? ' (one game)' : '') + '</div>'
+    : '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · no games on file</div>';
   var open = state.view.bkOpen === xid;
   return '<div class="mk-who" role="button" tabindex="0" aria-expanded="' + open + '" onclick="LAB.bkOpen(\'' + jsq(xid) + '\')" title="Open his research here">'
     + '<div class="mk-nm"><b>' + esc(r.name) + '</b><i>' + esc(abbrOf(key, r.team)) + '</i>' + tags
       + '<i class="ti ti-chevron-' + (open ? 'up' : 'down') + '"></i></div>'
     + (chips ? '<div class="mk-l5">' + chips + '</div>' : '')
-    + (bits.length ? '<div class="mk-st">' + bits.join(' · ') + '</div>' : '') + '</div>';
+    + (bits.length ? '<div class="mk-st">' + bits.join(' · ') + '</div>' : '') + vsLine + '</div>';
 }
 function bkPrice(key, r, mkt, N, od, under){
   if (!od || !(od.price > 1)) return '<div class="mk-p na">—</div>';
@@ -21678,6 +21712,7 @@ function bkOverUnder(key, g, mkt, sig, startShut){
       }).join('');
   return bkSection(mkt + '|ou', BK_NAME[mkt] + ' — Over / Under', rows.length + ' players', body,
     'Green scores cleared tonight’s line; the outlined one is his most recent game. L10 is his last ten; season and average are this season only. '
+    + 'The second line is every game on file against tonight’s opponent. '
     + 'Each price is the best of the books that have posted, named under it.', startShut);
 }
 /* The ladder: "To score N+", every rung the books have posted, with how often he has got there. */
@@ -21741,6 +21776,8 @@ function bkXForm(key, mkt, r){
       + cell('Last 10 average', l10 != null ? l10.toFixed(1) : '—')
       + cell('This season (' + r.games + ')', r.avg != null ? r.avg.toFixed(1) : '—')
       + cell('Minutes: last 5 / season', (r.min5 != null ? r.min5.toFixed(0) : '—') + ' / ' + (mSeason != null ? mSeason.toFixed(0) : '—'))
+      + cell('v ' + esc(abbrOf(key, r.opp)) + (r.vs ? ' (' + r.vs.n + ' game' + (r.vs.n === 1 ? '' : 's') + ')' : ''),
+             r.vs ? r.vs.avg.toFixed(1) + (r.vs.over != null ? ' · ' + r.vs.over + '/' + r.vs.n + ' over' : '') : '—')
     + '</div>';
 }
 function bkXBooks(key, mkt, r){
@@ -21804,7 +21841,7 @@ function bkLeft(key, g){
   sportOrder().forEach(function(k){
     var S = state.sports[k]; if (!state.view.active[k] || S.status !== 'ready') return;
     var n = countGames(k);
-    (n ? live : off).push('<button type="button" class="mk-g' + (k === key ? ' on' : '') + '" onclick="LAB.focus(null)">'
+    (n ? live : off).push('<button type="button" class="mk-g' + (k === key ? ' on' : '') + '" onclick="LAB.bkSport(\'' + k + '\')">'
       + esc(SPORTS[k].name) + (n ? '<span>' + n + '</span>' : '') + '</button>');
   });
   return '<aside class="mk-left" aria-label="Games and sports">'
@@ -21813,7 +21850,7 @@ function bkLeft(key, g){
     + (off.length ? '<div class="mk-rh dim">NOTHING SCHEDULED</div>' + off.join('') : '')
     + '</aside>';
 }
-function bkRight(key, g){
+function bkSlip(){
   var legs = state.view.cmbLegs || [];
   var total = 1, priced = legs.length > 0;
   legs.forEach(function(l){ if (l.price > 1) total *= l.price; else priced = false; });
@@ -21829,8 +21866,12 @@ function bkRight(key, g){
       + '<button type="button" class="mk-go" onclick="LAB.cmbOpen()">Check it</button>'
       + '<div class="mk-dim">Multiplied is not what a book pays on a same-game multi; legs in one game move together. '
       + 'Check it works out how often these have landed together.</div>'
-      : '<div class="mk-dim">Tap any price to add it here. Nothing is placed: this slip only checks a bet against the record.</div>')
+      : '<div class="mk-dim">Open a game and tap any price to add it here. Nothing is placed: this slip only checks a bet against the record.</div>')
     + '</div></div>';
+  return slip;
+}
+function bkRight(key, g){
+  var slip = bkSlip();
   loadSignalRecord();
   var sig = bkSignals(key, g);
   var rows = (sig.list || []).slice(0, 14).map(function(x){
@@ -21851,6 +21892,102 @@ function bkShell(key, g, head, ready){
   return '<div class="mk-shell">' + bkLeft(key, g)
     + '<div class="mk-main">' + head + (ready ? bkView(key, g) : '') + '</div>'
     + (ready ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
+}
+/* ===== THE HOME PAGE (staging) ================================================================
+   What is coming up, a section per sport, a card per game: when, who, the head-to-head price and
+   how many players the books have priced. A card opens the game. The same rails as the game
+   page - sports on the left, the slip on the right - so the two pages are one layout. */
+function bkHomeOn(){
+  if (BK_FORCE != null) return !!BK_FORCE;
+  try { if (localStorage.getItem('jtt_book') === '1') return true; } catch(e){}
+  return /^\/tests(\/|$)/.test(location.pathname);
+}
+function bkWhen(ms){
+  var d = ms - Date.now();
+  if (d <= 0) return { txt:'Underway', live:true };
+  if (d < 6 * 36e5){
+    var h = Math.floor(d / 36e5), m = Math.round((d % 36e5) / 6e4);
+    return { txt:'in ' + (h ? h + 'h ' : '') + m + 'm', live:false };
+  }
+  return { txt:localDate(ms), live:false };
+}
+/* How many players in this game the books have priced, in any market. Needs odds and players
+   (the light layers); null until they are in. */
+function bkPricedCount(key, g){
+  var S = state.sports[key];
+  if (S.t2 !== 'ready') return null;
+  var ix = S.idx.bkPriced;
+  if (!ix){
+    var has = {};
+    oddsRows(S.data.odds || {}).forEach(function(r){ if (r && r.player) has[r.player] = 1; });
+    ix = S.idx.bkPriced = {};
+    (asArray(S.data.players) || []).forEach(function(p){
+      if (!p || !p.name || !p.team || !has[oddsPlayer(key, p.name)]) return;
+      var t = normTeam(p.team); ix[t] = (ix[t] || 0) + 1;
+    });
+  }
+  return (ix[normTeam(g.home)] || 0) + (ix[normTeam(g.away)] || 0);
+}
+function bkCard(key, x){
+  var g = x.g, w = bkWhen(x.ms), m = null;
+  try { m = matchOddsFor(key, g); } catch(e){}
+  var px = function(v){ return v != null && isFinite(+v) ? '<em>' + (+v).toFixed(2) + '</em>' : '<em style="color:var(--text-3)">—</em>'; };
+  var n = bkPricedCount(key, g);
+  var tot = m && m.total && m.total.points != null ? 'Total <b>' + m.total.points + '</b>' : '';
+  return '<button type="button" class="mk-card" onclick="LAB.focus(\'' + key + '\',' + x.i + ')">'
+    + '<div class="mk-ct"><b class="' + (w.live ? 'live' : '') + '">' + esc(w.txt) + '</b><span>'
+      + esc(SPORTS[key].name) + ' · ' + esc(localTime(x.ms)) + '</span></div>'
+    + '<div class="mk-tm">' + teamLogo(key, g.away) + '<span>' + esc(teamName(key, g.away)) + '</span>' + px(m && m.h2h ? m.h2h.away : null) + '</div>'
+    + '<div class="mk-tm">' + teamLogo(key, g.home) + '<span>' + esc(teamName(key, g.home)) + '</span>' + px(m && m.h2h ? m.h2h.home : null) + '</div>'
+    + '<div class="mk-cf"><span>' + (n == null ? 'loading prices…' : n ? '<b>' + n + '</b> players priced' : 'no player prices yet') + '</span><span>' + tot + '</span></div>'
+    + '</button>';
+}
+function bkSports(){
+  var live = [], off = [];
+  sportOrder().forEach(function(k){
+    var S = state.sports[k]; if (!state.view.active[k]) return;
+    var games = S.status === 'ready' ? crewGames(k) : [];
+    // the cards show prices, so a sport with games coming up needs its odds: the light layer only
+    if (games.length && !S.t2) loadTier2(k);
+    (games.length ? live : off).push({ k:k, games:games, first:games.length ? games[0].ms : Infinity, loading:S.status !== 'ready' });
+  });
+  live.sort(function(a, b){ return a.first - b.first; });
+  return { live:live, off:off };
+}
+function bkHome(){
+  var sp = bkSports(), only = state.view.bkSport;
+  if (only && !sp.live.some(function(x){ return x.k === only; })) only = null;
+  var btn = function(k, label, n, on){
+    return '<button type="button" class="mk-g' + (on ? ' on' : '') + '" onclick="LAB.bkSport(' + (k ? '\'' + k + '\'' : 'null') + ')">'
+      + esc(label) + (n != null ? '<span>' + n + '</span>' : '') + '</button>';
+  };
+  var total = sp.live.reduce(function(a, x){ return a + x.games.length; }, 0);
+  var left = '<aside class="mk-left" aria-label="Sports"><div class="mk-rh">COMING UP</div>'
+    + btn(null, 'All sports', total, !only)
+    + sp.live.map(function(x){ return btn(x.k, SPORTS[x.k].name, x.games.length, only === x.k); }).join('')
+    + (sp.off.length ? '<div class="mk-rh dim">NOTHING SCHEDULED</div>'
+        + sp.off.map(function(x){ return '<div class="mk-g" style="cursor:default">' + esc(SPORTS[x.k].name)
+            + (x.loading ? '<span>loading…</span>' : '') + '</div>'; }).join('') : '')
+    + '</aside>';
+  // the same choice as a row of chips where there is no room for the rail
+  var chips = '<div class="mk-chips">' + [[null, 'All', total]].concat(sp.live.map(function(x){ return [x.k, SPORTS[x.k].name, x.games.length]; }))
+    .map(function(c){
+      return '<button type="button" class="mk-tab' + ((c[0] || null) === (only || null) ? ' on' : '') + '" onclick="LAB.bkSport('
+        + (c[0] ? '\'' + c[0] + '\'' : 'null') + ')">' + esc(c[1]) + ' · ' + c[2] + '</button>';
+    }).join('') + '</div>';
+  var secs = sp.live.filter(function(x){ return !only || x.k === only; }).map(function(x){
+    return '<div class="mk-hs"><b>' + esc(SPORTS[x.k].name) + ' · Coming up</b><span>' + x.games.length + ' game'
+      + (x.games.length === 1 ? '' : 's') + '</span></div>'
+      + '<div class="mk-grid">' + x.games.map(function(gm){ return bkCard(x.k, gm); }).join('') + '</div>';
+  }).join('');
+  if (!secs) secs = '<div class="empty"><i class="ti ti-calendar-off"></i>'
+    + (sp.off.some(function(x){ return x.loading; }) ? 'Loading fixtures…' : 'Nothing coming up in the sports that are switched on.') + '</div>';
+  var right = '<aside class="mk-right" aria-label="Bet slip">' + bkSlip()
+    + '<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">DEGEN CREW</div>'
+    + '<div class="mk-dim">Every signal across today’s games, by tile, with each tile’s graded record.</div>'
+    + '<button type="button" class="mk-go" onclick="LAB.tab(\'crew\')">Open the Degen Crew</button></div></div>'
+    + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + secs + '</div>' + right + '</div>';
 }
 function bkTabBar(key, g){
   var tab = state.view.bkTab || 'points', sig = bkSignals(key, g);
@@ -27649,7 +27786,8 @@ function render(){
   var loading = Object.keys(SPORTS).filter(function(k){ return state.sports[k].status==='loading'; });
   (function(){
     var f = state.view.focus;
-    var wide = !!(f && bkOn(f.sport) && state.view.bkMode !== 'research' && !state.view.nerd);
+    var wide = f ? !!(bkOn(f.sport) && state.view.bkMode !== 'research' && !state.view.nerd)
+                 : !!(bkHomeOn() && (state.view.tab || 'fixture') === 'fixture');
     if (document.body) document.body.classList.toggle('mk-wide', wide);
   })();
   var older = Object.keys(SPORTS).filter(function(k){ var r = state.sports[k].logsRest; return r && r.length; });
@@ -27660,6 +27798,7 @@ function render(){
   var h = '<div class="tabs">'+tabs.map(function(t){
     return '<button class="tab'+(state.view.tab===t[0]?' on':'')+'" onclick="LAB.tab(\''+t[0]+'\')">'
       +'<i class="ti '+t[1]+'"></i>'+t[2]+'</button>'; }).join('')+'</div>';
+  var tabsOnly = h;
   h += sportBar();
 
   if (state.view.focus){
@@ -27677,6 +27816,8 @@ function render(){
     h += statsPage();
   } else if (state.view.tab === 'odds'){
     h += oddsPage();
+  } else if (bkHomeOn()){
+    h = tabsOnly + bkHome();
   } else {
     var games = allGames();
     var nd = doneCount();
@@ -28895,6 +29036,8 @@ window.LAB = {
   bkTab: function(t){ state.view.bkTab = t; state.view.bkOpen = null; render(); },
   bkOpen: function(id){ state.view.bkOpen = state.view.bkOpen === id ? null : id; render(); },
   bkX: function(t){ state.view.bkX = t; render(); },
+  bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
+  bkHomeProbe: function(){ return { on:bkHomeOn(), sports:bkSports(), html:bkHome() }; },
   bkUnleg: function(i){ var l = (state.view.cmbLegs || []).slice(); l.splice(i, 1); state.view.cmbLegs = l; render(); },
   bkMode: function(m){ state.view.bkMode = m; render(); },
   bkFold: function(id, wasShut){ var s = state.view.bkShut = state.view.bkShut || {}; s[id] = !wasShut; render(); },

@@ -60,6 +60,17 @@ function ok(what, cond, extra) {
      && Math.abs(r.avg - now.reduce((a, b) => a + b, 0) / now.length) < 1e-9
      && Math.abs(r.overAll - now.filter(v => v > r.ln.line).length / now.length) < 1e-9, '(' + now.length + ' games)');
 
+  // ---- against tonight's opponent -------------------------------------------------------------------
+  const oppAbbr = String(r.opp).toUpperCase();
+  const vsLogs = logs.filter(x => String(x.Opp).toUpperCase() === oppAbbr).map(x => +x.points || 0);
+  if (vsLogs.length) {
+    ok('his record against tonight’s opponent is every game on file against them',
+       r.vs && r.vs.n === vsLogs.length && Math.abs(r.vs.avg - vsLogs.reduce((a, b) => a + b, 0) / vsLogs.length) < 1e-9
+       && r.vs.over === vsLogs.filter(v => v > r.ln.line).length, '(' + r.vs.over + '/' + r.vs.n + ' v ' + r.opp + ')');
+    ok('and it is printed under his season line',
+       html.indexOf('v ' + r.opp + ' · <b>' + r.vs.over + '/' + r.vs.n + '</b> over · avg <b>' + r.vs.avg.toFixed(1) + '</b>') >= 0);
+  } else ok('a player with no games against the opponent says so', r.vs === null && /no games on file/.test(html));
+
   // ---- the ladder --------------------------------------------------------------------------------
   const N = Object.keys(r.rung).map(Number).sort((a, b) => a - b)[1];
   const all = (odds.books || odds.lines).concat(odds.alt || [])
@@ -115,6 +126,22 @@ function ok(what, cond, extra) {
   ok('tapping again closes it', !/class="mk-x"/.test(t.app().innerHTML));
   const sig2 = LAB.bkProbe('nba', g, 'points').sig;
   ok('the signals rail names the bet as well as the tile', (sig2.list || []).length === 0 || sig2.list.some(x => x.bet), '(' + ((sig2.list || [])[0] || {}).bet + ')');
+
+  // ---- the home page -----------------------------------------------------------------------------------
+  LAB.focus(null); await t.wait(1500);
+  let home = t.app().innerHTML;
+  const hp = LAB.bkHomeProbe();
+  const nNba = (hp.sports.live.find(x => x.k === 'nba') || { games: [] }).games.length;
+  ok('the home page is a card per game coming up', /NBA · Coming up/.test(home) && (home.match(/class="mk-card"/g) || []).length >= nNba && nNba > 0, '(' + nNba + ' NBA games)');
+  ok('with the same rails as the game page', /class="mk-left"/.test(home) && /class="mk-right"/.test(home) && /Check My Bet/.test(home));
+  ok('the old sport toggles and day bands are not drawn', !/class="sports"/.test(home) && !/class="dayband"/.test(home));
+  ok('a card for this game shows how many players are priced', />\d+<\/b> players priced/.test(home));
+  LAB.bkSport('nba'); await t.wait(300);
+  home = t.app().innerHTML;
+  ok('choosing a sport shows only that sport', (home.match(/class="mk-hs"/g) || []).length === 1 && (home.match(/class="mk-card"/g) || []).length === nNba);
+  LAB.bkSport(null); LAB.tab('crew'); await t.wait(400);
+  ok('the other tabs are as they were', !/class="mk-card"/.test(t.app().innerHTML));
+  LAB.tab('fixture'); LAB.focus('nba', (S.data.fixture || []).indexOf(g)); await t.wait(400);
 
   // ---- a tapped price becomes a leg ----------------------------------------------------------------
   const before = (LAB.state.view.cmbLegs || []).length;
