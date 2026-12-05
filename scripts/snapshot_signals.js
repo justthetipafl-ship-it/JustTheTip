@@ -75,6 +75,9 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     url: 'http://localhost/index.html', runScripts: 'dangerously',
     resources: loader, pretendToBeVisual: true,
     beforeParse(w){
+      // every season of game logs before anything is read: a browser draws from the newest
+      // season first, and a ledger row must never be captured from that first draw
+      w.JTT_FULL_LOAD = true;
       w.fetch = u => {
         const f = localPath(u), t = readLocal(f);
         if (t == null) return Promise.resolve({ ok:false, status:404,

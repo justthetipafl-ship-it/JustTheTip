@@ -3029,18 +3029,74 @@ function loadTier3(key){
     // Merge them in listed order; anything that fails to load is reported, not silently skipped.
     var files = (S.data.meta && S.data.meta.gamelogFiles) || [];
     if (S.data.gamelogs || !files.length) return;
-    return Promise.all(files.map(function(f){
-      return dataFetch(key, 'data/'+f, q)
-        .then(function(r){ return r.ok ? r.json() : null; })
-        .catch(function(){ return null; });
-    })).then(function(parts){
-      var ok = parts.filter(Array.isArray);
-      if (ok.length) S.data.gamelogs = [].concat.apply([], ok);
-      if (ok.length < files.length) S.gamelogGap = (files.length - ok.length)+' of '+files.length+' season files failed to load';
-    });
+    /* THIS SEASON FIRST. NBA and NHL ship three seasons of game logs, about 27 MB between them,
+       and the page used to wait for all of it before drawing anything. The newest season is a
+       tenth of that. It is fetched first and the page is drawn from it; the earlier seasons
+       follow in the background and the page is rebuilt once when they land (logsOlder below),
+       by the same steps, so the end state is identical to loading everything up front.
+       tests/loading_test.js holds it to that.
+
+       window.JTT_FULL_LOAD turns this off and loads every season before anything is drawn.
+       The signal ledger and the test harness set it: a job that reads the page the moment it
+       says ready must never read it built on one season. */
+    var newest = files.slice().sort(function(a, b){
+      return (+String(b).replace(/\D/g, '') || 0) - (+String(a).replace(/\D/g, '') || 0); })[0];
+    var staged = !window.JTT_FULL_LOAD && files.length > 1;
+    var now = staged ? [newest] : files;
+    S.logFiles = files; S.logParts = {};
+    S.logsRest = staged ? files.filter(function(f){ return f !== newest; }) : null;
+    return logsFetch(key, now, q).then(function(){ logsMerge(key); });
   })
   .then(function(){ return loadModules(key); })
   .then(function(){
+    // what the light layers put on the index, noted before the heavy pass adds to it
+    S.idxBase = Object.keys(S.idx);
+    tier3Finish(key);
+    S.firstRows = (S.data.gamelogs || []).length;      // how much the first draw was built on
+    if (S.logsRest && S.logsRest.length) logsOlder(key, q);
+  });
+}
+/* Game-log season files -> S.logParts[file]. A file that fails is simply absent, and logsMerge
+   reports it. */
+function logsFetch(key, files, q){
+  var S = state.sports[key];
+  return Promise.all(files.map(function(f){
+    return dataFetch(key, 'data/'+f, q)
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ if (Array.isArray(j)) S.logParts[f] = j; })
+      .catch(function(){});
+  }));
+}
+/* Whatever seasons have arrived, joined in the order meta lists them - the order the page has
+   always had them in, whichever arrived first. */
+function logsMerge(key){
+  var S = state.sports[key], files = S.logFiles || [];
+  var want = files.filter(function(f){ return !(S.logsRest && S.logsRest.indexOf(f) >= 0); });
+  var ok = want.filter(function(f){ return S.logParts[f]; });
+  if (ok.length) S.data.gamelogs = [].concat.apply([], ok.map(function(f){ return S.logParts[f]; }));
+  S.gamelogGap = ok.length < want.length
+    ? (want.length - ok.length)+' of '+files.length+' season files failed to load' : null;
+}
+function logsOlder(key, q){
+  var S = state.sports[key], rest = S.logsRest;
+  logsFetch(key, rest, q).then(function(){
+    S.logsRest = null;
+    logsMerge(key);
+    /* START THE HEAVY PASS FROM CLEAN. The index carries dozens of worked-out answers (who has
+       played, the quarter tables, every signal title) that were computed from one season. Each is
+       built on first use and kept, so leaving them would freeze one-season answers into a
+       three-season page. Everything the heavy pass or a later render added is dropped, in place;
+       what the light layers put there stays. */
+    var base = {}; (S.idxBase || []).forEach(function(k){ base[k] = 1; });
+    Object.keys(S.idx).forEach(function(k){ if (!base[k]) delete S.idx[k]; });
+    tier3Finish(key);
+  }).catch(function(){ S.logsRest = null; });
+}
+/* Everything that turns loaded data into a drawable sport. Run once when the first data is in,
+   and again when the earlier seasons arrive. */
+function tier3Finish(key){
+  var S = state.sports[key];
+  {
     buildIndexes(key);
     // each sport's scoring module is a separate instance and must be configured with
     // that sport's data before prob()/hitRate() will return anything
@@ -3076,7 +3132,7 @@ function loadTier3(key){
        the first person to touch the gear paid for it. The result is cached on the sport, so this
        runs once. Wrapped because a failure here must never affect the page. */
     sigTitlesWarm(key);
-  });
+  }
 }
 function sigTitlesWarm(key){
   var go = function(){ try { sigTitlesFor(key); } catch(e){} };
@@ -27095,7 +27151,9 @@ var TABS = [['fixture','ti-calendar','Fixture'],['crew','ti-flame','Degen Crew']
 
 function render(){
   var loading = Object.keys(SPORTS).filter(function(k){ return state.sports[k].status==='loading'; });
-  $('status').textContent = loading.length ? ('loading '+loading.join(', ')+'…') : 'ready';
+  var older = Object.keys(SPORTS).filter(function(k){ var r = state.sports[k].logsRest; return r && r.length; });
+  $('status').textContent = loading.length ? ('loading '+loading.join(', ')+'…')
+    : (older.length ? 'loading earlier seasons…' : 'ready');
 
   var tabs = TABS;
   var h = '<div class="tabs">'+tabs.map(function(t){

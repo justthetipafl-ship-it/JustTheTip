@@ -123,6 +123,9 @@ async function boot(sport, opts) {
         delete: rq => Promise.resolve(STORE.delete(String(rq.url || rq).replace(/^https?:\/\/[^/]+/, '')))
       }) };
       w.scrollTo = () => {};
+      /* Every season before anything is drawn, unless a test asks for the staged load: tests read
+         the page the moment it says ready, and must read it whole. */
+      if (!opts.staged) w.JTT_FULL_LOAD = true;
     }
   });
   const w = dom.window;
@@ -144,6 +147,7 @@ async function boot(sport, opts) {
   const focus = async (i) => {
     LAB.focus(sport, i || 0);
     for (let n = 0; n < 200 && S.t3 !== 'ready'; n++) await wait(400);
+    for (let n = 0; n < 200 && S.logsRest; n++) await wait(200);      // staged load: the rest
     await wait(600);
   };
   return { w, LAB, S, focus, app: () => w.document.getElementById('app'), wait };
