@@ -18,6 +18,7 @@ const path = require('path');
 const jsdomLib = require('jsdom');
 const { JSDOM, ResourceLoader } = jsdomLib;
 
+const crypto = require('crypto');
 const ROOT = path.join(__dirname, 'serve');
 // WHICH PAGE IS UNDER TEST. The staging build lives at tests/index.html and the live one at the
 // repo root; testing the wrong file means every result is about something you did not change.
@@ -31,6 +32,10 @@ const localPath = u => path.join(ROOT, String(u).replace(/^https?:\/\/[^/]+/, ''
 const readLocal = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 
 const MISSES = [];
+const FETCHED = [];        // every URL the page fetched, in order
+const MODES = {};          // path -> the cache mode it was fetched with
+const RAW = [];            // the URLs exactly as requested, query string included
+const STORE = new Map();   // the stand-in Cache Storage (opts.cacheApi)
 // Return EMPTY, not null, for a file we do not have. jsdom fires neither load nor error for a
 // null, so the page's config queue - which waits on one before moving to the next sport - hung
 // forever and every sport sat at "loading". An empty script runs, sets nothing, and the page's own
@@ -77,14 +82,46 @@ async function boot(sport, opts) {
     url: 'http://localhost/index.html', runScripts: 'dangerously',
     ...resourceOpt, pretendToBeVisual: true,
     beforeParse(w) {
-      w.fetch = u => {
+      w.fetch = (u, o) => {
+        FETCHED.push(String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
+        MODES[FETCHED[FETCHED.length - 1]] = (o && o.cache) || 'default';
+        RAW.push(String(u));
+        /* /data-manifest.json is written at deploy time, so it is not in the repo. opts.manifest
+           builds the same thing from the staged data, to test the page against a manifest;
+           without it the request misses, which is the no-manifest fallback. */
+        if (opts.manifest && /\/data-manifest\.json(\?|$)/.test(String(u))) {
+          const files = {};
+          Object.values(DIRS).forEach(d => {
+            const dir = path.join(ROOT, d, 'data');
+            if (!fs.existsSync(dir)) return;
+            files[d] = {};
+            fs.readdirSync(dir).filter(f => fs.statSync(path.join(dir, f)).isFile()).forEach(f => {
+              files[d][f] = crypto.createHash('sha1').update(fs.readFileSync(path.join(dir, f))).digest('hex').slice(0, 10);
+            });
+          });
+          if (typeof opts.manifest === 'function') opts.manifest(files);     // let a test alter it
+          const body = JSON.stringify({ files });
+          return Promise.resolve({ ok: true, status: 200,
+            json: () => Promise.resolve(JSON.parse(body)), text: () => Promise.resolve(body) });
+        }
         const t = readLocal(localPath(u));
         if (t == null) MISSES.push(String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
         if (t == null) return Promise.resolve({ ok: false, status: 404,
           json: () => Promise.reject(new Error('404')), text: () => Promise.resolve('') });
-        return Promise.resolve({ ok: true, status: 200,
-          json: () => Promise.resolve(JSON.parse(t)), text: () => Promise.resolve(t) });
+        const res = { ok: true, status: 200,
+          json: () => Promise.resolve(JSON.parse(t)), text: () => Promise.resolve(t) };
+        res.clone = () => res;
+        return Promise.resolve(res);
       };
+      /* A stand-in for the browser's Cache Storage, which jsdom does not have. The store lives
+         at module level so it survives from one boot() to the next, the way a visitor's cache
+         survives from one visit to the next. */
+      if (opts.cacheApi) w.caches = { open: () => Promise.resolve({
+        match: k => Promise.resolve(STORE.has(String(k)) ? STORE.get(String(k)) : undefined),
+        put: (k, r) => { STORE.set(String(k), r); return Promise.resolve(); },
+        keys: () => Promise.resolve([...STORE.keys()].map(k => ({ url: 'http://localhost' + k }))),
+        delete: rq => Promise.resolve(STORE.delete(String(rq.url || rq).replace(/^https?:\/\/[^/]+/, '')))
+      }) };
       w.scrollTo = () => {};
     }
   });
@@ -112,7 +149,7 @@ async function boot(sport, opts) {
   return { w, LAB, S, focus, app: () => w.document.getElementById('app'), wait };
 }
 
-module.exports = { boot, ok, done, wait, ROOT, PAGE };
+module.exports = { boot, ok, done, wait, ROOT, PAGE, MISSES, FETCHED, MODES, RAW, STORE };
 
 if (require.main === module) {
   (async () => {

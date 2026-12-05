@@ -2724,7 +2724,9 @@ function loadConfig(key){
       var prevScoring = window.JTTScoring;
       window.SPORT_CONFIG = undefined;              // so a file that never sets it can be caught
       var el = document.createElement('script');
-      el.src = sportPath(key, 'config.js') + '?v=' + (S.version || Date.now());
+      // no Date.now() fallback: that made a new URL on every visit, so a sport with no
+      // version.txt could never cache its config at all
+      el.src = sportPath(key, 'config.js') + (S.version ? '?v=' + S.version : '');
       var finish = function(failed){
         var got = window.SPORT_CONFIG;
         // A config.js that doesn't set SPORT_CONFIG used to fall through to {} silently, and
@@ -2760,19 +2762,100 @@ function configBanner(){
       + ' is empty until '+esc(SPORTS[k].dir)+'/config.js is restored.</span></div>';
   }).join('');
 }
+/* HOW DATA IS FETCHED.
+   Every request used to tell the browser to ignore its cache outright (the "reload" mode), so a
+   returning visitor downloaded all of a sport's data again on every visit: 33 MB for an NBA game.
+
+   The browser's own cache cannot fix that on this host. GitHub Pages stamps every file with the
+   time of the deploy and allows ten minutes; there is a deploy about four times an hour, so
+   after ten minutes every "has this changed?" is answered yes, for every file, changed or not.
+
+   So the page keeps its own store, keyed by CONTENT. /data-manifest.json is written at deploy time
+   and carries, for every data file a sport has, a hash of its bytes. The manifest is fetched
+   fresh on each load (it is a few kilobytes). Then for each file:
+     - a stored copy with the same hash  -> used, and no request is made at all;
+     - otherwise                         -> fetched once, stored, and the older copy dropped.
+   A file is therefore exactly as fresh as the manifest, and is downloaded once per change.
+
+   It is also the list of WHAT EXISTS: a sport asks only for files it has, where it used to ask
+   for every optional file any sport has and take 15 to 21 not-found responses per game.
+
+   Every part of this degrades to a plain fetch: no manifest (an old deploy, a local copy, a
+   failed request), no Cache Storage (private windows on some browsers), a full disk, a file the
+   manifest does not list. The page then behaves as it did before, minus the "reload". */
+var DATA_CACHE = 'jtt-data-v1';
+var _manifest = null, _manifestP = null;
+function loadManifest(){
+  if (_manifestP) return _manifestP;
+  _manifestP = fetch('/data-manifest.json', { cache:'no-cache' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){ _manifest = (j && j.files && typeof j.files === 'object') ? j.files : null; })
+    .catch(function(){ _manifest = null; });
+  return _manifestP;
+}
+function manifestName(rel){
+  var m = /^data\/([^\/]+)$/.exec(String(rel).replace(/^[.\/]+/, ''));
+  return m ? m[1] : null;                                   // only top-level data files are listed
+}
+function fileHash(key, rel){
+  var list = _manifest && _manifest[SPORTS[key].dir], n = manifestName(rel);
+  if (!list || !n) return null;
+  if (Array.isArray(list)) return null;                     // a names-only manifest: no hashes
+  return typeof list[n] === 'string' ? list[n] : null;
+}
+function hasFile(key, rel){
+  var list = _manifest && _manifest[SPORTS[key].dir], n = manifestName(rel);
+  if (!list || !n) return true;                             // nothing to go on: assume it is there
+  return Array.isArray(list) ? list.indexOf(n) >= 0 : Object.prototype.hasOwnProperty.call(list, n);
+}
+/* One data file. `q` is the old ?v= suffix, used only on the plain-fetch path. */
+function dataFetch(key, rel, q){
+  var url = sportPath(key, rel), h = fileHash(key, rel);
+  var plain = function(){ return fetch(url + (q || ''), { cache:'no-cache' }); };
+  if (!h || !window.caches || !window.caches.open) return plain();
+  var ck = url + '?h=' + h;
+  return window.caches.open(DATA_CACHE).then(function(c){
+    return c.match(ck).then(function(hit){
+      if (hit) return hit;
+      return fetch(ck).then(function(r){
+        if (r && r.ok){
+          // a store that fails (quota, private mode) costs nothing: the response is still used
+          try { c.put(ck, r.clone()).then(function(){ dataPrune(c, url, ck); }).catch(function(){}); } catch(e){}
+        }
+        return r;
+      });
+    });
+  }).catch(plain);
+}
+/* Drop the copies this one replaces: same file, different hash. Without it every odds refresh
+   would leave another megabyte behind in the visitor's browser. */
+function dataPrune(c, url, keep){
+  try {
+    c.keys().then(function(reqs){
+      reqs.forEach(function(rq){
+        var u = String(rq.url || rq);
+        var at = u.indexOf(url + '?h=');
+        if (at >= 0 && u.slice(at) !== keep) c.delete(rq);
+      });
+    }).catch(function(){});
+  } catch(e){}
+}
 function loadTier1(key){
   var S = state.sports[key];
   if (S.status === 'ready' || S.status === 'loading') return Promise.resolve();
   S.status = 'loading'; render();
-  // version.txt drives cache-busting, same as production
-  return fetch(sportPath(key,'data/version.txt'), {cache:'reload'})
-    .then(function(r){ return r.ok ? r.text() : ''; })
+  // version.txt changes when the sport's main build runs; it keys the heavy files' URLs
+  return loadManifest().then(function(){
+      if (!hasFile(key, 'data/version.txt')) return '';
+      return dataFetch(key, 'data/version.txt', '')
+        .then(function(r){ return r.ok ? r.text() : ''; });
+    })
     .catch(function(){ return ''; })
     .then(function(v){
       var q = (v||'').trim() ? ('?v='+encodeURIComponent(v.trim())) : '';
       S.version = (v||'').trim();
       return Promise.all(Object.keys(TIER1).map(function(k){
-        return fetch(sportPath(key, TIER1[k])+q, {cache:'reload'})
+        return dataFetch(key, TIER1[k], q)
           .then(function(r){ return r.ok ? r.json() : null; })
           .then(function(j){
             if (!j) return;
@@ -2835,7 +2918,7 @@ function loadTier2(key){
   S.t2 = 'loading'; render();
   var q = S.version ? ('?v='+encodeURIComponent(S.version)) : '';
   return Promise.all(Object.keys(TIER2).map(function(k){
-    return fetch(sportPath(key, TIER2[k])+q, {cache:'reload'})
+    return dataFetch(key, TIER2[k], q)
       .then(function(r){ if (k === 'odds') S.oddsStatus = r.status; return r.ok ? r.json() : null; })
       .then(function(j){ if (j) S.data[k] = j; })
       .catch(function(){ if (k === 'odds') S.oddsStatus = 0; });
@@ -2935,8 +3018,8 @@ function loadTier3(key){
   var want = {};
   Object.keys(TIER3).forEach(function(k){ want[k] = TIER3[k]; });
   Object.keys(extra).forEach(function(k){ want[k] = extra[k]; });
-  return Promise.all(Object.keys(want).map(function(k){
-    return fetch(sportPath(key, want[k])+q, {cache:'reload'})
+  return Promise.all(Object.keys(want).filter(function(k){ return hasFile(key, want[k]); }).map(function(k){
+    return dataFetch(key, want[k], q)
       .then(function(r){ return r.ok ? r.json() : null; })
       .then(function(j){ if (j) S.data[k] = j; })
       .catch(function(){});
@@ -2947,7 +3030,7 @@ function loadTier3(key){
     var files = (S.data.meta && S.data.meta.gamelogFiles) || [];
     if (S.data.gamelogs || !files.length) return;
     return Promise.all(files.map(function(f){
-      return fetch(sportPath(key, 'data/'+f)+q, {cache:'reload'})
+      return dataFetch(key, 'data/'+f, q)
         .then(function(r){ return r.ok ? r.json() : null; })
         .catch(function(){ return null; });
     })).then(function(parts){
@@ -16063,7 +16146,7 @@ function ladderCardFrom(L, label, k){
 function loadMixedLadder(){
   if (state.mixedLadder !== undefined || state.mixedLadderLoading) return;
   state.mixedLadderLoading = true;
-  fetch('/data/ladder.json?cb=' + Date.now(), { cache:'reload' })
+  fetch('/data/ladder.json', { cache:'no-cache' })
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(j){ state.mixedLadder = j || null; state.mixedLadderLoading = false; render(); })
     .catch(function(){ state.mixedLadder = null; state.mixedLadderLoading = false; });
@@ -16616,7 +16699,7 @@ var DNA = { by:{}, loading:{} };
 function dnaLoad(key){
   if (DNA.by[key] || DNA.loading[key]) return;
   DNA.loading[key] = true;
-  fetch(sportPath(key, 'data/dna.json') + '?cb=' + Date.now(), { cache:'reload' })
+  dataFetch(key, 'data/dna.json', '')
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(j){ DNA.by[key] = j || { missing:true }; DNA.loading[key] = false; render(); })
     .catch(function(){ DNA.by[key] = { missing:true }; DNA.loading[key] = false; });
@@ -17809,7 +17892,7 @@ function dnaPanel(){
 function loadResults(){
   if (state.results || state.resultsLoading) return;
   state.resultsLoading = true;
-  fetch('/data/results.json?cb=' + Date.now(), { cache:'reload' })
+  fetch('/data/results.json', { cache:'no-cache' })
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(j){
       var bets = Array.isArray(j) ? j : ((j && j.bets) || []);
@@ -17899,7 +17982,7 @@ function signalWaitingNote(){
 function loadSignalRecord(){
   if (SIG_REC.loaded || SIG_REC.loading) return;
   SIG_REC.loading = true;
-  fetch('/data/signal_report.json?cb=' + Date.now(), { cache:'reload' })
+  fetch('/data/signal_report.json', { cache:'no-cache' })
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(j){
       SIG_REC.loaded = true; SIG_REC.loading = false;
@@ -28876,7 +28959,7 @@ window._authSubmit = function(ev){
   }
   // the live hash, in the same order the other tools look for it
   var pull = function(u){
-    return fetch(u, { cache:'reload' }).then(function(r){ return r.ok ? r.json() : null; })
+    return fetch(u, { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
       .then(function(m){ return (m && m.password_hash) || null; }).catch(function(){ return null; });
   };
   pull('/auth.json')
