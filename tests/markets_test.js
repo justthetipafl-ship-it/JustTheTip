@@ -91,6 +91,31 @@ function ok(what, cond, extra) {
   ok('Research is the page as it was', !/mk-tabs/.test(t.app().innerHTML) && /bld-card/.test(t.app().innerHTML));
   LAB.bkMode('markets'); LAB.bkTab('points'); await t.wait(200);
 
+  // ---- a row opens in place --------------------------------------------------------------------------
+  html = t.app().innerHTML;
+  ok('the desktop shell has a games rail and a slip rail', /class="mk-left"/.test(html) && /class="mk-right"/.test(html)
+     && /mk-g on/.test(html) && t.w.document.body.classList.contains('mk-wide'));
+  ok('no row is open to begin with', !/class="mk-x"/.test(html));
+  LAB.bkOpen('points|ou|' + r.name); await t.wait(250);
+  html = t.app().innerHTML;
+  ok('tapping a player opens his research under his row', (html.match(/class="mk-x"/g) || []).length === 1 && /mk-bars/.test(html));
+  const want = { pts: /True shooting|per 30 min|carries/, shoots: /Where he shoots from|BY QUARTER|By quarter/i, q: /Q1/, wo: /With|Without|per 36/i, books: /BOOK/ };
+  for (const k of Object.keys(want)) {
+    LAB.bkX(k); await t.wait(200);
+    const m = /<div class="mk-x">([\s\S]*)/.exec(t.app().innerHTML);
+    ok('  the ' + k + ' tab draws', !!m && want[k].test(m[1])
+       // the section's own player picker is stripped: the row is the picker. Without keeps its
+       // team-mate picker, which is a different choice.
+       && (k === 'wo' || !/onchange="LAB\.(ptName|ddName|skName)\(/.test(m[1].slice(0, 6000))));
+  }
+  LAB.bkX('books'); await t.wait(200);
+  const nBooks = mine.length;
+  ok('Every book lists each book that posted his line', (t.app().innerHTML.match(/class="mk-bk"/g) || []).length >= nBooks, '(' + nBooks + ')');
+  LAB.bkX('form'); LAB.bkOpen('points|ou|' + r.name); await t.wait(200);
+  ok('tapping again closes it', !/class="mk-x"/.test(t.app().innerHTML));
+  const sig2 = LAB.bkProbe('nba', g, 'points').sig;
+  ok('the signals rail names the bet as well as the tile', (sig2.list || []).length === 0 || sig2.list.some(x => x.bet), '(' + ((sig2.list || [])[0] || {}).bet + ')');
+
   // ---- a tapped price becomes a leg ----------------------------------------------------------------
   const before = (LAB.state.view.cmbLegs || []).length;
   LAB.bkLeg('nba', r.name, 'points', N); await t.wait(400);
