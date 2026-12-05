@@ -123,7 +123,7 @@ const { boot, ok, done } = require('./harness');
   LAB.state.view.stSort = null;
 
   // ---- other sports are untouched -----------------------------------------------------------------
-  const epl = LAB.stScanProbe('epl', '', 'season');
+  const epl = LAB.stScanProbe('nhl', '', 'season');   // was EPL until it left the site
   ok('a sport with no position sets keeps the board it had',
      epl.cols.length > 0 && epl.cols.every(c => c.kind === 'g'),
      '(' + epl.cols.map(c => c.label).join(' ') + ')');

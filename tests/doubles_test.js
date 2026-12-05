@@ -69,7 +69,12 @@ const tens = (r) => CATS.filter((k) => (+r[k] || 0) >= 10).length;
   ok('three legs, in order of how often he reaches ten',
      rec.legs.length === 3 && rec.legs[0].rate >= rec.legs[1].rate && rec.legs[1].rate >= rec.legs[2].rate);
   ok('the deciding leg is the second one', rec.hard === rec.legs[1].k);
-  ok('a double-double cannot be more likely than its harder leg', rec.ddRate <= rec.legs[1].rate + 1e-9);
+  /* Two of three legs: the games with a double-double are counted at least twice in the legs'
+     totals, so its rate cannot exceed half their sum. The old check - no more likely than the
+     second leg - holds only for a two-category player; one who also reaches ten in a third
+     category can double through legs one and three, and it failed on a correct file. */
+  ok('a double-double cannot be more likely than its legs allow',
+     rec.ddRate <= (rec.legs[0].rate + rec.legs[1].rate + rec.legs[2].rate) / 2 + 1e-9);
   ok('the pane marks the leg that decides it', /the leg that decides it/.test(tx));
   ok('the fair figure is his record with the measured shrink taken off',
      Math.abs(rec.fair - Math.max(0, Math.min(0.98, df.league.shrink.intercept + df.league.shrink.slope * rec.ddRate))) < 0.002);

@@ -90,9 +90,17 @@ const text = (h) => String(h || '').replace(/<option[^>]*>[^<]*<\/option>/g, '')
     const all = logs, bp = all.reduce((a, r) => a + (+r.points || 0), 0) / all.length,
           bm = all.reduce((a, r) => a + (+r.minutes || 0), 0) / all.length;
     const d = pts / min * 30 - bp / bm * 30;
-    const sgn = (d >= 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+    // sign of the ROUNDED figure: a gap of -0.04 prints as +0.0, not as a negative zero
+    const sgn = (+d.toFixed(1) >= 0 ? '+' : '−') + Math.abs(d).toFixed(1);
+    /* Within a tenth, not to the character: the page works from the builder's rounded per-minute
+       rates and this works from the raw logs, so a gap sitting on a rounding edge prints one
+       tenth apart (and a zero can carry either sign). The claim under test is which games it
+       is measured over, and a wrong window moves it by far more than a tenth. */
+    // the page prints a gap under 0.05 as a bare "0.0", with no sign
+    const mm = tx.match(/per 30 min: ([+\u2212]?)(\d+\.\d) v his average/);
+    const shown = mm ? (mm[1] === '\u2212' ? -1 : 1) * parseFloat(mm[2]) : null;
     ok('the per-30 gap is last five against every game on file (' + sgn + ')',
-       tx.indexOf('per 30 min: ' + sgn + ' v his average') >= 0);
+       shown != null && Math.abs(shown - d) <= 0.11);
     ok('and says how many games that is', tx.indexOf('of ' + all.length + ' on file') > 0);
   } else ok('(fewer than five games on file for him)', true);
   ok('the hot-run note quotes the build\'s sample',

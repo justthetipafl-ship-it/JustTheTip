@@ -117,7 +117,7 @@ module.exports = { boot, ok, done, wait, ROOT, PAGE };
 if (require.main === module) {
   (async () => {
     console.log('page under test: ' + PAGE + '\n');
-    for (const sp of (process.argv[3] ? [process.argv[3]] : ['nfl', 'nhl', 'mlb', 'nbl', 'nba', 'epl', 'afl'])) {
+    for (const sp of (process.argv[3] ? [process.argv[3]] : ['nfl', 'nhl', 'mlb', 'nbl', 'nba', 'afl'])) {
       try {
         const t = await boot(sp);
         // fixtures arrive in tier 1; players, gamelogs and odds come with the first focus

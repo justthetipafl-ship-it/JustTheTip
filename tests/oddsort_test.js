@@ -133,8 +133,8 @@ const { boot, ok, done } = require('./harness');
 
   // ---- sorting one sport does not sort another -------------------------------------------------------
   LAB.state.view.odSort.nfl = { col: 'over', dir: -1 };
-  const epl = LAB.odProbe('epl', 'shots', null);
-  ok('each sport keeps its own sort', epl.rows.length >= 0 && !LAB.state.view.odSort.epl,
+  const epl = LAB.odProbe('nhl', 'shots', null);      // was EPL until it left the site
+  ok('each sport keeps its own sort', epl.rows.length >= 0 && !LAB.state.view.odSort.nhl,
      '(the board renders a section per sport)');
   delete LAB.state.view.odSort.nfl;
 

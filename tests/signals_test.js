@@ -40,10 +40,10 @@ const GRADER = path.resolve(__dirname, '..', 'scripts', 'grade_signals.py');
   let r = LAB.sigRecProbe({
     updated: '2026-10-12T07:57Z',
     tiles: [tile('nhl', 'Streakers', 13, 6, 0, 1.86)],
-    waiting: { mlb: { open: 8, stalled: 8 }, epl: { open: 51, stalled: 0 } }
+    waiting: { mlb: { open: 8, stalled: 8 }, nbl: { open: 51, stalled: 0 } }
   });
   ok('a sport with rows but nothing settled is named on the page',
-     /MLB/.test(r.html) && /EPL/.test(r.html),
+     /MLB/.test(r.html) && /NBL/.test(r.html),
      '(8 voided MLB rows once vanished from this table entirely)');
   ok('and the ones stuck behind a gamelog feed say so',
      /waiting on the game logs/.test(r.html));
