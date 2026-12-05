@@ -1,0 +1,121 @@
+name: Deploy site
+
+# PUBLISHES THE SITE. Replaces GitHub's built-in "deploy from the main branch".
+#
+# Why: the built-in deploy can only publish what is committed to main, so every data refresh had to
+# be a commit on main - about 186 a day, which took the repository to 850 MB. This job assembles
+# the site from two places instead: the code on main, and (once it exists) the data on the `data`
+# branch, which is overwritten rather than appended to.
+#
+# It does nothing until Pages is switched over: Settings -> Pages -> Build and deployment ->
+# Source: "GitHub Actions". Before that switch every run exits green with a note, so it is safe
+# for this file to be live first.
+#
+# Triggers. A push made by another job's token does NOT start a workflow, so "on: push" alone
+# would only catch commits made by a person. Hence workflow_run: when any data job finishes, the
+# site is published again. The clock (jtt-clock.yml) also dispatches this as a backstop.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_run:
+    workflows:
+      - "AFL fixtures + results + lineups (fitzRoy)"
+      - "AFL data (CSV ingest + build)"
+      - "AFL Ladder Stats (fitzRoy per-game)"
+      - "AFL odds fallback snapshot"
+      - "AFLW odds refresh"
+      - "AFL signal capture (pre-slate ledger freeze)"
+      - "AFL signal settle (grade frozen signals -> ledger)"
+      - "Calibrate Models"
+      - "Bet DNA"
+      - "Grade bets"
+      - "Grade Odds"
+      - "AFL injury list (footywire auto-fetch)"
+      - "AFL odds snapshot (worker -> committed file)"
+      - "JTT Ladders"
+      - "JTT MLB daily data update"
+      - "NBA quarters, zones and shot actions"
+      - "JTT NBA — data refresh (advanced)"
+      - "NBL Data"
+      - "JTT NFL — split data refresh (advanced)"
+      - "NFL drill squads"
+      - "NFL first read"
+      - "NFL plays pool"
+      - "NFL usage profiles"
+      - "JTT NHL — data refresh"
+      - "NHL extras (goalies, special teams)"
+      - "Odds feed market list"
+      - "JTT Odds Worker (all sports)"
+      - "JTT Signal Ledger"
+      - "Volumes"
+      - "AFL game logs (wheelo auto-fetch)"
+    types: [completed]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time. GitHub keeps only the newest waiting run in a group, so a burst of data
+# jobs finishing together becomes one deploy of the latest state, not a queue.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Is Pages set to deploy from Actions yet?
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MODE=$(gh api "repos/${{ github.repository }}/pages" --jq .build_type 2>/dev/null || echo unknown)
+          echo "Pages build type: $MODE"
+          if [ "$MODE" = "workflow" ]; then echo "go=yes" >> "$GITHUB_OUTPUT"; else
+            echo "go=no" >> "$GITHUB_OUTPUT"
+            echo "Pages still deploys from the branch - nothing to do until the Source is switched to GitHub Actions." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.mode.outputs.go == 'yes'
+        with:
+          ref: main
+
+      - name: Assemble the site
+        if: steps.mode.outputs.go == 'yes'
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/site"
+          # everything on main except git's own folder and the workflow definitions
+          tar --exclude=.git --exclude=.github -cf - . | tar -xf - -C "$RUNNER_TEMP/site"
+          # the data branch, laid over the top, once it exists
+          if git fetch --depth 1 origin data 2>/dev/null; then
+            git archive FETCH_HEAD | tar -xf - -C "$RUNNER_TEMP/site"
+            echo "data branch: $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "no data branch yet - publishing main as it is" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # a site with no page or no data is never published over a working one
+          test -s "$RUNNER_TEMP/site/index.html"
+          test -s "$RUNNER_TEMP/site/nba/data/players.json"
+          du -sh "$RUNNER_TEMP/site" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/configure-pages@v5
+        if: steps.mode.outputs.go == 'yes'
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.mode.outputs.go == 'yes'
+        with:
+          path: ${{ runner.temp }}/site
+
+      - id: deployment
+        if: steps.mode.outputs.go == 'yes'
+        uses: actions/deploy-pages@v4
