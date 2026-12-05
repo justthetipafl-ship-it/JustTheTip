@@ -119,3 +119,21 @@ jobs:
       - id: deployment
         if: steps.mode.outputs.go == 'yes'
         uses: actions/deploy-pages@v4
+
+      # WHAT THE VISITOR'S BROWSER IS TOLD. Printed after every deploy so caching behaviour is a
+      # fact in the log rather than a guess: whether an unchanged file keeps its ETag from one
+      # deploy to the next decides whether a returning visitor re-downloads it.
+      - name: Check the live site
+        if: steps.mode.outputs.go == 'yes'
+        continue-on-error: true
+        run: |
+          sleep 20
+          for f in index.html nba/data/players.json nba/data/odds.json nba/data/gamelogs_2026.json nba/config.js; do
+            echo "== $f"
+            curl -sS -m 30 -o /dev/null -D - -H 'Accept-Encoding: gzip' "https://justthetipaus.com/$f" \
+              | grep -iE '^(HTTP|etag|last-modified|cache-control|content-encoding|content-length|age|server|cf-cache-status|x-served-by)' || true
+          done
+          E=$(curl -sS -m 30 -o /dev/null -D - "https://justthetipaus.com/nba/data/gamelogs_2026.json" | grep -i '^etag' | tr -d '\r' | sed 's/^[^:]*: *//')
+          echo "== conditional request with $E"
+          curl -sS -m 30 -o /dev/null -w '%{http_code}\n' -H "If-None-Match: $E" "https://justthetipaus.com/nba/data/gamelogs_2026.json"
+
