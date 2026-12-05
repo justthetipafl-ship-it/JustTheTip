@@ -1,0 +1,72 @@
+/* THE MARKETS VIEW ON EVERY SPORT
+ *
+ *   node tests/markets_sports_test.js
+ *
+ * One layout, driven by a table per sport. For NFL, NHL and NBL this opens the upcoming game
+ * with the most prices and checks the same things markets_test.js checks in depth for NBA:
+ * the tabs belong to the sport, every row is in the game, a price is the best the books offer,
+ * and the form under a name comes from that sport's own game logs.
+ */
+const { boot } = require('./harness');
+
+let pass = 0, fail = 0;
+function ok(what, cond, extra) {
+  if (cond) { pass++; console.log('  ok   ' + what + (extra ? ' ' + extra : '')); }
+  else { fail++; console.log('  FAIL ' + what + (extra ? ' ' + extra : '')); }
+}
+const WANT = {
+  nfl: { tabs: ['Receiving', 'Rushing', 'Passing', 'Touchdowns'], mkt: 'recYds', not: ['Points', 'Rebounds'] },
+  nhl: { tabs: ['Shots', 'Points', 'Goals'], mkt: 'points', not: ['Rebounds', 'Receiving'] },
+  nbl: { tabs: ['Points', 'Rebounds', 'Assists', 'Threes'], mkt: 'points', not: ['Receiving', '1st Quarter'] }
+};
+
+(async () => {
+  for (const sport of Object.keys(WANT)) {
+    console.log(sport.toUpperCase());
+    const W = WANT[sport];
+    const t = await boot(sport);
+    await t.focus(0);
+    const LAB = t.LAB, S = t.S, odds = S.data.odds || {};
+    LAB.bkForce(true);
+    const live = (LAB.bkHomeProbe().sports.live.find(x => x.k === sport) || { games: [] }).games;
+    let g = null, rows = [];
+    for (const gm of live.slice(0, 10)) {
+      const r = LAB.bkProbe(sport, gm.g, W.mkt).rows;
+      if (r.length > rows.length) { rows = r; g = gm.g; }
+    }
+    if (!g || rows.length < 3) { console.log('  skip - no upcoming ' + sport + ' game has ' + W.mkt + ' prices right now'); continue; }
+    LAB.focus(sport, (S.data.fixture || []).indexOf(g)); await t.wait(400);
+    const html = t.app().innerHTML;
+    const tabs = [...html.matchAll(/class="mk-tab[^"]*"[^>]*>([^<·]+)/g)].map(m => m[1].trim());
+    ok('the game opens in the Markets view', /mk-tabs/.test(html) && /mk-shell/.test(html), '(' + rows.length + ' players priced)');
+    // a market tab appears only when a book has priced it for this game, so not every one need be here
+    ok('with this sport’s tabs', W.tabs.filter(x => tabs.indexOf(x) >= 0).length >= 2 && W.not.every(x => tabs.indexOf(x) < 0)
+       && tabs.indexOf('Degen') === 0 && tabs.indexOf('Game') === tabs.length - 1, '(' + tabs.join(' · ') + ')');
+    ok('every row is a player in this game', rows.every(x => [String(g.home), String(g.away)].indexOf(String(x.team)) >= 0));
+
+    const r = rows.find(x => x.ln && x.vals.length >= 5) || rows.find(x => x.ln) || rows[0];
+    if (r.ln) {
+      const mine = (odds.books && odds.books.length ? odds.books : odds.lines || [])
+        .filter(o => o.market === W.mkt && o.line === r.ln.line && rows.some(() => true) && S.idx && LAB.bkProbe && o.player && o.over != null
+                     && (o.player === r.name || o.player.replace(/[^a-z]/gi, '') === r.name.replace(/[^a-z]/gi, '')));
+      ok('the over is the best price at his line', mine.length > 0 && r.ln.over.price === Math.max(...mine.map(o => +o.over)),
+         '(' + r.name + ' ' + r.ln.line + ' @ ' + r.ln.over.price + ' ' + r.ln.over.book + ')');
+    }
+    const logs = (S.idx.logsByName[r.name] || []);
+    ok('his form comes from this sport’s logs', r.l5.length > 0 && r.l5.every(v => typeof v === 'number') && logs.length >= r.l5.length,
+       '(' + r.l5.join(' ') + ')');
+    ok('the ladder offers rungs the books have posted',
+       // drawn or folded: a tab with several markets opens on its first section only
+       Object.keys(r.rung).length > 0 && /<b>(To Score )?N\+ /.test(html));
+    LAB.bkOpen(W.mkt + '|ou|' + r.name); await t.wait(250);
+    const open = t.app().innerHTML;
+    ok('a row opens on Form and Every book', /mk-bars/.test(open) && /Every book/.test(open));
+    LAB.bkOpen(W.mkt + '|ou|' + r.name);
+    const N = Object.keys(r.rung).map(Number).sort((a, b) => a - b)[0];
+    const before = (LAB.state.view.cmbLegs || []).length;
+    LAB.bkLeg(sport, r.name, W.mkt, N); await t.wait(500);
+    ok('a tapped price becomes a leg', (LAB.state.view.cmbLegs || []).length === before + 1, '(' + r.name + ' ' + N + '+)');
+  }
+  console.log('\n' + pass + ' passed, ' + fail + ' failed');
+  process.exit(fail ? 1 : 0);
+})();

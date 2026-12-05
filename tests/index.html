@@ -21542,7 +21542,7 @@ function nbaBoard(key, g, src){
    this file can be promoted to the live site for other reasons without the new view showing. */
 var BK_FORCE = null;
 function bkOn(key){
-  if (key !== 'nba') return false;
+  if (!BK_SPORT[key]) return false;
   if (BK_FORCE != null) return !!BK_FORCE;
   try { if (localStorage.getItem('jtt_book') === '1') return true; } catch(e){}
   return /^\/tests(\/|$)/.test(location.pathname);
@@ -21557,6 +21557,60 @@ var BK_RUNGS = { points:[10,15,20,25,30,35,40], rebounds:[4,6,8,10,12,14], assis
                  threes:[1,2,3,4,5,6], pra:[15,20,25,30,35,40,45], pr:[10,15,20,25,30,35,40],
                  pa:[10,15,20,25,30,35,40], ra:[6,8,10,12,14,16], steals:[1,2,3], blocks:[1,2,3] };
 var BK_BOARD = { points:'pts', assists:'play', rebounds:'glass', threes:'deep' };   // for the opponent rank
+/* EVERY SPORT, ONE LAYOUT. What differs between them is a table: which tabs a game has, which
+   markets sit under each, and which column of the game log says a player took the field. The
+   market names come from each sport's own config, and the ladder rungs from whatever the books
+   have actually posted, so a market a book adds later appears without anyone listing it here. */
+var BK_HOOPS_TABS = [['degen','Degen'], ['points','Points'], ['rebounds','Rebounds'], ['assists','Assists'],
+                     ['threes','Threes'], ['combos','Combos'], ['defence','Defence']];
+var BK_SPORT = {
+  nba: { tabs:BK_HOOPS_TABS.concat([['q1','1st Quarter'], ['game','Game']]), mkts:BK_MKTS, hoops:true,
+         play:{ f:'minutes', unit:' min', dp:0 } },
+  nbl: { tabs:BK_HOOPS_TABS.concat([['game','Game']]), mkts:BK_MKTS, hoops:true,
+         play:{ f:'minutes', unit:' min', dp:0 } },
+  nfl: { tabs:[['degen','Degen'], ['receiving','Receiving'], ['rushing','Rushing'], ['passing','Passing'],
+               ['td','Touchdowns'], ['defence','Defence & Kicking'], ['game','Game']],
+         mkts:{ receiving:['recYds','receptions','longRec'], rushing:['rushYds','rushAtt','rushRecYds','longRush'],
+                passing:['passYds','passTds','passAtt','passInt','longComp'], td:['anytimeTd'],
+                defence:['tackles','sacks','fgMade','kickingPts'] },
+         play:{ f:'snapPct', unit:'% snaps', dp:0 } },
+  nhl: { tabs:[['degen','Degen'], ['shots','Shots'], ['points','Points'], ['goals','Goals'], ['assists','Assists'],
+               ['other','Other'], ['game','Game']],
+         mkts:{ shots:['shots'], points:['points'], goals:['goals'], assists:['assists'], other:['ppPoints','blocks','hits','saves'] },
+         play:{ f:'toiMin', unit:' min TOI', dp:0 } }
+};
+var BK_EXTRA_NAME = { longRec:'Longest Reception', longRush:'Longest Rush', longComp:'Longest Completion',
+                      anytimeTd:'Anytime Touchdown', rushRecYds:'Rush + Rec Yds' };
+function bkLabel(key, mkt){
+  if (BK_SPORT[key] && BK_SPORT[key].hoops && BK_NAME[mkt]) return BK_NAME[mkt];
+  var m = (cmbMarkets(key) || []).filter(function(x){ return x[0] === mkt; })[0];
+  return m ? m[1] : (BK_EXTRA_NAME[mkt] || mkt);
+}
+/* A game he played in. Each sport marks that differently; where a row carries no such mark at
+   all (older NFL rows have no snap share) it is taken as played. */
+function bkLogs(key, name){
+  var cfg = BK_SPORT[key] || {}, f = cfg.play && cfg.play.f;
+  var all = ((state.sports[key].idx || {}).logsByName || {})[name] || [];
+  return sortLogsDesc(all.filter(function(x){ return !f || x[f] == null || +x[f] > 0; }).slice());
+}
+function bkVal(key, row, mkt){
+  if (BK_SPORT[key] && BK_SPORT[key].hoops) return bkStat(row, mkt);
+  var v = statOf(key, row, mkt);
+  return v == null || !isFinite(+v) ? null : +v;
+}
+/* Which rungs a ladder shows: the round ones for basketball, where the books post every half
+   point; elsewhere whatever most of the priced players have, thinned to seven columns. */
+function bkRungs(key, mkt, rows){
+  var have = function(N){ return rows.some(function(r){ return r.rung[N]; }); };
+  if (BK_SPORT[key].hoops && BK_RUNGS[mkt]) return BK_RUNGS[mkt].filter(have);
+  var n = {}; rows.forEach(function(r){ Object.keys(r.rung).forEach(function(N){ n[N] = (n[N] || 0) + 1; }); });
+  var floor = Math.max(1, Math.ceil(rows.length * 0.25));
+  var all = Object.keys(n).map(Number).filter(function(N){ return n[N] >= floor; }).sort(function(a, b){ return a - b; });
+  if (all.length <= 7) return all;
+  var out = [];
+  for (var i = 0; i < 7; i++) out.push(all[Math.round(i * (all.length - 1) / 6)]);
+  return out.filter(function(v, i, a){ return a.indexOf(v) === i; });
+}
 function bkStat(r, m){
   var n = function(f){ return +r[f] || 0; };
   if (m === 'pra') return n('points') + n('rebounds') + n('assists');
@@ -21589,19 +21643,24 @@ function bkRows(key, g, mkt){
     if (!p || !p.name || !teams[normTeam(p.team)]) return;
     var e = byP[oddsPlayer(key, p.name)]; if (!e) return;
     var team = teams[normTeam(p.team)], opp = normTeam(team) === normTeam(g.home) ? g.away : g.home;
-    var logs = nbLogs(key, p.name), vals = logs.map(function(x){ return bkStat(x, mkt); });
+    // only games that carry this stat at all: a market the logs do not record has no form to show
+    var logs = bkLogs(key, p.name).filter(function(x){ return bkVal(key, x, mkt) != null; });
+    var vals = logs.map(function(x){ return bkVal(key, x, mkt); });
+    var pf = (BK_SPORT[key].play || {}).f;
     /* THIS SEASON for the season figures. Three seasons of logs are loaded, and "30% of 154" on
        a second-year player is mostly a statement about his rookie year. Recent form (last 5,
        last 10) still reads straight down the log, across the summer if it has to. */
     var cs = curSeason(key);
     var now = logs.filter(function(x){ return +(x.Year || x.year) === cs && (x.st == null || +x.st === 2); })
-                  .map(function(x){ return bkStat(x, mkt); });
+                  .map(function(x){ return bkVal(key, x, mkt); });
     var ln = e.two ? nbLine(key, p.name, mkt) : null;
     var l5 = logs.slice(0, 5), l10 = vals.slice(0, 10);
     var r = { name:p.name, team:team, opp:opp, ln:ln, rung:e.rung, vals:vals, games:now.length,
               l5:vals.slice(0, 5).reverse(),                                   // oldest first, newest last
               avg:now.length ? now.reduce(function(a, b){ return a + b; }, 0) / now.length : null,
-              min5:l5.length ? l5.reduce(function(a, x){ return a + (+x.minutes || 0); }, 0) / l5.length : null,
+              min5:(function(){
+                var m = l5.filter(function(x){ return pf && x[pf] != null; });
+                return m.length ? m.reduce(function(a, x){ return a + (+x[pf] || 0); }, 0) / m.length : null; })(),
               rk:cfg ? nbDefRank(key, cfg, opp) : null };
     /* AGAINST TONIGHT'S OPPONENT: every game on file against them, this season and earlier. It is
        usually a handful of games, so the count is always printed beside it. */
@@ -21609,7 +21668,7 @@ function bkRows(key, g, mkt){
     var vs = logs.filter(function(x){
       var o = x.Opp != null ? x.Opp : x.opp; if (o == null) return false;
       return normTeam(o) === oppN || String(o).toUpperCase() === oppA;
-    }).map(function(x){ return bkStat(x, mkt); });
+    }).map(function(x){ return bkVal(key, x, mkt); });
     r.vs = vs.length ? { n:vs.length, avg:vs.reduce(function(a, b){ return a + b; }, 0) / vs.length,
                          over:ln ? vs.filter(function(v){ return v > ln.line; }).length : null } : null;
     if (ln){
@@ -21665,13 +21724,15 @@ function bkWho(key, r, sig, line, xid){
   if (r.ln && r.n10) bits.push('L10 <b>' + r.over10 + '/' + r.n10 + '</b>');
   if (r.ln && r.overAll != null) bits.push('season <b>' + Math.round(r.overAll * 100) + '%</b> of ' + r.games);
   if (r.avg != null) bits.push('avg <b>' + r.avg.toFixed(1) + '</b>');
-  if (r.min5 != null) bits.push('<b>' + r.min5.toFixed(0) + '</b> min');
+  var pc = BK_SPORT[key].play || {};
+  if (r.min5 != null) bits.push('<b>' + (r.min5 * (pc.scale || 1)).toFixed(pc.dp || 0) + '</b>' + esc(pc.unit || ''));
   if (r.rk) bits.push(esc(abbrOf(key, r.opp)) + ' allow ' + ordinalish(r.rk.rank) + '-most');
   var vsLine = r.vs ? '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · '
       + (r.vs.over != null ? '<b>' + r.vs.over + '/' + r.vs.n + '</b> over · ' : '')
       + 'avg <b>' + r.vs.avg.toFixed(1) + '</b>' + (r.vs.over == null ? ' in ' + r.vs.n : '')
       + (r.vs.n === 1 ? ' (one game)' : '') + '</div>'
-    : '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · no games on file</div>';
+    : '<div class="mk-st mk-vs">' + (r.vals.length ? 'v ' + esc(abbrOf(key, r.opp)) + ' · no games on file'
+        : 'The game logs do not record this stat, so there is no form to show.') + '</div>';
   var open = state.view.bkOpen === xid;
   return '<div class="mk-who" role="button" tabindex="0" aria-expanded="' + open + '" onclick="LAB.bkOpen(\'' + jsq(xid) + '\')" title="Open his research here">'
     + '<div class="mk-nm"><b>' + esc(r.name) + '</b><i>' + esc(abbrOf(key, r.team)) + '</i>' + tags
@@ -21710,7 +21771,7 @@ function bkOverUnder(key, g, mkt, sig, startShut){
               : '<div class="mk-p na">—</div>')
           + '</div>' + (state.view.bkOpen === xid ? bkExpand(key, g, mkt, r) : '');
       }).join('');
-  return bkSection(mkt + '|ou', BK_NAME[mkt] + ' — Over / Under', rows.length + ' players', body,
+  return bkSection(mkt + '|ou', bkLabel(key, mkt) + ' — Over / Under', rows.length + ' players', body,
     'Green scores cleared tonight’s line; the outlined one is his most recent game. L10 is his last ten; season and average are this season only. '
     + 'The second line is every game on file against tonight’s opponent. '
     + 'Each price is the best of the books that have posted, named under it.', startShut);
@@ -21718,8 +21779,7 @@ function bkOverUnder(key, g, mkt, sig, startShut){
 /* The ladder: "To score N+", every rung the books have posted, with how often he has got there. */
 function bkLadder(key, g, mkt, sig, startShut){
   var rows = bkRows(key, g, mkt);
-  var want = BK_RUNGS[mkt] || [];
-  var rungs = want.filter(function(N){ return rows.some(function(r){ return r.rung[N]; }); });
+  var rungs = bkRungs(key, mkt, rows);
   rows = rows.filter(function(r){ return rungs.some(function(N){ return r.rung[N]; }); });
   if (!rows.length || !rungs.length) return '';
   var grid = 'grid-template-columns:minmax(150px,1fr) repeat(' + rungs.length + ',58px)';
@@ -21735,9 +21795,10 @@ function bkLadder(key, g, mkt, sig, startShut){
             }).join('') + '</div>'
           + (state.view.bkOpen === xid ? '<div style="min-width:560px">' + bkExpand(key, g, mkt, r) + '</div>' : '');
       }).join('') + '</div>';
-  return bkSection(mkt + '|lad', 'To Score ' + (mkt === 'threes' ? 'N+ Threes' : 'N+ ' + BK_NAME[mkt]), rows.length + ' players', body,
+  return bkSection(mkt + '|lad', (BK_SPORT[key].hoops ? 'To Score N+ ' : 'N+ ') + (mkt === 'threes' ? 'Threes' : bkLabel(key, mkt)),
+    rows.length + ' players', body,
     'Under each price: how many of his last ten games reached that number. Swipe sideways for more rungs. '
-    + 'The books post many more rungs than fit here; these are the round ones.', startShut);
+    + 'The books post more rungs than fit here; these are the ones most players have.', startShut);
 }
 /* ===== A PLAYER, OPENED IN PLACE =============================================================
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
@@ -21753,9 +21814,10 @@ var BK_XTABS = {
 };
 var BK_XCOMBO = [['form','Form'], ['pts','Scoring'], ['dd','Doubles'], ['wo','Without'], ['books','Every book']];
 function bkXForm(key, mkt, r){
-  var logs = nbLogs(key, r.name).slice(0, 10).reverse();           // oldest first
-  if (!logs.length) return '<div class="mk-dim">No games on file.</div>';
-  var vals = logs.map(function(x){ return bkStat(x, mkt); });
+  var logs = bkLogs(key, r.name).filter(function(x){ return bkVal(key, x, mkt) != null; }).slice(0, 10).reverse();   // oldest first
+  if (!logs.length) return '<div class="mk-dim">The game logs do not record this stat for him.</div>';
+  var vals = logs.map(function(x){ return bkVal(key, x, mkt); });
+  var pc = BK_SPORT[key].play || {};
   var line = r.ln ? r.ln.line : null;
   var top = Math.max.apply(null, vals.concat([line || 0, 1])) * 1.08;
   var bars = vals.map(function(v){
@@ -21764,8 +21826,9 @@ function bkXForm(key, mkt, r){
   var opps = logs.map(function(x){ return '<span>' + esc(String(x.Opp || x.opp || '')) + '</span>'; }).join('');
   var mean = function(a){ return a.length ? a.reduce(function(p, c){ return p + c; }, 0) / a.length : null; };
   var l5 = mean(vals.slice(-5)), l10 = mean(vals);
-  var mins = nbLogs(key, r.name), cs = curSeason(key);
-  var mSeason = mean(mins.filter(function(x){ return +(x.Year || x.year) === cs; }).map(function(x){ return +x.minutes || 0; }));
+  var mins = bkLogs(key, r.name), cs = curSeason(key);
+  var mSeason = mean(mins.filter(function(x){ return +(x.Year || x.year) === cs && pc.f && x[pc.f] != null; })
+                         .map(function(x){ return (+x[pc.f] || 0) * (pc.scale || 1); }));
   var cell = function(l, v){ return '<div class="mk-cell"><small>' + l + '</small><b>' + v + '</b></div>'; };
   return '<div class="mk-dim">His last ' + vals.length + ' games, oldest to newest' + (line != null ? ', against tonight’s ' + line : '') + '.</div>'
     + '<div class="mk-bars">' + bars
@@ -21775,7 +21838,8 @@ function bkXForm(key, mkt, r){
       + cell('Last 5 average', l5 != null ? l5.toFixed(1) : '—')
       + cell('Last 10 average', l10 != null ? l10.toFixed(1) : '—')
       + cell('This season (' + r.games + ')', r.avg != null ? r.avg.toFixed(1) : '—')
-      + cell('Minutes: last 5 / season', (r.min5 != null ? r.min5.toFixed(0) : '—') + ' / ' + (mSeason != null ? mSeason.toFixed(0) : '—'))
+      + cell(esc((pc.unit || '').replace(/^[ %]+/, '').replace(/^./, function(c){ return c.toUpperCase(); }) || 'Time') + ': last 5 / season',
+             (r.min5 != null ? (r.min5 * (pc.scale || 1)).toFixed(0) : '—') + ' / ' + (mSeason != null ? mSeason.toFixed(0) : '—'))
       + cell('v ' + esc(abbrOf(key, r.opp)) + (r.vs ? ' (' + r.vs.n + ' game' + (r.vs.n === 1 ? '' : 's') + ')' : ''),
              r.vs ? r.vs.avg.toFixed(1) + (r.vs.over != null ? ' · ' + r.vs.over + '/' + r.vs.n + ' over' : '') : '—')
     + '</div>';
@@ -21796,7 +21860,7 @@ function bkXBooks(key, mkt, r){
     + '<div class="mk-dim" style="margin-top:8px">Every book that has posted this market for him. The best price each way is highlighted; books do not always agree on the line.</div>';
 }
 function bkExpand(key, g, mkt, r){
-  var tabs = BK_XTABS[mkt] || BK_XCOMBO;
+  var tabs = key === 'nba' ? (BK_XTABS[mkt] || BK_XCOMBO) : [['form','Form'], ['books','Every book']];
   var tab = state.view.bkX || 'form';
   if (!tabs.some(function(t){ return t[0] === tab; })) tab = 'form';
   var body = '';
@@ -21831,7 +21895,8 @@ function bkExpand(key, g, mkt, r){
    Degen signals. Both are hidden under 1100px, where the tab bar and the Check My Bet button
    already do those jobs. */
 function bkLeft(key, g){
-  var games = crewGames(key, 36).map(function(x){
+  // the sport's own window: a day and a half for the daily sports, the week's round for NFL
+  var games = crewGames(key).map(function(x){
     var on = normTeam(x.g.home) === normTeam(g.home) && normTeam(x.g.away) === normTeam(g.away);
     return '<button type="button" class="mk-g' + (on ? ' on' : '') + '" onclick="LAB.focus(\'' + key + '\',' + x.i + ')">'
       + esc(abbrOf(key, x.g.away)) + ' @ ' + esc(abbrOf(key, x.g.home))
@@ -21845,7 +21910,7 @@ function bkLeft(key, g){
       + esc(SPORTS[k].name) + (n ? '<span>' + n + '</span>' : '') + '</button>');
   });
   return '<aside class="mk-left" aria-label="Games and sports">'
-    + '<div class="mk-rh">' + esc(SPORTS[key].name) + ' · NEXT UP</div>' + (games || '<div class="mk-dim">No games in the next day and a half.</div>')
+    + '<div class="mk-rh">' + esc(SPORTS[key].name) + ' · NEXT UP</div>' + (games || '<div class="mk-dim">Nothing else coming up.</div>')
     + (live.length ? '<div class="mk-rh dim">IN SEASON</div>' + live.join('') : '')
     + (off.length ? '<div class="mk-rh dim">NOTHING SCHEDULED</div>' + off.join('') : '')
     + '</aside>';
@@ -21989,15 +22054,32 @@ function bkHome(){
     + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
   return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + secs + '</div>' + right + '</div>';
 }
+/* The tab in view. The choice is remembered across games, so a tab one sport has and another
+   does not (Points, on an NFL game) falls back to that sport's first market. */
+function bkTabNow(key, g){
+  var tabs = g ? bkTabsFor(key, g) : BK_SPORT[key].tabs, want = state.view.bkTab;
+  if (tabs.some(function(t){ return t[0] === want; })) return want;
+  var first = tabs.filter(function(t){ return BK_SPORT[key].mkts[t[0]]; })[0];
+  return first ? first[0] : tabs[0][0];
+}
+/* The tabs this game has: a market tab is offered only when a book has priced something in it
+   (NHL's Other, most nights, has nothing). Degen, Game and the like are always there. If nothing
+   is priced at all the market tabs all stay, so the page says so rather than looking broken. */
+function bkTabsFor(key, g){
+  var cfg = BK_SPORT[key];
+  var has = function(t){ return (cfg.mkts[t] || []).some(function(m){ return bkRows(key, g, m).length; }); };
+  var any = cfg.tabs.some(function(t){ return cfg.mkts[t[0]] && has(t[0]); });
+  return cfg.tabs.filter(function(t){ return !cfg.mkts[t[0]] || !any || has(t[0]); });
+}
 function bkTabBar(key, g){
-  var tab = state.view.bkTab || 'points', sig = bkSignals(key, g);
-  return '<nav class="mk-tabs" aria-label="Markets">' + BK_TABS.map(function(t){
+  var tab = bkTabNow(key, g), sig = bkSignals(key, g);
+  return '<nav class="mk-tabs" aria-label="Markets">' + bkTabsFor(key, g).map(function(t){
     return '<button type="button" class="mk-tab' + (t[0] === 'degen' ? ' dg' : '') + (tab === t[0] ? ' on' : '') + '" '
       + 'onclick="LAB.bkTab(\'' + t[0] + '\')">' + t[1] + (t[0] === 'degen' && sig.n ? ' · ' + sig.n : '') + '</button>';
   }).join('') + '</nav>';
 }
 function bkView(key, g){
-  var tab = state.view.bkTab || 'points', sig = bkSignals(key, g), body = '';
+  var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
   if (tab === 'degen') body = signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
   else if (tab === 'game') body = moBlock(key, g) + cardSection('match', key, g) + cardSection('team', key, g);
   else if (tab === 'q1') body = bkSection('q1', '1st Quarter', 'no book prices', nbaQ1Section(key, g) || '',
@@ -22005,12 +22087,16 @@ function bkView(key, g){
   else {
     /* A tab with several markets (Combos has four) opens on its first section and lists the
        rest folded, the way a bookmaker's page does - eight open tables is twelve screens. */
-    var many = (BK_MKTS[tab] || []).length > 1;
-    body = (BK_MKTS[tab] || []).map(function(m, i){
-      return bkOverUnder(key, g, m, sig, many && i > 0) + bkLadder(key, g, m, sig, many);
+    var many = (MK[tab] || []).length > 1;
+    var opened = false;
+    body = (MK[tab] || []).map(function(m){
+      // the first section that has anything in it starts open; the rest start folded
+      var ou = bkOverUnder(key, g, m, sig, many && opened); if (ou) opened = true;
+      var lad = bkLadder(key, g, m, sig, many && opened); if (lad) opened = true;
+      return ou + lad;
     }).join('');
     if (!body) body = '<div class="empty" style="padding:16px"><i class="ti ti-coin-off"></i>The books have not posted '
-      + esc(tab) + ' markets for this game yet. They usually appear on the day.</div>';
+      + 'these markets for this game yet. They usually appear closer to the start.</div>';
   }
   return bkTabBar(key, g) + body
     + '<div class="mk-note" style="border:0;padding:6px 2px 14px">Research tool. No bets are taken here; prices are the best '
