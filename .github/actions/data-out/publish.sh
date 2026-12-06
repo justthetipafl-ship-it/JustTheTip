@@ -46,6 +46,14 @@ N=$(tr -cd '\0' < "$CHANGES" | wc -c); N=$((N / 2))
 echo "data out: $N file(s) changed by this job"
 tr '\0' '\n' < "$CHANGES" | paste - - | head -40
 
+# THE GUARD. One check, here, for every job: does what this job is about to publish look like a
+# refresh, or like a build that ran on bad input? (A season stepping back, a ledger shrinking,
+# a file that is not JSON.) If it trips, nothing is published and the job fails.
+GUARD="$(git rev-parse --show-toplevel)/scripts/data_guard.py"
+if [ -f "$GUARD" ]; then
+  python3 "$GUARD" --before "$IN" --root "$(git rev-parse --show-toplevel)" --changes "$CHANGES" || exit 1
+fi
+
 # 2 and 3. apply to the branch as it stands, push if it has not moved
 for attempt in 1 2 3 4 5 6 7 8; do
   git fetch --no-tags --depth 1 "$REMOTE" data

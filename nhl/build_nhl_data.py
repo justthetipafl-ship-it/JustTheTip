@@ -354,7 +354,12 @@ def write_all(out_dir, gl_seasons, by_season, players, teams, dvp, results, fixt
     rec = set(gl_seasons)
     results = [r for r in results if str(r.get("season")) in rec]
     cur_yr = end_year(current)
-    meta = {"league": "nhl", "label": "NHL", "sportKey": "nhl", "seasons": gl_seasons,
+    # `created`: when this build ran, in the same form NBA and NFL write it. The site health job
+    # reads it to tell a fresh build from one that stopped running; without it NHL could go stale
+    # for days and nothing would say so.
+    import datetime as _dt
+    meta = {"created": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "league": "nhl", "label": "NHL", "sportKey": "nhl", "seasons": gl_seasons,
             "currentSeason": cur_yr, "gamelogFiles": gl_files,
             "summary": {"players": len(players), "teams": len(teams), "dvp": len(dvp),
                         "gamelogs": sum(len(by_season[y]) for y in gl_seasons),

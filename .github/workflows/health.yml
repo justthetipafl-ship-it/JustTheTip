@@ -1,0 +1,68 @@
+name: Site health
+
+# Looks at what the site is serving and fails when something is quietly wrong: a sport with games
+# on whose odds or build have gone stale, a job that has failed twice running, a site that has
+# stopped deploying, data that has turned up on main, a bet ledger that has shrunk.
+#
+# Every incident so far happened with every job green. This is the job that goes red.
+#
+# It writes data/health.json either way, so the page can show the state of its own data.
+# To be told on Discord as well, add a repository secret DISCORD_WEBHOOK (a channel webhook URL);
+# without it the job still fails red and GitHub sends its usual failed-run email.
+
+on:
+  schedule:
+    - cron: "27 */2 * * *"       # every two hours, off the minutes the data jobs use
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: site-health
+  cancel-in-progress: true
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
+      - name: Self-tests
+        run: |
+          python3 scripts/health_check.py --selftest
+          python3 scripts/data_guard.py --selftest
+      - name: Recent job history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${{ github.repository }}/actions/runs?per_page=100" > "$RUNNER_TEMP/runs.json" || echo '[]' > "$RUNNER_TEMP/runs.json"
+      - name: Check
+        id: check
+        run: |
+          set +e
+          python3 scripts/health_check.py --out data/health.json --runs "$RUNNER_TEMP/runs.json" | tee "$RUNNER_TEMP/health.log"
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          { echo '### Site health'; echo '```'; cat "$RUNNER_TEMP/health.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish data
+        uses: ./.github/actions/data-out
+        with:
+          message: "Site health"
+          paths: data/health.json
+      - name: Tell Discord
+        if: steps.check.outputs.code != '0' && env.HOOK != ''
+        env:
+          HOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          h = json.load(open('data/health.json'))
+          lines = ['**JTT site health: %d problem(s)**' % len(h['problems'])] + ['- %s: %s' % (p['where'], p['what']) for p in h['problems'][:12]]
+          req = urllib.request.Request(os.environ['HOOK'], data=json.dumps({'content': '\n'.join(lines)[:1900]}).encode(),
+                                       headers={'Content-Type': 'application/json', 'User-Agent': 'jtt-health'})
+          urllib.request.urlopen(req, timeout=20)
+          PY
+      - name: Fail if anything is wrong
+        if: steps.check.outputs.code != '0'
+        run: |
+          echo "::error::Site health found problems - see the summary above."
+          exit 1

@@ -338,7 +338,10 @@ def main():
         n = "gamelogs_%s.json" % yr
         json.dump(by_season[yr], open(os.path.join(DATA, n), "w"), separators=(",", ":"))
         gl_files.append(n)
-    meta = {"league": "nbl", "label": "NBL", "sportKey": "nbl", "seasons": gl_seasons, "currentSeason": cur,
+    # `created`: when this build ran, as NBA and NFL write it - the site health job reads it
+    import datetime as _dt
+    meta = {"created": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "league": "nbl", "label": "NBL", "sportKey": "nbl", "seasons": gl_seasons, "currentSeason": cur,
             "gamelogFiles": gl_files, "day": None,
             "summary": {"players": len(players), "teams": len(teams), "gamelogs": sum(len(by_season[y]) for y in gl_seasons),
                         "results": len(results), "fixtures": len(fixtures), "dvp": len(dvp)}}
