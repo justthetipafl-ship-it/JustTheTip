@@ -2023,6 +2023,9 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-fresh{font-size:11px;color:var(--text-3);margin:-4px 2px 10px;line-height:1.5;}
+  .mk-fresh.warn{color:#f5c451;border:1px solid rgba(245,196,81,.4);border-radius:8px;padding:8px 10px;margin:0 0 10px;}
+  .mk-fresh b{display:block;font-weight:700;margin-top:2px;}
   .mk-report{padding:14px 16px;} .mk-report .mr-hero{display:none;}   /* the game's own header is directly above */
   .mk-bk.fair{border-top:1px solid var(--border-strong);color:var(--text-2);font-weight:700;}
   .mk-ln{text-align:center;font-weight:800;font-size:15px;font-family:var(--font-mono);}
@@ -11266,7 +11269,7 @@ function focusPage(){
      page - a heading that separated the fixture from its own prices for no reason. */
   /* THE MARKETS VIEW replaces the cards while it is on; the Research switch brings them back. */
   if (bkOn(key) && state.view.bkMode === 'report' && !state.view.nerd)
-    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3
+    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + bkFresh(key, g)
       + (S.t3 === 'ready' ? '<div class="mk-sec mk-report">' + matchReport(key, g) + '</div>' : '') + '</div>'
       + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   if (bkOn(key) && state.view.bkMode !== 'research' && !state.view.nerd)
@@ -22238,9 +22241,69 @@ function bkRight(key, g){
   return '<aside class="mk-right" aria-label="Bet slip and signals">' + slip + degen
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
 }
+/* ===== HOW FRESH IS THIS (staging) ============================================================
+   One line under the game: when the prices were last checked, when the stats were last built,
+   and which season they are for. On 1 December 2026 the NBA tool showed last season's data for
+   eight hours and the page gave no sign of it. This line would have read "2025-26 season".
+
+   It turns amber, and says why, on the same rules the site health job uses: prices more than
+   6 hours old with the game inside a day, stats not rebuilt for 36 hours, or anything the health
+   job itself has flagged for this sport (data/health.json, written every two hours). */
+var BK_HEALTH = { loaded:false, loading:false, data:null };
+var BK_END_YEAR = { nba:1, nhl:1, nbl:1 };        // these name a season by the year it ends in
+function loadHealth(){
+  if (BK_HEALTH.loaded || BK_HEALTH.loading) return;
+  BK_HEALTH.loading = true;
+  fetch('/data/health.json', { cache:'no-cache' })
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){ BK_HEALTH.loaded = true; BK_HEALTH.loading = false; BK_HEALTH.data = j; if (j) render(); })
+    .catch(function(){ BK_HEALTH.loaded = true; BK_HEALTH.loading = false; });
+}
+function bkAgo(ms, now){
+  var m = Math.max(0, Math.round((now - ms) / 60000));
+  if (m < 1) return 'just now';
+  if (m < 90) return m + ' min ago';
+  var h = Math.round(m / 60);
+  return h < 48 ? h + ' h ago' : Math.round(h / 24) + ' days ago';
+}
+function bkSeasonName(key, cur){
+  var y = parseInt(cur, 10); if (!y) return '';
+  return BK_END_YEAR[key] ? (y - 1) + '-' + String(y).slice(2) + ' season' : y + ' season';
+}
+/* { parts:[text], warn:[text] } - kept apart from the markup so a test can read it. */
+function bkFreshFacts(key, g, now, health){
+  var S = state.sports[key], od = S.data.oddsAll || S.data.odds || {}, meta = S.data.meta || {};
+  var parts = [], warn = [];
+  var ts = function(v){ if (!v) return null; var t = Date.parse(/[Zz]|[+\-]\d\d:?\d\d$/.test(String(v)) ? v : v + 'Z'); return isNaN(t) ? null : t; };
+  var st = g ? gameStart(g).ms : null, toGame = st != null ? (st - now) / 3600000 : null;
+  var ou = ts(od.updated);
+  if (ou != null){
+    parts.push('Prices checked ' + bkAgo(ou, now));
+    if (toGame != null && toGame > 0 && toGame <= 24 && (now - ou) / 3600000 > 6)
+      warn.push('prices are ' + Math.round((now - ou) / 3600000) + ' hours old with this game inside a day');
+  }
+  var built = ts(meta.created);
+  if (built != null){
+    parts.push('stats built ' + bkAgo(built, now));
+    if ((now - built) / 3600000 > 36) warn.push('stats have not been rebuilt for ' + Math.round((now - built) / 3600000) + ' hours');
+  }
+  var sn = bkSeasonName(key, meta.currentSeason);
+  if (sn) parts.push(sn);
+  ((health && health.problems) || []).forEach(function(p){
+    if (p && String(p.where).toLowerCase() === key && warn.indexOf(p.what) < 0) warn.push(p.what);
+  });
+  return { parts:parts, warn:warn };
+}
+function bkFresh(key, g){
+  loadHealth();
+  var f = bkFreshFacts(key, g, Date.now(), BK_HEALTH.data);
+  if (!f.parts.length && !f.warn.length) return '';
+  return '<div class="mk-fresh' + (f.warn.length ? ' warn' : '') + '" role="status">' + esc(f.parts.join(' · '))
+    + (f.warn.length ? '<b>Check before relying on this: ' + esc(f.warn.join('; ')) + '.</b>' : '') + '</div>';
+}
 function bkShell(key, g, head, ready){
   return '<div class="mk-shell">' + bkLeft(key, g)
-    + '<div class="mk-main">' + head + (ready ? bkView(key, g) : '') + '</div>'
+    + '<div class="mk-main">' + head + bkFresh(key, g) + (ready ? bkView(key, g) : '') + '</div>'
     + (ready ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
 }
 /* ===== THE HOME PAGE (staging) ================================================================
@@ -29755,6 +29818,7 @@ window.LAB = {
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
+  bkFreshProbe: function(key, g, now, health){ return { facts:bkFreshFacts(key, g, now, health), html:bkFresh(key, g) }; },
   bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
   routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
   routeGo: function(hash){ ROUTE.pending = routeParse(hash); render(); },
