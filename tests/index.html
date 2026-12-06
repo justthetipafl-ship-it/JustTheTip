@@ -2023,6 +2023,15 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-star{background:transparent;border:0;color:var(--text-3);font-size:17px;line-height:1;cursor:pointer;min-width:40px;min-height:40px;margin:-10px -8px;padding:0;}
+  .mk-star.on{color:#f5c451;} .mk-star:hover{color:#f5c451;}
+  .mk-wc{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;cursor:pointer;min-width:0;}
+  .mk-wc:hover{border-color:var(--border-strong);}
+  .mk-wt{display:flex;align-items:center;gap:8px;} .mk-wt b{font-size:14px;font-weight:800;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .mk-wt i{font-style:normal;font-size:11px;color:var(--text-3);font-weight:700;white-space:nowrap;} .mk-wt .mk-star{margin-left:auto;margin-right:-10px;}
+  .mk-ww{font-size:12px;color:var(--text-2);margin-top:2px;}
+  .mk-wls{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:8px;font-size:12px;font-family:var(--font-mono);color:var(--text-2);}
+  .mk-wl i{font-style:normal;font-family:var(--font-body,inherit);color:var(--text-3);} .mk-wl b{color:var(--text);}
   .mk-mv{font-style:normal;font-size:9px;margin-left:3px;vertical-align:1px;} .mk-mv.dn{color:#7ee2a0;} .mk-mv.up{color:#f08a7a;}
   .mk-p.ev2 .mk-mv{color:#04110a;}
   .mk-ln small{display:block;font-size:10px;font-weight:600;color:var(--text-3);font-family:inherit;margin-top:2px;white-space:nowrap;}
@@ -21916,7 +21925,7 @@ function bkWho(key, r, sig, line, xid){
         : 'The game logs do not record this stat, so there is no form to show.') + '</div>';
   var open = state.view.bkOpen === xid;
   return '<div class="mk-who" role="button" tabindex="0" aria-expanded="' + open + '" onclick="LAB.bkOpen(\'' + jsq(xid) + '\')" title="Open his research here">'
-    + '<div class="mk-nm"><b>' + esc(r.name) + '</b><i>' + esc(abbrOf(key, r.team)) + '</i>' + tags
+    + '<div class="mk-nm"><b>' + esc(r.name) + '</b><i>' + esc(abbrOf(key, r.team)) + '</i>' + bkStar(key, r.name) + tags
       + '<i class="ti ti-chevron-' + (open ? 'up' : 'down') + '"></i></div>'
     + (chips ? '<div class="mk-l5">' + chips + '</div>' : '')
     + (bits.length ? '<div class="mk-st">' + bits.join(' · ') + '</div>' : '') + vsLine + '</div>';
@@ -22298,6 +22307,87 @@ function bkSingle(q){
     if (state.view.cmbQ === q && (state.view.cmbMode || 'single') === 'single'){ state.view.cmbResult = cmbResolve(q); render(); }
   }, 600);
 }
+/* ===== WATCHLIST (staging) ====================================================================
+   Star a player and he is on the home page every time you open the site, with his next game and
+   tonight's line. Kept on this device only (localStorage): no account, nothing sent anywhere, and
+   it follows nobody to another phone. If storage is blocked (a private window) the star still
+   works for the visit and simply is not remembered. */
+var BK_WATCH = null, BK_WATCH_MAX = 30;
+function bkWatchList(){
+  if (BK_WATCH) return BK_WATCH;
+  BK_WATCH = [];
+  try {
+    var j = JSON.parse(localStorage.getItem('jtt_watch') || '[]');
+    if (Array.isArray(j)) BK_WATCH = j.filter(function(x){ return x && SPORTS[x.k] && typeof x.name === 'string' && x.name; }).slice(0, BK_WATCH_MAX);
+  } catch(e){}
+  return BK_WATCH;
+}
+function bkWatched(key, name){ return bkWatchList().some(function(x){ return x.k === key && x.name === name; }); }
+function bkWatchToggle(key, name){
+  var l = bkWatchList(), on = bkWatched(key, name);
+  BK_WATCH = on ? l.filter(function(x){ return !(x.k === key && x.name === name); })
+                : [{ k:key, name:name }].concat(l).slice(0, BK_WATCH_MAX);
+  try { localStorage.setItem('jtt_watch', JSON.stringify(BK_WATCH)); } catch(e){}
+  return !on;
+}
+function bkStar(key, name){
+  var on = bkWatched(key, name);
+  return '<button type="button" class="mk-star' + (on ? ' on' : '') + '" aria-pressed="' + on + '" '
+    + 'aria-label="' + (on ? 'Remove ' : 'Add ') + esc(name) + (on ? ' from' : ' to') + ' your watchlist" title="' + (on ? 'On your watchlist' : 'Add to your watchlist') + '" '
+    + 'onclick="event.stopPropagation();LAB.bkWatch(\'' + key + '\',\'' + jsq(name) + '\')">' + (on ? '★' : '☆') + '</button>';
+}
+/* One watched player: his next game and up to two of tonight's lines. */
+function bkWatchRow(w){
+  var S = state.sports[w.k], out = { k:w.k, name:w.name, ready:S.status === 'ready' && S.t2 === 'ready' };
+  if (S.status === 'ready' && !S.t2) loadTier2(w.k);
+  if (!out.ready) return out;
+  var p = (asArray(S.data.players) || []).filter(function(x){ return x && x.name === w.name; })[0];
+  out.team = p ? p.team : null;
+  if (!p) return out;
+  var tn = normTeam(p.team);
+  // his team's next game anywhere in the fixture, not only on the coming slate: a watched player
+  // whose team plays on Thursday has a game coming up, and saying otherwise would be wrong
+  var gm = (asArray(S.data.fixture) || []).map(function(g){ return { g:g, ms:gameStart(g).ms }; })
+             .filter(function(x){ return x.g && x.ms != null && !gameDone(w.k, x.g, x.ms)
+                 && (normTeam(x.g.home) === tn || normTeam(x.g.away) === tn); })
+             .sort(function(a, b){ return a.ms - b.ms; })[0];
+  if (!gm) return out;
+  out.g = gm.g; out.ms = gm.ms; out.opp = normTeam(gm.g.home) === tn ? gm.g.away : gm.g.home; out.home = normTeam(gm.g.home) === tn;
+  out.lines = [];
+  var cfg = BK_SPORT[w.k];
+  if (cfg) cfg.tabs.forEach(function(t){
+    (cfg.mkts[t[0]] || []).forEach(function(m){
+      if (out.lines.length >= 2) return;
+      var ln = nbLine(w.k, w.name, m);
+      if (ln) out.lines.push({ mkt:m, tab:t[0], line:ln.line, over:ln.over, under:ln.under });
+    });
+  });
+  return out;
+}
+function bkWatchSection(){
+  var l = bkWatchList();
+  if (!l.length) return '';
+  var cards = l.map(function(w){
+    var r = bkWatchRow(w), k = w.k;
+    var go = r.g ? "LAB.routeGo('#/g/" + k + '/' + jsq(routeGameSlug(k, r.g)) + (r.lines && r.lines[0] ? '/' + r.lines[0].tab + '?row=' + jsq(encodeURIComponent(r.lines[0].mkt + '|ou|' + w.name)) : '') + "')"
+                 : "LAB.player('" + k + "','" + jsq(w.name) + "')";
+    var when = !r.ready ? 'loading…'
+      : !r.team ? 'not in the ' + SPORTS[k].name + ' player list right now'
+      : !r.g ? 'no game coming up'
+      : (r.home ? 'v ' : '@ ') + abbrOf(k, r.opp) + ' · ' + bkWhen(r.ms).txt;
+    var lines = (r.lines || []).map(function(x){
+      return '<span class="mk-wl"><i>' + esc(bkLabel(k, x.mkt)) + '</i> <b>' + x.line + '</b>'
+        + (x.over ? ' O ' + x.over.price.toFixed(2) : '') + (x.under ? ' U ' + x.under.price.toFixed(2) : '') + '</span>'; }).join('');
+    return '<div class="mk-wc" role="button" tabindex="0" onclick="' + go + '">'
+      + '<div class="mk-wt"><b>' + esc(w.name) + '</b><i>' + esc(SPORTS[k].name) + (r.team ? ' · ' + esc(abbrOf(k, r.team)) : '') + '</i>'
+      + '<button type="button" class="mk-star on" aria-label="Remove ' + esc(w.name) + ' from your watchlist" title="Remove" '
+      + 'onclick="event.stopPropagation();LAB.bkWatch(\'' + k + '\',\'' + jsq(w.name) + '\')">★</button></div>'
+      + '<div class="mk-ww">' + esc(when) + '</div>'
+      + (lines ? '<div class="mk-wls">' + lines + '</div>' : (r.g ? '<div class="mk-ww">no line posted yet</div>' : '')) + '</div>';
+  }).join('');
+  return '<div class="mk-hs"><b>Your watchlist</b><span>' + l.length + ' player' + (l.length === 1 ? '' : 's') + ' · kept on this device</span></div>'
+    + '<div class="mk-grid mk-wg">' + cards + '</div>';
+}
 function bkSlip(){
   var legs = state.view.cmbLegs || [];
   var total = 1, priced = legs.length > 0;
@@ -22501,6 +22591,7 @@ function bkHome(){
       + '<div class="mk-grid">' + x.games.map(function(gm){ return bkCard(x.k, gm); }).join('') + '</div>';
   }).join('');
   if (waiting) secs = '<div class="empty"><i class="ti ti-loader"></i>Loading ' + esc(SPORTS[only].name) + ' fixtures…</div>';
+  var watch = bkWatchSection();
   if (!secs) secs = '<div class="empty"><i class="ti ti-calendar-off"></i>'
     + (sp.off.some(function(x){ return x.loading; }) ? 'Loading fixtures…' : 'Nothing coming up in the sports that are switched on.') + '</div>';
   var right = '<aside class="mk-right" aria-label="Bet slip">' + bkSlip()
@@ -22508,7 +22599,7 @@ function bkHome(){
     + '<div class="mk-dim">Every signal across today’s games, by tile, with each tile’s graded record.</div>'
     + '<button type="button" class="mk-go" onclick="LAB.tab(\'crew\')">Open the Degen Crew</button></div></div>'
     + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
-  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + secs + '</div>' + right + '</div>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + watch + secs + '</div>' + right + '</div>';
 }
 /* The tab in view. The choice is remembered across games, so a tab one sport has and another
    does not (Points, on an NFL game) falls back to that sport's first market. */
@@ -29917,6 +30008,9 @@ window.LAB = {
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
+  bkWatch: function(key, name){ bkWatchToggle(key, name); render(); },
+  bkWatchProbe: function(){ return { list:bkWatchList().slice(), rows:bkWatchList().map(bkWatchRow), html:bkWatchSection() }; },
+  bkWatchReset: function(){ BK_WATCH = null; },
   bkMovesProbe: function(key, g){ return { ok:bkOpenOk(key), moves:bkMoves(key, g), html:bkMovesSection(key, g) }; },
   bkOpenLineProbe: function(key, name, mkt){ return bkOpenLine(key, name, mkt); },
   bkFreshProbe: function(key, g, now, health){ return { facts:bkFreshFacts(key, g, now, health), html:bkFresh(key, g) }; },
