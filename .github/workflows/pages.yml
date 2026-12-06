@@ -97,8 +97,10 @@ jobs:
           # everything on main except git's own folder and the workflow definitions
           tar --exclude=.git --exclude=.github -cf - . | tar -xf - -C "$RUNNER_TEMP/site"
           # the data branch, laid over the top, once it exists
+          DATA_SHA=none
           if git fetch --depth 1 origin data 2>/dev/null; then
             git archive FETCH_HEAD | tar -xf - -C "$RUNNER_TEMP/site"
+            DATA_SHA=$(git rev-parse FETCH_HEAD)
             echo "data branch: $(git rev-parse --short FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "no data branch yet - publishing main as it is" >> "$GITHUB_STEP_SUMMARY"
@@ -110,6 +112,11 @@ jobs:
           # the list of data files and their content hashes, which the page caches by
           python3 scripts/site_stamp.py --selftest
           python3 scripts/site_stamp.py "$RUNNER_TEMP/site"
+          # WHICH DATA THIS DEPLOY CARRIES, readable from outside. The site health job fetches it
+          # from the live site and compares it with the data branch: on 6 December 2026 a new
+          # weekly password sat unpublished for twenty minutes, and odds for longer, because the
+          # deploy that should have followed the data job never started and nothing could see it.
+          printf '{"dataSha":"%s","mainSha":"%s","deployedAt":"%s"}\n' "$DATA_SHA" "$(git rev-parse HEAD)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$RUNNER_TEMP/site/deploy.json"
 
       - uses: actions/configure-pages@v5
         if: steps.mode.outputs.go == 'yes'
@@ -119,8 +126,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/site
 
+      # Pages refuses a deploy now and then ("Deployment failed, try again later" - seven times on
+      # 6 December, a day of many pushes). The site then keeps its previous files until something
+      # else triggers a deploy, so a refusal is tried once more after a pause before the job fails.
       - id: deployment
         if: steps.mode.outputs.go == 'yes'
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+      - name: Wait before a second attempt
+        if: steps.mode.outputs.go == 'yes' && steps.deployment.outcome == 'failure'
+        run: sleep 120
+      - id: deployment2
+        if: steps.mode.outputs.go == 'yes' && steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
 
       # WHAT THE VISITOR'S BROWSER IS TOLD, printed after every deploy. This is how it was found

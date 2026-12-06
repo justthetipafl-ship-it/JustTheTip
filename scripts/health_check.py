@@ -135,7 +135,23 @@ def check_runs(runs, now, me='Site health'):
         problems.append('no successful site deploy in the recent job history')
     return problems, facts
 
-def run(load, now, tracked_on_main=None, runs=None):
+LIVE_LAG_MAX_MIN = 50     # data publishes about every 15 minutes and the clock deploys as often
+
+def check_live(live, data_sha, now):
+    """live: the site's own /deploy.json (which data commit it carries, and when it deployed).
+    A site that is not on the newest data AND has not deployed for a while is stuck."""
+    if not isinstance(live, dict) or not live.get('dataSha'):
+        return ['the live site did not say which data it is serving (deploy.json missing or unreadable)'], {}
+    t = parse_ts(live.get('deployedAt'))
+    age = hours(now, t) * 60 if t else None
+    facts = {'liveDataSha': str(live['dataSha'])[:10], 'liveDeployAgeMin': round(age) if age is not None else None,
+             'liveIsCurrent': bool(data_sha) and live['dataSha'] == data_sha}
+    if data_sha and live['dataSha'] != data_sha and (age is None or age > LIVE_LAG_MAX_MIN):
+        return ['the live site is serving data deployed %s and has not picked up what was published since'
+                % ('%d minutes ago' % age if age is not None else 'at an unknown time')], facts
+    return [], facts
+
+def run(load, now, tracked_on_main=None, runs=None, live=None, data_sha=None):
     out = {'checked': now.strftime('%Y-%m-%dT%H:%MZ'), 'sports': {}, 'problems': []}
     for s in SPORTS:
         state, probs, facts = check_sport(s, load, now)
@@ -156,12 +172,18 @@ def run(load, now, tracked_on_main=None, runs=None):
         probs, facts = check_runs(runs, now)
         out.update(facts)
         out['problems'] += [{'where': 'Jobs', 'what': p} for p in probs]
+    if live is not None:
+        probs, facts = check_live(live or None, data_sha, now)
+        out.update(facts)
+        out['problems'] += [{'where': 'Live site', 'what': p} for p in probs]
     out['ok'] = not out['problems']
     return out
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default='.'); ap.add_argument('--out'); ap.add_argument('--runs')
+    ap.add_argument('--live', help="the live site's deploy.json, fetched to a file (empty file = could not fetch)")
+    ap.add_argument('--data-sha', help='the data branch commit this run was checked against')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
     if a.selftest:
@@ -184,7 +206,13 @@ def main():
             j = json.load(open(a.runs)); runs = j.get('workflow_runs', j) if isinstance(j, dict) else j
         except Exception:
             runs = None
-    res = run(load, dt.datetime.now(UTC), tracked, runs)
+    live = None
+    if a.live:
+        try:
+            live = json.load(open(a.live))
+        except Exception:
+            live = {}                               # asked for and unreadable: that is itself a finding
+    res = run(load, dt.datetime.now(UTC), tracked, runs, live, a.data_sha)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or '.', exist_ok=True)
         json.dump(res, open(a.out, 'w'), indent=1)
@@ -192,6 +220,9 @@ def main():
         print('%-4s %-10s %s' % (s.upper(), v['state'], '' if v['state'] != 'in season' else
               ', '.join('%s %s' % (k, v[k]) for k in ('nextGameInHours', 'oddsAgeHours', 'buildAgeHours', 'season', 'seasonLogRows', 'players') if k in v)))
     print('bets on file: %s   last deploy: %s h ago' % (res.get('bets'), res.get('deployAgeHours')))
+    if 'liveIsCurrent' in res:
+        print('live site: data %s, deployed %s min ago, %s' % (res.get('liveDataSha'), res.get('liveDeployAgeMin'),
+              'current' if res['liveIsCurrent'] else 'behind the data branch'))
     if res['ok']:
         print('HEALTH: ok'); return 0
     print('HEALTH: %d problem(s)' % len(res['problems']))
@@ -234,6 +265,18 @@ def selftest():
         t('the site not deploying', world(), 'last deployed 9 hours ago',
           runs=[{'name': 'Deploy site', 'status': 'completed', 'conclusion': 'success', 'updated_at': iso(-9)}]),
         t('a build with no time stamp is noted, not failed', world(**{'nba/data/meta.json': {'currentSeason': '2027'}}), None),
+    ]
+    def tl(why, live, sha, want):
+        r = run(lambda p: world().get(p), now, None, good_runs, live, sha)
+        got = [p['where'] + ': ' + p['what'] for p in r['problems']]
+        good = (not got) if want is None else any(want in g for g in got)
+        print(('  ok   ' if good else '  FAIL ') + why + (' -> ' + '; '.join(got) if got else ''))
+        return good
+    res += [
+        tl('the live site on the newest data', {'dataSha': 'aaa', 'deployedAt': iso(-3)}, 'aaa', None),
+        tl('a few minutes behind is normal', {'dataSha': 'old', 'deployedAt': iso(-0.4)}, 'new', None),
+        tl('6 Dec: data published and the site not picking it up', {'dataSha': 'old', 'deployedAt': iso(-1.5)}, 'new', 'has not picked up'),
+        tl('the live site not answering is a finding, not a pass', {}, 'new', 'did not say which data'),
     ]
     print('health selftest: %d of %d' % (sum(res), len(res)))
     return 0 if all(res) else 1
