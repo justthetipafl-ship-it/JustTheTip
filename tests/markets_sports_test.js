@@ -15,9 +15,9 @@ function ok(what, cond, extra) {
   else { fail++; console.log('  FAIL ' + what + (extra ? ' ' + extra : '')); }
 }
 const WANT = {
-  nfl: { tabs: ['Receiving', 'Rushing', 'Passing', 'Touchdowns'], mkt: 'recYds', not: ['Points', 'Rebounds'] },
-  nhl: { tabs: ['Shots', 'Points', 'Goals'], mkt: 'points', not: ['Rebounds', 'Receiving'] },
-  nbl: { tabs: ['Points', 'Rebounds', 'Assists', 'Threes'], mkt: 'points', not: ['Receiving', '1st Quarter'] }
+  nfl: { tabs: ['Receiving', 'Rushing', 'Passing', 'Touchdowns'], mkt: 'recYds', tab: 'receiving', not: ['Points', 'Rebounds'] },
+  nhl: { tabs: ['Shots', 'Points', 'Goals'], mkt: 'points', tab: 'points', not: ['Rebounds', 'Receiving'] },
+  nbl: { tabs: ['Points', 'Rebounds', 'Assists', 'Threes'], mkt: 'points', tab: 'points', not: ['Receiving', '1st Quarter'] }
 };
 
 (async () => {
@@ -35,7 +35,10 @@ const WANT = {
       if (r.length > rows.length) { rows = r; g = gm.g; }
     }
     if (!g || rows.length < 3) { console.log('  skip - no upcoming ' + sport + ' game has ' + W.mkt + ' prices right now'); continue; }
-    LAB.focus(sport, (S.data.fixture || []).indexOf(g)); await t.wait(400);
+    LAB.focus(sport, (S.data.fixture || []).indexOf(g));
+    // the tab that holds the market under test: the page opens on the sport's FIRST priced tab,
+    // which on an NHL night with shots lines posted is Shots, not Points
+    LAB.bkTab(W.tab); await t.wait(400);
     const html = t.app().innerHTML;
     const tabs = [...html.matchAll(/class="mk-tab[^"]*"[^>]*>([^<·]+)/g)].map(m => m[1].trim());
     ok('the game opens in the Markets view', /mk-tabs/.test(html) && /mk-shell/.test(html), '(' + rows.length + ' players priced)');
