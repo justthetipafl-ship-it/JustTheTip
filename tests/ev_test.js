@@ -63,13 +63,13 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
         if (got.ev.src !== want.src) wrongSrc.push(k);
         if (!near(got.ev.ev, od.price * p - 1) || !near(got.ev.fair, 1 / p)) bad.push(k + ' ' + side + ': page ' + got.ev.ev + ' hand ' + (od.price * p - 1));
         want.src === 'P' ? srcP++ : srcM++;
-        if (got.ev.ev >= 0.01) green++; if (got.ev.ev >= 0.04) strong++;
+        if (got.ev.ev >= 0.02) green++; if (got.ev.ev >= 0.05) strong++;
       }
     }
     if (!checked) { console.log('  skip - no over/under prices on the next games'); continue; }
     ok('every expected-value figure matches the sum done by hand', bad.length === 0, checked + ' prices checked' + (bad.length ? ' — ' + bad.slice(0, 3).join('; ') : ''));
     ok('the yardstick named is the one used: Pinnacle where it has the line, else the local average', wrongSrc.length === 0, srcP + ' against Pinnacle, ' + srcM + ' against the local average, ' + none + ' with no yardstick');
-    ok('most prices are not green', green < checked / 2, green + ' of ' + checked + ' at +1% or better, ' + strong + ' at +4% or better');
+    ok('most prices are not green', green < checked / 2, green + ' of ' + checked + ' at +2% or better, ' + strong + ' at +5% or better');
 
     // 3b. the ladder: a rung N+ is the over on N - 0.5, and is measured against that exact line only
     {
@@ -122,7 +122,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     const greens = btns.filter(b => /class="mk-p ev[12]"/.test(b));
     ok('a green price carries its figure and its yardstick in words, not colour alone', greens.length > 0 && greens.every(b => /<span class="mk-ev">\+\d+\.\d% [PM]<\/span>/.test(b) && /fair price \d+\.\d\d \((Pinnacle, margin removed|average of \d+ books, margin removed)\)/.test(b)), greens.length + ' green');
     ok('a price that is not green carries no figure', btns.filter(b => !/ ev[12]"/.test(b)).every(b => !/mk-ev/.test(b)));
-    ok('strong green starts at +4%', greens.every(b => { const v = +/\+(\d+\.\d)%/.exec(b)[1]; return /ev2"/.test(b) ? v >= 4 : v < 4.05 && v >= 1; }));
+    ok('green starts at +2% and solid green at +5%', greens.every(b => { const v = +/\+(\d+\.\d)%/.exec(b)[1]; return /ev2"/.test(b) ? v >= 5 : v < 5.05 && v >= 2; }));
     ok('the reference book is never named on a price', btns.every(b => !/<em>\s*Pinnacle/i.test(b)));
     ok('the section says what green means and what it does not', /pays more than the market’s own fair price/.test(html) && /does not predict the result/.test(html));
   }

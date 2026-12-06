@@ -71,6 +71,15 @@ function ok(what, cond, extra) {
   LAB.routeGo('#/g/nba/' + want.slug + '/research');
   ok('…/research opens the old research page for that game', !!V.focus && V.bkMode === 'research' && /\/research$/.test(hash()), hash());
 
+  LAB.routeGo('#/g/nba/' + want.slug + '/report');
+  ok('…/report opens the match report as a view of that game', !!V.focus && V.bkMode === 'report' && /\/report$/.test(hash()) && /class="mk-sec mk-report"/.test(t.app().innerHTML) && !t.w.document.querySelector('.cmb-overlay'), hash());
+  {
+    const sw = t.w.document.querySelector('.mk-mode'), btns = sw ? [...sw.querySelectorAll('button')].map(b => b.textContent + (b.className === 'on' ? '*' : '')) : [];
+    ok('the view switch is Markets / Research / Match report, with the one in view marked', btns.join('|') === 'Markets|Research|Match report*', btns.join('|'));
+    ok('and there is no separate Match report button beside it', !t.w.document.querySelector('.fx-build'));
+    LAB.bkMode('markets');
+    ok('switching back to Markets returns the address to a market tab', V.bkMode === 'markets' && /\/points$/.test(hash()), hash());
+  }
   const teams = want.slug.split('-').slice(0, 2).join('-');
   LAB.routeGo('#/g/nba/' + teams + '-20200101/points');
   ok('a link whose date has passed opens those two teams\' next game', !!V.focus && V.focus.g.home === g.home && V.focus.g.away === g.away);

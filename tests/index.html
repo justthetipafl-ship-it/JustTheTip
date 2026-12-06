@@ -2023,6 +2023,7 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-report{padding:14px 16px;} .mk-report .mr-hero{display:none;}   /* the game's own header is directly above */
   .mk-bk.fair{border-top:1px solid var(--border-strong);color:var(--text-2);font-weight:700;}
   .mk-ln{text-align:center;font-weight:800;font-size:15px;font-family:var(--font-mono);}
   .mk-note{font-size:11px;color:var(--text-3);padding:10px 14px;border-top:1px solid var(--border);line-height:1.5;}
@@ -11195,11 +11196,16 @@ function focusPage(){
   var key = f.sport, g = f.g, S = state.sports[key];
   var st = gameStart(g);
   var head = '<div class="fx-top"><button class="fx-back" onclick="LAB.focus(null)"><i class="ti ti-arrow-left"></i>All fixtures</button>'
-    + (S.t3 === 'ready' ? '<button class="fx-build" onclick="LAB.mrOpen()">'
+    // In the new layout the match report is a third view of the game, beside Markets and
+    // Research, not a pop-up over them. The old page keeps its button.
+    + (S.t3 === 'ready' && !bkOn(key) ? '<button class="fx-build" onclick="LAB.mrOpen()">'
         + '<i class="ti ti-report"></i>Match report</button>' : '')
-    + (bkOn(key) ? '<span class="mk-mode" role="group" aria-label="View">'
-        + '<button type="button" class="' + (state.view.bkMode !== 'research' ? 'on' : '') + '" onclick="LAB.bkMode(\'markets\')">Markets</button>'
-        + '<button type="button" class="' + (state.view.bkMode === 'research' ? 'on' : '') + '" onclick="LAB.bkMode(\'research\')">Research</button></span>' : '')
+    + (bkOn(key) ? (function(){
+        var m = state.view.bkMode === 'research' || state.view.bkMode === 'report' ? state.view.bkMode : 'markets';
+        return '<span class="mk-mode" role="group" aria-label="View">'
+          + [['markets', 'Markets'], ['research', 'Research'], ['report', 'Match report']].map(function(x){
+              return '<button type="button" class="' + (m === x[0] ? 'on' : '') + '" aria-pressed="' + (m === x[0]) + '" onclick="LAB.bkMode(\'' + x[0] + '\')">' + x[1] + '</button>';
+            }).join('') + '</span>'; })() : '')
     + '<button class="fx-nerd'+(state.view.nerd ? ' on' : '')+'" onclick="LAB.nerd()" title="Arbs, middles and line value across books">'
     + '<i class="ti ti-math-symbols"></i>Nerd Mode</button></div>'
     + ''
@@ -11227,6 +11233,10 @@ function focusPage(){
      block directly under the hero, saying "Match markets" above the only match markets on the
      page - a heading that separated the fixture from its own prices for no reason. */
   /* THE MARKETS VIEW replaces the cards while it is on; the Research switch brings them back. */
+  if (bkOn(key) && state.view.bkMode === 'report' && !state.view.nerd)
+    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3
+      + (S.t3 === 'ready' ? '<div class="mk-sec mk-report">' + matchReport(key, g) + '</div>' : '') + '</div>'
+      + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   if (bkOn(key) && state.view.bkMode !== 'research' && !state.view.nerd)
     return bkShell(key, g, head + t3, S.t3 === 'ready');
   return head + moBlock(key, g) + t3
@@ -21880,7 +21890,7 @@ function bkWho(key, r, sig, line, xid){
 
    What this is NOT: a prediction. A price can be out of line because a book is slow to move on
    news, and that price is often gone or limited before it can be taken. */
-var BK_EV_MIN_BOOKS = 3, BK_EV_SHOW = 0.01, BK_EV_STRONG = 0.04;
+var BK_EV_MIN_BOOKS = 3, BK_EV_SHOW = 0.02, BK_EV_STRONG = 0.05;     // green from +2%, solid from +5%
 function bkFair(key, name, mkt, line){
   var S = state.sports[key], all = S.data.oddsAll || S.data.odds || {};
   S.idx.bk = S.idx.bk || {};
@@ -22506,8 +22516,9 @@ function routeNow(){
   var enc = function(x){ return encodeURIComponent(String(x)).replace(/%3A/g, ':').replace(/%7C/g, '|').replace(/%20/g, '+'); };
   if (f){
     id = '#/g/' + f.sport + '/' + enc(routeGameSlug(f.sport, f.g));
-    var mk = bkOn(f.sport) && v.bkMode !== 'research';
-    path = id + '/' + (mk ? (state.sports[f.sport].t3 === 'ready' ? bkTabNow(f.sport, f.g) : (v.bkTab || '')) : 'research');
+    var mk = bkOn(f.sport) && v.bkMode !== 'research' && v.bkMode !== 'report';
+    path = id + '/' + (mk ? (state.sports[f.sport].t3 === 'ready' ? bkTabNow(f.sport, f.g) : (v.bkTab || ''))
+                          : (bkOn(f.sport) && v.bkMode === 'report' ? 'report' : 'research'));
     if (mk && v.bkOpen){ q.push('row=' + enc(v.bkOpen)); if (v.bkX && v.bkX !== 'form') q.push('x=' + enc(v.bkX)); }
   } else {
     var t = v.tab || 'fixture';
@@ -22551,8 +22562,8 @@ function routeApply(r){
       if (at < 0) home(k);
       else {
         var tab = r.seg[3] || '';
-        v.bkMode = tab === 'research' ? 'research' : 'markets';
-        if (tab && tab !== 'research') v.bkTab = tab;
+        v.bkMode = tab === 'research' || tab === 'report' ? tab : 'markets';
+        if (tab && tab !== 'research' && tab !== 'report') v.bkTab = tab;
         v.bkOpen = r.q.row || null; v.bkX = r.q.x || 'form';
         v.tab = 'fixture';
         LAB.focus(k, at);
