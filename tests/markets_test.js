@@ -154,8 +154,32 @@ function ok(what, cond, extra) {
        && (crew.match(/class="crew-row"/g) || []).length > 0, '(' + title + ', ' + n + ')');
     LAB.crewOpen(null);
   }
-  LAB.crewSport('all'); LAB.tab('stats'); await t.wait(400);
-  ok('the tabs not yet restyled are as they were', !/class="mk-shell"/.test(t.app().innerHTML));
+  // ---- Results, Live Tips, Odds and Stats: the same shell, their own content -------------------------
+  LAB.crewSport('all');
+  const railOf = h => { const m = /<aside class="mk-left"[^>]*>([\s\S]*?)<\/aside>/.exec(h); return m ? m[1] : ''; };
+  LAB.tab('odds'); LAB.bkOddsSport('nba'); await t.wait(600);
+  let pg = t.app().innerHTML;
+  ok('Odds: one sport at a time, its markets in the rail', /class="mk-main mk-odds"/.test(pg) && /LAB\.mkt\('nba','points'\)/.test(railOf(pg))
+     && (pg.match(/class="od-hd"/g) || []).length === 1);
+  const firstRow = (/class="od-nm"[^>]*>([^<]+)/.exec(pg) || [])[1];
+  LAB.mkt('nba', 'rebounds'); await t.wait(300);
+  ok('choosing a market in the rail changes the table', /mk-g on" onclick="LAB\.mkt\('nba','rebounds'\)/.test(t.app().innerHTML) && !!firstRow);
+  LAB.mkt('nba', 'points');
+  LAB.tab('stats'); LAB.stSport('nba'); await t.wait(600);
+  pg = t.app().innerHTML;
+  ok('Stats: sports and views in the rail, the page in the middle', /class="mk-main mk-stats"/.test(pg)
+     && /LAB\.stMode\('teams'\)/.test(railOf(pg)) && /LAB\.stSport\('nba'\)/.test(railOf(pg)));
+  LAB.tab('results'); await t.wait(1200);
+  pg = t.app().innerHTML;
+  ok('Results: sport and period in the rail', /class="mk-main mk-res"/.test(pg) && /LAB\.resPeriod\('30'\)/.test(railOf(pg))
+     && /LAB\.resSport\('all'\)/.test(railOf(pg)) && /Premium Results/.test(pg));
+  LAB.tab('tips'); await t.wait(600);
+  pg = t.app().innerHTML;
+  ok('Live Tips: in the shell, with its own page', /class="mk-shell"/.test(pg) && /Live Tips/.test(pg) && /LAB\.tipSport\('all'\)/.test(railOf(pg)));
+  ok('every one of them carries the slip', /Check My Bet/.test(pg));
+  LAB.bkForce(false); LAB.tab('odds'); await t.wait(300);
+  ok('and with the new layout off, a tab is the page it always was', !/class="mk-shell"/.test(t.app().innerHTML) && /class="od-hd"/.test(t.app().innerHTML));
+  LAB.bkForce(true);
   LAB.tab('fixture'); LAB.focus('nba', (S.data.fixture || []).indexOf(g)); await t.wait(400);
 
   // ---- a tapped price becomes a leg ----------------------------------------------------------------

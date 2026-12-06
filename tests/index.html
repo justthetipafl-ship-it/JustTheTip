@@ -2117,6 +2117,13 @@
   .mk-shell .ct{border-radius:12px;padding:14px;}
   .mk-shell .ct:hover{border-color:var(--accent);}
   @media (min-width:1100px){ .mk-shell .crew-filter{display:none;} }
+  /* Results, Live Tips, Odds and Stats in the same shell: on a desktop each page's own filter
+     row moves into the left rail, so it is hidden where the rail is showing */
+  @media (min-width:1100px){
+    .mk-res > .crew-head + .sl-bar, .mk-res > .crew-head + .sl-bar + .sl-bar,
+    .mk-odds .od-selbar, .mk-odds .mt-chips, .mk-odds .mkt-chips, .mk-odds > .dayband,
+    .mk-stats > .st-bar, .mk-stats > .st-bar + .st-seg{display:none;}
+  }
   .nbb{margin:0 0 4px;}
   .nbb-row{display:grid;grid-template-columns:minmax(0,1fr) 34px 42px 38px 40px 96px;gap:9px;
     align-items:center;padding:7px 4px;border-top:1px solid var(--border);cursor:pointer;
@@ -14878,8 +14885,8 @@ function odHdCell(key, col){
     + ' title="Sort by ' + esc(col.label) + '"'
     + ' onclick="LAB.odSort(\'' + key + '\',\'' + col.id + '\')">' + esc(col.label) + arrow + '</button>';
 }
-function oddsPage(){
-  var on = sportOrder().filter(function(k){ return state.view.active[k]; });
+function oddsPage(only){
+  var on = sportOrder().filter(function(k){ return state.view.active[k] && (!only || k === only); });
   if (!on.length) return '<div class="empty"><i class="ti ti-filter-off"></i>No sports selected.</div>';
   var h = '';
   on.forEach(function(k){
@@ -22183,6 +22190,97 @@ function bkCrew(){
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
   return '<div class="mk-shell">' + left + '<div class="mk-main">' + main + '</div>' + right + '</div>';
 }
+/* ===== RESULTS, LIVE TIPS, ODDS AND STATS IN THE SAME SHELL (staging) ==========================
+   Each of these pages keeps its own content. What moves is its main filter: on a desktop it
+   becomes the left rail, the way sports are the left rail of the home page, and the slip sits
+   on the right as it does everywhere else. Under 1100px the rails are hidden and the page's
+   own filter row shows, so a phone sees the page as it was. */
+function bkRailBtn(label, on, call, n, sub){
+  return '<button type="button" class="mk-g' + (on ? ' on' : '') + '" onclick="' + call + '">' + esc(label)
+    + (n != null ? '<span>' + n + '</span>' : '') + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</button>';
+}
+function bkRightPlain(extra){
+  return '<aside class="mk-right" aria-label="Bet slip">' + bkSlip() + (extra || '')
+    + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
+}
+function bkResults(){
+  var main = resultsPage(), R = state.results, left = '<div class="mk-rh">SPORT</div>';
+  var f = state.view.resSport || 'all', per = state.view.resPeriod || 'all', n = {}, all = 0;
+  ((R && R.bets) || []).forEach(function(b){
+    if (b.result === 'pending' || !b.sport) return;
+    n[b.sport] = (n[b.sport] || 0) + 1; all++;
+  });
+  left += bkRailBtn('All sports', f === 'all', "LAB.resSport('all')", all || null)
+    + Object.keys(n).sort(function(a, b){ return n[b] - n[a]; }).map(function(sp){
+        return bkRailBtn(sp, f === sp, "LAB.resSport('" + jsq(sp) + "')", n[sp]); }).join('')
+    + '<div class="mk-rh dim">PERIOD</div>'
+    + [['7','This week'], ['30','30 days'], ['90','90 days'], ['all','All time']].map(function(o){
+        return bkRailBtn(o[1], per === o[0], "LAB.resPeriod('" + o[0] + "')"); }).join('');
+  var right = bkRightPlain('<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">TWO RECORDS</div>'
+    + '<div class="mk-dim">The headline figures are the tips that were posted to subscribers. Further down, “How the signals have done” '
+    + 'is every Degen tile’s own record from the signal ledger, whether or not it was tipped.</div>'
+    + '<button type="button" class="mk-go" onclick="LAB.tab(\'tips\')">Tips running now</button></div></div>');
+  return '<div class="mk-shell"><aside class="mk-left" aria-label="Filters">' + left + '</aside>'
+    + '<div class="mk-main mk-res">' + main + '</div>' + right + '</div>';
+}
+function bkTips(){
+  var main = tipsPage(), all = [];
+  try { all = state.results ? betsPendingAll() : []; } catch(e){}
+  var v = state.view, fS = v.tipSport || 'all', fT = v.tipState || 'all', opts = tipFilters(all), st = {};
+  all.forEach(function(b){ var k = tipState(b); st[k] = (st[k] || 0) + 1; });
+  var left = '<div class="mk-rh">SPORT</div>' + bkRailBtn('All sports', fS === 'all', "LAB.tipSport('all')", all.length || null)
+    + Object.keys(opts.sport).sort().map(function(sp){
+        return bkRailBtn(TIP_LABEL[sp] || sp, fS === sp, "LAB.tipSport('" + jsq(sp) + "')", opts.sport[sp]); }).join('')
+    + (Object.keys(st).length > 1 ? '<div class="mk-rh dim">STATUS</div>' + bkRailBtn('Any', fT === 'all', "LAB.tipState('all')")
+        + TIP_STATES.filter(function(o){ return st[o[0]]; }).map(function(o){
+            return bkRailBtn(o[1], fT === o[0], "LAB.tipState('" + o[0] + "')", st[o[0]]); }).join('') : '');
+  var right = bkRightPlain('<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">SETTLED TIPS</div>'
+    + '<div class="mk-dim">A tip leaves this page when its last leg is decided and joins the record.</div>'
+    + '<button type="button" class="mk-go" onclick="LAB.tab(\'results\')">See the results</button></div></div>');
+  return '<div class="mk-shell"><aside class="mk-left" aria-label="Filters">' + left + '</aside>'
+    + '<div class="mk-main">' + main + '</div>' + right + '</div>';
+}
+function bkOdds(){
+  var on = sportOrder().filter(function(k){ return state.view.active[k]; });
+  // sports with something posted come first, and the page opens on the first of them
+  var has = function(k){ var S = state.sports[k]; return S.t2 === 'ready' && marketsFor(k).length > 0; };
+  on.forEach(function(k){ var S = state.sports[k]; if (S.status === 'ready' && !S.t2) loadTier2(k); });
+  var withOdds = on.filter(has);
+  var key = on.indexOf(state.view.bkOddsSport) >= 0 ? state.view.bkOddsSport : (withOdds[0] || on[0]);
+  if (!key) return oddsPage();
+  var left = '<div class="mk-rh">SPORT</div>' + on.map(function(k){
+      var S = state.sports[k];
+      return bkRailBtn(SPORTS[k].name, k === key, "LAB.bkOddsSport('" + k + "')", null,
+        S.t2 !== 'ready' ? 'loading…' : (has(k) ? '' : 'nothing posted')); }).join('');
+  if (has(key)){
+    var mkts = marketsFor(key), sel = state.view.mkt[key]; if (!sel || mkts.indexOf(sel) < 0) sel = mkts[0];
+    var mSel = state.view.match[key] || '', ms = matchesFor(key);
+    left += '<div class="mk-rh dim">MARKET</div>' + mkts.map(function(m){
+        return bkRailBtn(mktLabel(key, m), m === sel, "LAB.mkt('" + key + "','" + jsq(m) + "')"); }).join('')
+      + (ms.length ? '<div class="mk-rh dim">GAME</div>' + bkRailBtn('All games', !mSel, "LAB.match('" + key + "','')")
+          + ms.map(function(m){
+              return bkRailBtn(abbrOf(key, m.away) + ' @ ' + abbrOf(key, m.home), mSel === m.id, "LAB.match('" + key + "','" + jsq(m.id) + "')"); }).join('') : '');
+  }
+  var right = bkRightPlain('<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">EVERY PRICE</div>'
+    + '<div class="mk-dim">One market across every player the books have priced, best price first. '
+    + 'Tap a player for his page, or the book name to see every book’s price at that line.</div></div></div>');
+  return '<div class="mk-shell"><aside class="mk-left" aria-label="Sport, market and game">' + left + '</aside>'
+    // one sport at a time, so a phone - where the rail is hidden - needs the choice as chips
+    + '<div class="mk-main mk-odds"><div class="mk-chips">' + on.map(function(k){
+        return '<button type="button" class="mk-tab' + (k === key ? ' on' : '') + '" onclick="LAB.bkOddsSport(\'' + k + '\')">'
+          + esc(SPORTS[k].name) + '</button>'; }).join('') + '</div>'
+    + oddsPage(key) + '</div>' + right + '</div>';
+}
+function bkStats(){
+  var v = state.view, keys = Object.keys(SPORTS).filter(function(k){ return v.active[k]; });
+  var key = keys.indexOf(v.stSport) >= 0 ? v.stSport : keys[0], sub = v.stMode || 'scanner';
+  var left = '<div class="mk-rh">SPORT</div>' + keys.map(function(k){
+      return bkRailBtn(SPORTS[k].name, k === key, "LAB.stSport('" + k + "')"); }).join('')
+    + '<div class="mk-rh dim">VIEW</div>' + STATS_SUBS.map(function(t){
+      return bkRailBtn(t[1], sub === t[0], "LAB.stMode('" + t[0] + "')"); }).join('');
+  return '<div class="mk-shell"><aside class="mk-left" aria-label="Sport and view">' + left + '</aside>'
+    + '<div class="mk-main mk-stats">' + statsPage() + '</div>' + bkRightPlain('') + '</div>';
+}
 function bkTabNow(key, g){
   var tabs = g ? bkTabsFor(key, g) : BK_SPORT[key].tabs, want = state.view.bkTab;
   if (tabs.some(function(t){ return t[0] === want; })) return want;
@@ -28000,7 +28098,7 @@ function render(){
   (function(){
     var f = state.view.focus;
     var wide = f ? !!(bkOn(f.sport) && state.view.bkMode !== 'research' && !state.view.nerd)
-                 : !!(bkHomeOn() && ['fixture', 'crew'].indexOf(state.view.tab || 'fixture') >= 0);
+                 : !!bkHomeOn();
     if (document.body) document.body.classList.toggle('mk-wide', wide);
   })();
   var older = Object.keys(SPORTS).filter(function(k){ var r = state.sports[k].logsRest; return r && r.length; });
@@ -28020,15 +28118,15 @@ function render(){
     return;
   }
   if (state.view.tab === 'tips'){
-    h += tipsPage();
+    if (bkHomeOn()) h = tabsOnly + bkTips(); else h += tipsPage();
   } else if (state.view.tab === 'results'){
-    h += resultsPage();
+    if (bkHomeOn()) h = tabsOnly + bkResults(); else h += resultsPage();
   } else if (state.view.tab === 'crew'){
     if (bkHomeOn()) h = tabsOnly + bkCrew(); else h += crewPage();
   } else if (state.view.tab === 'stats'){
-    h += statsPage();
+    if (bkHomeOn()) h = tabsOnly + bkStats(); else h += statsPage();
   } else if (state.view.tab === 'odds'){
-    h += oddsPage();
+    if (bkHomeOn()) h = tabsOnly + bkOdds(); else h += oddsPage();
   } else if (bkHomeOn()){
     h = tabsOnly + bkHome();
   } else {
@@ -29251,6 +29349,7 @@ window.LAB = {
   bkX: function(t){ state.view.bkX = t; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
+  bkOddsSport: function(k){ state.view.bkOddsSport = k; render(); },
   bkHomeProbe: function(){ return { on:bkHomeOn(), sports:bkSports(), html:bkHome() }; },
   bkUnleg: function(i){ var l = (state.view.cmbLegs || []).slice(); l.splice(i, 1); state.view.cmbLegs = l; render(); },
   bkMode: function(m){ state.view.bkMode = m; render(); },
