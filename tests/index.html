@@ -2023,6 +2023,17 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-mv{font-style:normal;font-size:9px;margin-left:3px;vertical-align:1px;} .mk-mv.dn{color:#7ee2a0;} .mk-mv.up{color:#f08a7a;}
+  .mk-p.ev2 .mk-mv{color:#04110a;}
+  .mk-ln small{display:block;font-size:10px;font-weight:600;color:var(--text-3);font-family:inherit;margin-top:2px;white-space:nowrap;}
+  .mk-bk small{display:block;font-size:10px;font-weight:600;color:var(--text-3);}
+  .mk-mvh,.mk-mvr{display:grid;grid-template-columns:minmax(0,1fr) 58px 58px 104px;gap:8px;align-items:center;padding:9px 16px;border-top:1px solid var(--border);font-size:12px;}
+  .mk-mvh{font-size:11px;font-weight:800;letter-spacing:.05em;color:var(--text-3);background:var(--surface-2);}
+  .mk-mvr{cursor:pointer;} .mk-mvr:hover{background:var(--surface-2);}
+  .mk-mvr span,.mk-mvh span{text-align:right;font-family:var(--font-mono);} .mk-mvr span:first-child,.mk-mvh span:first-child{text-align:left;font-family:inherit;min-width:0;}
+  .mk-mvr small{display:block;color:var(--text-3);font-size:11px;margin-top:2px;}
+  .mk-mvr .dn{color:#7ee2a0;font-weight:700;} .mk-mvr .up{color:#f08a7a;font-weight:700;}
+  @media (max-width:560px){ .mk-mvh,.mk-mvr{grid-template-columns:minmax(0,1fr) 44px 44px 86px;padding:9px 10px;gap:6px;} }
   .mk-fresh{font-size:11px;color:var(--text-3);margin:-4px 2px 10px;line-height:1.5;}
   .mk-fresh.warn{color:#f5c451;border:1px solid rgba(245,196,81,.4);border-radius:8px;padding:8px 10px;margin:0 0 10px;}
   .mk-fresh b{display:block;font-weight:700;margin-top:2px;}
@@ -21958,16 +21969,98 @@ function bkEv(key, name, mkt, line, side, price){
   var p = side === 'under' ? 1 - f.over : f.over;
   return { ev:price * p - 1, p:p, fair:1 / p, src:f.src, by:f.by };
 }
-function bkPrice(key, r, mkt, N, od, extra, side, ev){
+/* ===== SINCE IT OPENED (staging) ==============================================================
+   The odds job keeps the first price it saw for every player, market, line and book on the day.
+   Three things are read off it, and none of them says who is right - a move is the market
+   changing its mind, nothing more:
+
+     a mark on a price     the same book, the same line: shorter (the price fell) or longer
+     "was 22.5" by a line  the books opened this player at a different line
+     Line moves            every move of BK_MOVE_MIN or more among this game's players, biggest first
+
+   Under 4% is treated as noise, the same floor the Degen pages already use. */
+var BK_MOVE_MIN = 4;
+/* The opening file is kept per day (UTC) and starts again when the day rolls. If it is from a
+   different day than the prices on screen, it is describing another slate - most likely another
+   game for the same player - and comparing the two would invent moves. Then there is no opening
+   data, and the page says nothing rather than something wrong. */
+function bkOpenOk(key){
+  var S = state.sports[key], op = S.data.oddsOpen, od = S.data.oddsAll || S.data.odds || {};
+  return !!(op && op.opened && op.day && String(od.updated || '').slice(0, 10) === String(op.day));
+}
+function bkMove(key, name, mkt, line, side, od){
+  if (!od || !(od.price > 1) || !od.book || !bkOpenOk(key)) return null;
+  var o = openPrice(key, name, mkt, line, od.book);
+  var was = o ? +(side === 'under' ? o.u : o.o) : NaN;
+  if (!(was > 1)) return null;
+  var pct = (od.price - was) / was * 100;
+  return Math.abs(pct) < BK_MOVE_MIN ? null : { was:was, pct:pct, t:o.t || '', book:od.book };
+}
+/* The line most books opened a player at in a market, or null. */
+function bkOpenLine(key, name, mkt){
+  var S = state.sports[key], op = S.data.oddsOpen;
+  if (!bkOpenOk(key)) return null;
+  S.idx.bk = S.idx.bk || {};
+  var ix = S.idx.bk.openLine;
+  if (!ix){
+    ix = S.idx.bk.openLine = {};
+    Object.keys(op.opened).forEach(function(k){
+      var v = op.opened[k]; if (!v || !(v.o > 1) || !(v.u > 1)) return;      // a two-way line, not a ladder rung
+      var p = k.split('|'); if (p.length < 4) return;
+      var e = ix[p[0] + '|' + p[1]] || (ix[p[0] + '|' + p[1]] = {});
+      e[p[2]] = (e[p[2]] || 0) + 1;
+    });
+  }
+  var e = ix[oddsPlayer(key, name) + '|' + mkt] || ix[name + '|' + mkt];
+  if (!e) return null;
+  var best = null;
+  Object.keys(e).forEach(function(l){ if (best == null || e[l] > e[best] || (e[l] === e[best] && +l < +best)) best = l; });
+  return best == null ? null : +best;
+}
+/* Every move on this game's players, biggest first. */
+function bkMoves(key, g){
+  var S = state.sports[key], d = S.data.odds || {};
+  if (!bkOpenOk(key)) return [];
+  var teams = {}; teams[normTeam(g.home)] = 1; teams[normTeam(g.away)] = 1;
+  var out = [];
+  twoWayRows(d).forEach(function(r){
+    if (!r || !r.player || r.line == null) return;
+    var p = (S.idx.byName || {})[trName(key, r.player)] || (S.idx.byName || {})[r.player];
+    if (!p || !teams[normTeam(p.team)]) return;
+    ['over', 'under'].forEach(function(side){
+      var m = bkMove(key, r.player, r.market, r.line, side, { price:+r[side], book:r.book });
+      if (m) out.push({ name:p.name, team:p.team, mkt:r.market, line:+r.line, side:side, book:r.book, was:m.was, now:+r[side], pct:m.pct, t:m.t });
+    });
+  });
+  return out.sort(function(a, b){ return Math.abs(b.pct) - Math.abs(a.pct); });
+}
+function bkMovesSection(key, g){
+  var all = bkMoves(key, g), rows = all.slice(0, 15);
+  if (!bkOpenOk(key)) return '';
+  var body = rows.length ? '<div class="mk-mvh"><span>PLAYER · MARKET</span><span>OPENED</span><span>NOW</span><span>MOVE</span></div>'
+    + rows.map(function(m){
+        return '<div class="mk-mvr" role="button" tabindex="0" onclick="LAB.player(\'' + key + '\',\'' + jsq(m.name) + '\')">'
+          + '<span><b>' + esc(m.name) + '</b> ' + esc(abbrOf(key, m.team)) + '<small>' + (m.side === 'under' ? 'Under ' : 'Over ') + m.line + ' ' + esc(bkLabel(key, m.mkt)) + ' · ' + esc(m.book) + '</small></span>'
+          + '<span>' + m.was.toFixed(2) + '</span><span>' + m.now.toFixed(2) + '</span>'
+          + '<span class="' + (m.pct < 0 ? 'dn' : 'up') + '">' + (m.pct < 0 ? '▼ shorter ' : '▲ longer ') + Math.abs(m.pct).toFixed(0) + '%</span></div>';
+      }).join('')
+    : '<div class="mk-dim" style="padding:12px 16px">No price on this game has moved ' + BK_MOVE_MIN + '% or more since it opened.</div>';
+  return bkSection('moves', 'Line moves', all.length + (all.length === 1 ? ' move' : ' moves'), body,
+    'Each row is one book’s price on one line, against the first price that book showed today. Shorter means the price fell; longer means it rose. '
+    + 'A move is the market changing its mind, not a read on who is right. Moves under ' + BK_MOVE_MIN + '% are left out as noise.', false);
+}
+function bkPrice(key, r, mkt, N, od, extra, side, ev, mv){
   if (!od || !(od.price > 1)) return '<div class="mk-p na">—</div>';
   // an under is checked against the line itself ("under 7.5"), an over against the next whole number up
   var show = ev && ev.ev >= BK_EV_SHOW;
   var tip = ev ? ' · fair price ' + ev.fair.toFixed(2) + ' (' + (ev.src === 'P' ? 'Pinnacle, margin removed' : 'average of ' + ev.by + ', margin removed')
       + ') · ' + (ev.ev >= 0 ? '+' : '−') + Math.abs(ev.ev * 100).toFixed(1) + '% expected value' : '';
   if (show) extra = (extra || '') + '<span class="mk-ev">+' + (ev.ev * 100).toFixed(1) + '% ' + ev.src + '</span>';
+  var mark = mv ? '<i class="mk-mv ' + (mv.pct < 0 ? 'dn' : 'up') + '" aria-label="' + (mv.pct < 0 ? 'shorter' : 'longer') + ' since open">' + (mv.pct < 0 ? '▼' : '▲') + '</i>' : '';
+  if (mv) tip += ' · opened ' + mv.was.toFixed(2) + (mv.pct < 0 ? ', shorter by ' : ', longer by ') + Math.abs(mv.pct).toFixed(0) + '%';
   return '<button type="button" class="mk-p' + (show ? (ev.ev >= BK_EV_STRONG ? ' ev2' : ' ev1') : '') + '" title="' + esc((od.book || '') + tip) + ' — add to Check My Bet" '
     + 'onclick="LAB.bkLeg(\'' + key + '\',\'' + jsq(r.name) + '\',\'' + mkt + '\',' + N + (side === 'under' ? ',\'under\'' : '') + ')">'
-    + od.price.toFixed(2) + (extra || '') + '<em>' + esc(od.book || '') + '</em></button>';
+    + od.price.toFixed(2) + mark + (extra || '') + '<em>' + esc(od.book || '') + '</em></button>';
 }
 function bkSection(id, title, sub, body, note, startShut){
   var st = (state.view.bkShut || {})[id];
@@ -21986,9 +22079,12 @@ function bkOverUnder(key, g, mkt, sig, startShut){
         var N = Math.ceil(r.ln.line);
         var xid = mkt + '|ou|' + r.name;
         return '<div class="mk-row mk-ou">' + bkWho(key, r, sig, r.ln.line, xid)
-          + '<div class="mk-ln">' + r.ln.line + '</div>'
-          + bkPrice(key, r, mkt, N, r.ln.over, '', 'over', r.ln.over ? bkEv(key, r.name, mkt, r.ln.line, 'over', r.ln.over.price) : null)
-          + bkPrice(key, r, mkt, r.ln.line, r.ln.under, '', 'under', r.ln.under ? bkEv(key, r.name, mkt, r.ln.line, 'under', r.ln.under.price) : null)
+          + (function(){ var ol = bkOpenLine(key, r.name, mkt);
+              return '<div class="mk-ln">' + r.ln.line + (ol != null && ol !== r.ln.line ? '<small title="The line most books opened him at today">was ' + ol + '</small>' : '') + '</div>'; })()
+          + bkPrice(key, r, mkt, N, r.ln.over, '', 'over', r.ln.over ? bkEv(key, r.name, mkt, r.ln.line, 'over', r.ln.over.price) : null,
+                    bkMove(key, r.name, mkt, r.ln.line, 'over', r.ln.over))
+          + bkPrice(key, r, mkt, r.ln.line, r.ln.under, '', 'under', r.ln.under ? bkEv(key, r.name, mkt, r.ln.line, 'under', r.ln.under.price) : null,
+                    bkMove(key, r.name, mkt, r.ln.line, 'under', r.ln.under))
           + '</div>' + (state.view.bkOpen === xid ? bkExpand(key, g, mkt, r) : '');
       }).join('');
   return bkSection(mkt + '|ou', bkLabel(key, mkt) + ' — Over / Under', rows.length + ' players', body,
@@ -21997,7 +22093,8 @@ function bkOverUnder(key, g, mkt, sig, startShut){
     + 'Each price is the best of the books that have posted, named under it. '
     + '<b>A green price pays more than the market’s own fair price</b>, and the figure is by how much (expected value). '
     + 'P = measured against Pinnacle with its margin removed; M = against the average of at least ' + BK_EV_MIN_BOOKS
-    + ' local books, a weaker yardstick. It compares prices; it does not predict the result, and a price that is out of line is often a book slow to move.', startShut);
+    + ' local books, a weaker yardstick. It compares prices; it does not predict the result, and a price that is out of line is often a book slow to move. '
+    + '▼ beside a price means that book has shortened it ' + BK_MOVE_MIN + '% or more since it opened today, ▲ that it has lengthened; “was” under a line is where the books opened him.', startShut);
 }
 /* The ladder: "To score N+", every rung the books have posted, with how often he has got there. */
 function bkLadder(key, g, mkt, sig, startShut){
@@ -22080,10 +22177,12 @@ function bkXBooks(key, mkt, r){
   var bo = Math.max.apply(null, rows.map(function(o){ return +o.over || 0; }));
   var bu = Math.max.apply(null, rows.map(function(o){ return +o.under || 0; }));
   rows = rows.slice().sort(function(a, b){ return (+b.over || 0) - (+a.over || 0); });
-  var px = function(v, best){ return v != null ? '<span' + (+v === best ? ' class="top"' : '') + '>' + (+v).toFixed(2) + '</span>' : '<span>—</span>'; };
+  var px = function(v, best, was){ return v != null ? '<span' + (+v === best ? ' class="top"' : '') + '>' + (+v).toFixed(2)
+      + (was > 1 && Math.abs(was - v) >= 0.005 ? '<small>opened ' + (+was).toFixed(2) + '</small>' : '') + '</span>' : '<span>—</span>'; };
   return '<div class="mk-bk hd"><span>BOOK</span><span>LINE</span><span>OVER</span><span>UNDER</span></div>'
     + rows.map(function(o){
-        return '<div class="mk-bk"><span>' + esc(o.book || '') + '</span><span>' + o.line + '</span>' + px(o.over, bo) + px(o.under, bu) + '</div>';
+        var op = openPrice(key, r.name, mkt, o.line, o.book) || {};
+        return '<div class="mk-bk"><span>' + esc(o.book || '') + '</span><span>' + o.line + '</span>' + px(o.over, bo, +op.o) + px(o.under, bu, +op.u) + '</div>';
       }).join('')
     + (function(){
         var ln = r.ln && r.ln.line, f = ln != null ? bkFair(key, r.name, mkt, ln) : null;
@@ -22773,7 +22872,7 @@ function bkTabBar(key, g){
 function bkView(key, g){
   var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
   if (tab === 'degen') body = signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
-  else if (tab === 'game') body = moBlock(key, g) + cardSection('match', key, g) + cardSection('team', key, g);
+  else if (tab === 'game') body = bkMovesSection(key, g) + moBlock(key, g) + cardSection('match', key, g) + cardSection('team', key, g);
   else if (tab === 'q1') body = bkSection('q1', '1st Quarter', 'no book prices', nbaQ1Section(key, g) || '',
     'No book in the feed posts first-quarter player markets, so this section is research only: Q1 minutes, production and share.');
   else {
@@ -29818,6 +29917,8 @@ window.LAB = {
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
+  bkMovesProbe: function(key, g){ return { ok:bkOpenOk(key), moves:bkMoves(key, g), html:bkMovesSection(key, g) }; },
+  bkOpenLineProbe: function(key, name, mkt){ return bkOpenLine(key, name, mkt); },
   bkFreshProbe: function(key, g, now, health){ return { facts:bkFreshFacts(key, g, now, health), html:bkFresh(key, g) }; },
   bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
   routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
