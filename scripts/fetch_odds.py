@@ -91,6 +91,18 @@ def should_pull(out_path, force, window_hours, within_hours=None, every_mins=Non
 
 BOOKMAKERS = ['Sportsbet', 'TAB', 'Pointsbet', 'Ladbrokes', 'Unibet', 'BetRight', 'Dabble', 'Bet365']
 
+# REFERENCE BOOKS: asked for in the same request, but never a price a reader can take.
+# Pinnacle is the sharpest book widely quoted, so its two-way price with the margin removed is the
+# usual yardstick for what a line is really worth - which is what an expected-value figure needs.
+# Australians cannot bet there, so its rows are kept OUT of books / lines / alt / matchOdds (every
+# best-price, book list and signal on the site reads those) and written to a separate `ref` block
+# that only the EV calculation opens. Nine books is still two batches of five, so this costs no
+# extra credits.
+REF_BOOKS = ['Pinnacle']
+def is_ref_book(name):
+    n = str(name or '').strip().lower()
+    return any(n == r.lower() for r in REF_BOOKS)
+
 # per-sport: rapidoddsapi main market key -> JTT market key (config.js uses the JTT keys).
 # milestone (X+) ladders are the same base key + '_milestones'; they feed the `alt` array.
 SPORTS = {
@@ -282,7 +294,7 @@ def jtt_market(key, mkmap):
     return mkmap.get(base), key.endswith('_milestones')
 
 
-def transform(resp, mkmap, sport):
+def transform(resp, mkmap, sport, ref=False):
     games = group_games(resp)
     lines_map, alt_map, books, match_odds = {}, {}, set(), []
     for g in games:
@@ -300,6 +312,8 @@ def transform(resp, mkmap, sport):
         h2h1h = {}
         for bk in g.get('bookmakers', []):
             book = bk.get('name', '')
+            if is_ref_book(book) != ref:       # one pass for the books a reader can use, one for the reference
+                continue
             books.add(book)
             for mkt in bk.get('markets', []):
                 key = mkt.get('key', '')
@@ -485,6 +499,15 @@ def transform(resp, mkmap, sport):
 
 
 
+def ref_block(resp, mkmap, sport):
+    """The reference books' player prices, apart from everything a reader can bet. Two-way lines
+    are what an EV figure is worked from (both sides are needed to take the margin out); ladder
+    rungs are kept too so coverage can be seen, but nothing reads them yet."""
+    r = transform(resp, mkmap, sport, ref=True)
+    two = [x for x in r['lines'] if x.get('over') is not None and x.get('under') is not None]
+    return {'bookNames': r['bookNames'], 'lines': two, 'alt': r['alt']}
+
+
 def write_opening(out_path, data):
     """Keep the FIRST price we saw for each player-market-line, per game day.
 
@@ -571,8 +594,23 @@ def main():
     markets += GAME_MARKETS.get(sport, [])   # game markets requested for every sport that defines them, not just milestones-only ones
     markets += FIELD_BY_SPORT.get(sport, [])  # first-scorer style field bets
     client = RapidOddsAPI(api_key=key)
-    resp = client.get_odds(sport, markets, BOOKMAKERS)
+    # The reference book must never be able to stop the real pull: if the request is refused with
+    # it in (a name the plan does not carry, say), ask again for the usual eight alone.
+    try:
+        resp = client.get_odds(sport, markets, BOOKMAKERS + REF_BOOKS)
+    except Exception as e:
+        print('%s: request with reference books failed (%s) - pulling without them' % (sport, str(e)[:200]))
+        resp = client.get_odds(sport, markets, BOOKMAKERS)
     data = transform(resp, mkmap, sport)
+    data['ref'] = ref_block(resp, mkmap, sport)
+    print('%s reference books: %s - %d two-way lines, %d ladder rungs' % (
+        sport, ', '.join(data['ref']['bookNames']) or 'none returned',
+        len(data['ref']['lines']), len(data['ref']['alt'])))
+    by_mkt = {}
+    for r in data['ref']['lines']:
+        by_mkt[r['market']] = by_mkt.get(r['market'], 0) + 1
+    if by_mkt:
+        print('  by market: ' + ', '.join('%s %d' % kv for kv in sorted(by_mkt.items())))
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
     with open(out_path, 'w') as fh:
         json.dump(data, fh, separators=(',', ':'))
