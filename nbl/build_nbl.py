@@ -15,6 +15,7 @@ Emits (NBA-tool shapes) into NBL/data/:
   fixture.json        upcoming games [{home,away,date,venue,gw}]
   meta.json           tool meta {league,label,seasons,currentSeason,gamelogFiles,...}
 """
+import sys
 import csv, json, os, re, unicodedata, datetime
 from collections import defaultdict
 
@@ -86,7 +87,97 @@ NEW_STATS = ("foulsDrawn", "twosMade", "twosAtt", "paintPts", "fastBreakPts",
              "secondChancePts", "blocksAgainst", "eff")
 
 
+FORM_N = 5            # "last 5", as the NBA build writes it
+LINEUP_WINDOW = 10    # a rotation is read off a club's last ten games
+TEAM_STATS = ("points", "rebounds", "assists", "threes", "threesAtt", "fgm", "fga", "ftm", "fta", "oreb")
+
+def team_form(rows, n=FORM_N, full=None, logo=None):
+    """teams_form.json: each club's last `n` games, for and against, in teams.json's own shape.
+
+    The NBL shipped no such file, so every "Last 5" on the page fell back to the two-season
+    averages in teams.json and said nothing about how a club is going now. `rows` are game-log
+    rows from any number of seasons; a club's last n games are its last n by date, so a new
+    season's first round is still five games and not one."""
+    full, logo = full or {}, logo or {}
+    tot, date_of, sides = defaultdict(lambda: defaultdict(float)), {}, defaultdict(set)
+    for r in rows:
+        key = (r["MatchId"], r["Team"])
+        date_of[r["MatchId"]] = r["Date"]; sides[r["MatchId"]].add(r["Team"])
+        for s in TEAM_STATS:
+            if r.get(s) is not None: tot[key][s] += r[s]
+    games = defaultdict(list)
+    for (mid, tm) in tot:
+        games[tm].append((date_of[mid], str(mid)))
+    out = []
+    for tm in sorted(games):
+        last = sorted(games[tm])[-n:]
+        row = {"team": tm, "teamFull": full.get(tm, tm), "games": len(last)}
+        for s in TEAM_STATS:
+            f = a = 0.0
+            for _, mid in last:
+                mid_key = next(k for k in tot if str(k[0]) == mid and k[1] == tm)
+                f += tot[mid_key].get(s, 0.0)
+                opp = [x for x in sides[mid_key[0]] if x != tm]
+                if opp: a += tot[(mid_key[0], opp[0])].get(s, 0.0)
+            row[s] = round(f / len(last), 2); row[s + "_a"] = round(a / len(last), 2)
+        row["through"] = last[-1][0]
+        if logo.get(tm): row["logo"] = logo[tm]
+        out.append(row)
+    return out
+
+def lineups(rows, window=LINEUP_WINDOW):
+    """lineups.json: who has started and how long he has played over a club's last `window`
+    games - the same rows the NBA build writes, so the page's projected five reads either.
+    Not a confirmed five: the NBL publishes none before tip-off."""
+    by_team = defaultdict(set); date_of = {}
+    for r in rows:
+        by_team[r["Team"]].add(r["MatchId"]); date_of[r["MatchId"]] = r["Date"]
+    out = []
+    for tm in sorted(by_team):
+        keep = set(sorted(by_team[tm], key=lambda m: (date_of[m], str(m)))[-window:])
+        acc = {}
+        for r in rows:
+            if r["Team"] != tm or r["MatchId"] not in keep or not (r.get("minutes") or 0) > 0:
+                continue
+            d = acc.setdefault(r["Player"], {"pid": r.get("PlayerId"), "g": 0, "st": 0, "min": 0.0, "pos": []})
+            d["g"] += 1; d["st"] += 1 if r.get("starter") else 0; d["min"] += r["minutes"]; d["pos"].append(r.get("pos") or "")
+        ranked = sorted(acc.items(), key=lambda kv: (-(kv[1]["st"] / len(keep)), -(kv[1]["min"] / kv[1]["g"]), kv[0]))
+        depth = 0
+        for name, d in ranked:
+            if d["min"] / d["g"] < 5:                    # deep bench: not part of a rotation
+                continue
+            depth += 1
+            out.append({"team": tm, "player": name, "playerId": d["pid"],
+                        "position": max(set(d["pos"]), key=d["pos"].count) if d["pos"] else "",
+                        "depth": depth,
+                        # share of the CLUB'S games he started, so a man back from injury who has
+                        # started both his games is not ranked above the five who started all ten
+                        "starterPct": round(d["st"] / len(keep), 3),
+                        "minAvg": round(d["min"] / d["g"], 1), "games": d["g"]})
+    return out
+
+def selftest():
+    R = lambda mid, date, tm, pl, st, mins, pts: {"MatchId": mid, "Date": date, "Team": tm, "Player": pl, "PlayerId": pl,
+        "starter": st, "minutes": mins, "pos": "G", "points": pts, "rebounds": 5, "assists": 2, "threes": 1,
+        "threesAtt": 3, "fgm": 4, "fga": 9, "ftm": 2, "fta": 2, "oreb": 1}
+    rows = []
+    for i in range(7):                                   # seven games A v B; A scores 80+i, B 70
+        d = "2026-11-%02d" % (i + 1)
+        rows += [R(i, d, "A", "a1", 1, 30, 50 + i), R(i, d, "A", "a2", 1 if i < 6 else 0, 20, 30), R(i, d, "A", "a3", 0, 3, 0),
+                 R(i, d, "B", "b1", 1, 35, 70)]
+    rows.append(R(6, "2026-11-07", "A", "a4", 1, 25, 0))  # a4 has started his only game
+    tf = {t["team"]: t for t in team_form(rows)}
+    assert tf["A"]["games"] == 5 and tf["A"]["points"] == round((82 + 83 + 84 + 85 + 86) / 5, 2), tf["A"]
+    assert tf["A"]["points_a"] == 70 and tf["B"]["points_a"] == tf["A"]["points"] and tf["A"]["through"] == "2026-11-07"
+    lu = [x for x in lineups(rows) if x["team"] == "A"]
+    assert [x["player"] for x in lu] == ["a1", "a2", "a4"], lu          # a3 plays three minutes: left out
+    assert lu[0]["starterPct"] == 1.0 and lu[1]["starterPct"] == round(6 / 7, 3) and lu[2]["starterPct"] == round(1 / 7, 3)
+    assert lu[0]["minAvg"] == 30.0 and lu[2]["games"] == 1 and lu[0]["depth"] == 1
+    print("NBL selftest: team form and line-ups - OK")
+
 def main():
+    if "--selftest" in sys.argv:
+        return selftest()
     box = load_csv("box_player.csv")
     res = load_csv("results.csv")
 
@@ -373,9 +464,17 @@ def main():
                                "Status": "Missed last 2 games (derived from box scores)"})
     print("NBL availability: %d regulars missed their club's last 2 games" % len(injury))
 
+    # how each club is going now, and who has been starting: both absent until 6 Dec 2026
+    all_rows = [r for yr in gl_seasons for r in by_season.get(yr, [])]
+    logo_of = {tm: (tmap.get(norm(tfull.get(tm, tm))) or {}).get("logo") for tm in {r["Team"] for r in all_rows}}
+    teams_form = team_form(all_rows, FORM_N, tfull, logo_of)
+    cur_rows = by_season.get(cur, [])
+    lineup_rows = lineups(cur_rows if len({r["MatchId"] for r in cur_rows}) >= 10 else all_rows)
+    print("NBL team form: %d clubs, last %d games | line-ups: %d players" % (len(teams_form), FORM_N, len(lineup_rows)))
+
     for n, obj in [("players.json", players), ("teams.json", teams), ("dvp.json", dvp),
                    ("results.json", results), ("fixture.json", fixtures), ("meta.json", meta),
-                   ("injury.json", injury)]:
+                   ("injury.json", injury), ("teams_form.json", teams_form), ("lineups.json", lineup_rows)]:
         json.dump(obj, open(os.path.join(DATA, n), "w"), separators=(",", ":"))
     print("NBL build: seasons %s | players %d | teams %d | gamelogs %s | results %d | fixtures %d"
           % (gl_seasons, len(players), len(teams), {y: len(by_season[y]) for y in gl_seasons}, len(results), len(fixtures)))
