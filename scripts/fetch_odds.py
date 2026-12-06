@@ -99,6 +99,43 @@ BOOKMAKERS = ['Sportsbet', 'TAB', 'Pointsbet', 'Ladbrokes', 'Unibet', 'BetRight'
 # that only the EV calculation opens. Nine books is still two batches of five, so this costs no
 # extra credits.
 REF_BOOKS = ['Pinnacle']
+
+# PROBE BOOKS: asked for on one run to see what a book sends, and nothing more. Named in the
+# JTT_PROBE_BOOKS environment variable (comma separated) for that run only. Their rows are logged
+# and thrown away - not prices, not reference - so a probe can never change what the site shows.
+PROBE_BOOKS = [b.strip() for b in os.environ.get('JTT_PROBE_BOOKS', '').split(',') if b.strip()]
+def is_probe_book(name):
+    n = str(name or '').strip().lower()
+    return any(n == b.lower() for b in PROBE_BOOKS)
+
+def probe_report(resp, sport):
+    """Print, per probe book, which markets it sent, how many prices, and raw examples - with
+    every field, because the question is what the feed carries (a lay side? resting money?)."""
+    seen = {}
+    for g in group_games(resp):
+        for bk in g.get('bookmakers', []):
+            nm = bk.get('name', '')
+            if not is_probe_book(nm):
+                continue
+            b = seen.setdefault(nm, {'games': 0, 'mk': {}, 'bkkeys': set(), 'mkkeys': set()})
+            b['games'] += 1
+            b['bkkeys'].update(k for k in bk if k != 'markets')
+            for mkt in bk.get('markets', []):
+                b['mkkeys'].update(k for k in mkt if k != 'outcomes')
+                e = b['mk'].setdefault(mkt.get('key', '?'), [0, []])
+                outs = mkt.get('outcomes', [])
+                e[0] += len(outs)
+                if len(e[1]) < 2:
+                    e[1].extend(outs[:2 - len(e[1])])
+    for want in PROBE_BOOKS:
+        got = [k for k in seen if k.lower() == want.lower()]
+        if not got:
+            print('PROBE %s %s: sent nothing' % (sport, want)); continue
+        b = seen[got[0]]
+        print('PROBE %s %s: %d games | book fields %s | market fields %s' % (sport, got[0], b['games'], sorted(b['bkkeys']), sorted(b['mkkeys'])))
+        for k, (n, ex) in sorted(b['mk'].items()):
+            print('PROBE   %-34s %5d prices  e.g. %s' % (k, n, json.dumps(ex)[:330]))
+
 def is_ref_book(name):
     n = str(name or '').strip().lower()
     return any(n == r.lower() for r in REF_BOOKS)
@@ -312,6 +349,8 @@ def transform(resp, mkmap, sport, ref=False):
         h2h1h = {}
         for bk in g.get('bookmakers', []):
             book = bk.get('name', '')
+            if is_probe_book(book):            # looked at, never used
+                continue
             if is_ref_book(book) != ref:       # one pass for the books a reader can use, one for the reference
                 continue
             books.add(book)
@@ -517,7 +556,7 @@ def player_games(resp):
         teams = '%s@%s' % (game.get('away_team', ''), game.get('home_team', ''))
         when = str(game.get('commence_time') or '')
         for bk in g.get('bookmakers', []):
-            if is_ref_book(bk.get('name', '')):
+            if is_ref_book(bk.get('name', '')) or is_probe_book(bk.get('name', '')):
                 continue
             for mkt in bk.get('markets', []):
                 for o in mkt.get('outcomes', []):
@@ -676,7 +715,9 @@ def main():
     # The reference book must never be able to stop the real pull: if the request is refused with
     # it in (a name the plan does not carry, say), ask again for the usual eight alone.
     try:
-        resp = client.get_odds(sport, markets, BOOKMAKERS + REF_BOOKS)
+        resp = client.get_odds(sport, markets, BOOKMAKERS + REF_BOOKS + PROBE_BOOKS)
+        if PROBE_BOOKS:
+            probe_report(resp, sport)
     except Exception as e:
         print('%s: request with reference books failed (%s) - pulling without them' % (sport, str(e)[:200]))
         resp = client.get_odds(sport, markets, BOOKMAKERS)
