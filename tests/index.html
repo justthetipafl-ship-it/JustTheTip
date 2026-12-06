@@ -2023,6 +2023,8 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-copy{background:transparent;border:1px solid var(--border);border-radius:999px;color:var(--text-2);font:inherit;font-size:11px;font-weight:700;
+    padding:0 12px;min-height:32px;cursor:pointer;margin:6px 0 0;display:inline-block;} .mk-copy:hover{color:var(--text);border-color:var(--border-strong);}
   .mk-star{background:transparent;border:0;color:var(--text-3);font-size:17px;line-height:1;cursor:pointer;min-width:40px;min-height:40px;margin:-10px -8px;padding:0;}
   .mk-star.on{color:#f5c451;} .mk-star:hover{color:#f5c451;}
   .mk-wc{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;cursor:pointer;min-width:0;}
@@ -22103,7 +22105,8 @@ function bkOverUnder(key, g, mkt, sig, startShut){
     + '<b>A green price pays more than the market’s own fair price</b>, and the figure is by how much (expected value). '
     + 'P = measured against Pinnacle with its margin removed; M = against the average of at least ' + BK_EV_MIN_BOOKS
     + ' local books, a weaker yardstick. It compares prices; it does not predict the result, and a price that is out of line is often a book slow to move. '
-    + '▼ beside a price means that book has shortened it ' + BK_MOVE_MIN + '% or more since it opened today, ▲ that it has lengthened; “was” under a line is where the books opened him.', startShut);
+    + '▼ beside a price means that book has shortened it ' + BK_MOVE_MIN + '% or more since it opened today, ▲ that it has lengthened; “was” under a line is where the books opened him. '
+    + bkCopyBtn("'ou','" + key + "','" + mkt + "'"), startShut);
 }
 /* The ladder: "To score N+", every rung the books have posted, with how often he has got there. */
 function bkLadder(key, g, mkt, sig, startShut){
@@ -22132,7 +22135,7 @@ function bkLadder(key, g, mkt, sig, startShut){
     'Under each price: how many of his last ten games reached that number. Swipe sideways for more rungs. '
     + 'The books post more rungs than fit here; these are the ones most players have. '
     + 'A green rung pays more than the fair price of the same line (20+ is the over on 19.5), P against Pinnacle, M against the local books’ average; '
-    + 'most rungs have no two-way line behind them and so no figure.', startShut);
+    + 'most rungs have no two-way line behind them and so no figure. ' + bkCopyBtn("'lad','" + key + "','" + mkt + "'"), startShut);
 }
 /* ===== A PLAYER, OPENED IN PLACE =============================================================
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
@@ -22259,7 +22262,8 @@ function bkExpand(key, g, mkt, r){
       else if (tab === 'arm') body = qbTab(key, r.name);
       else if (tab === 'radar') body = ppRadar(key, r.name);
       else if (tab === 'cover') body = ppCoverage(key, r.name);
-      else if (tab === 'log') body = ppLogs(key, r.name);
+      else if (tab === 'log') body = ppLogs(key, r.name)
+        + '<div class="mk-dim" style="margin-top:8px">' + bkCopyBtn("'log','" + key + "','" + mkt + "','" + jsq(r.name) + "'", 'Copy his ' + bkLabel(key, mkt) + ' log') + '</div>';
       else if (tab === 'match') body = (ddTeamSection(key, r.team, r.opp, mkt) || '') + (ppDvp(key, r.name) || '') + (ddScript(key, r.team, r.opp) || '');
       else if (tab === 'why') body = (ddDriverSection(key, r.name, mkt, r.opp) || '') + (ddNgsSection(key, P, mkt) || '')
         + (ddFirstRead(key, P, mkt) || '') + (ddNhlScoring(key, P, r.opp, mkt) || '') + (ddNblScoring(key, P, r.opp, mkt) || '')
@@ -22306,6 +22310,60 @@ function bkSingle(q){
   if (v.cmbResult && v.cmbResult.loading) setTimeout(function(){
     if (state.view.cmbQ === q && (state.view.cmbMode || 'single') === 'single'){ state.view.cmbResult = cmbResolve(q); render(); }
   }, 600);
+}
+/* ===== EXPORT (staging) =======================================================================
+   For the people who keep their own sheet. "Copy table" puts a section on the clipboard as
+   tab-separated text, which pastes straight into Excel or Google Sheets as rows and columns.
+   What is copied is what the section shows - the same rows, the same numbers, read from the same
+   place - plus the figures the row carries in words (L10, season, versus the opponent) as their
+   own columns, because a sheet wants them apart. Nothing is rounded differently for the export. */
+function bkTable(key, g, mkt, kind){
+  var rows = bkRows(key, g, mkt), pct = function(v){ return v == null ? '' : +(v * 100).toFixed(1); };
+  var num = function(v, dp){ return v == null || !isFinite(v) ? '' : +(+v).toFixed(dp == null ? 2 : dp); };
+  if (kind === 'lad'){
+    var rungs = bkRungs(key, mkt, rows);
+    rows = rows.filter(function(r){ return rungs.some(function(N){ return r.rung[N]; }); });
+    var head = ['Player', 'Team', 'Opponent'];
+    rungs.forEach(function(N){ head.push(N + '+ price', N + '+ book', N + '+ last 10'); });
+    return [head].concat(rows.map(function(r){
+      var l10 = r.vals.slice(0, 10), out = [r.name, abbrOf(key, r.team), abbrOf(key, r.opp)];
+      rungs.forEach(function(N){
+        var od = r.rung[N];
+        out.push(od ? num(od.price) : '', od ? od.book || '' : '', l10.length ? l10.filter(function(v){ return v >= N; }).length + '/' + l10.length : '');
+      });
+      return out;
+    }));
+  }
+  rows = rows.filter(function(r){ return r.ln; });
+  return [['Player', 'Team', 'Opponent', 'Market', 'Line', 'Over', 'Over book', 'Under', 'Under book', 'Last 5 (oldest first)',
+           'L10 over', 'L10 games', 'Season over %', 'Season games', 'Season avg', 'v opponent over', 'v opponent games', 'v opponent avg',
+           'Over EV %', 'Under EV %', 'EV measured against']].concat(rows.map(function(r){
+    var eo = r.ln.over ? bkEv(key, r.name, mkt, r.ln.line, 'over', r.ln.over.price) : null;
+    var eu = r.ln.under ? bkEv(key, r.name, mkt, r.ln.line, 'under', r.ln.under.price) : null, e = eo || eu;
+    return [r.name, abbrOf(key, r.team), abbrOf(key, r.opp), bkLabel(key, mkt), r.ln.line,
+      r.ln.over ? num(r.ln.over.price) : '', r.ln.over ? r.ln.over.book || '' : '',
+      r.ln.under ? num(r.ln.under.price) : '', r.ln.under ? r.ln.under.book || '' : '',
+      r.l5.join(' '), r.n10 ? r.over10 : '', r.n10 || '', pct(r.overAll), r.games || '', num(r.avg, 1),
+      r.vs && r.vs.over != null ? r.vs.over : '', r.vs ? r.vs.n : '', r.vs ? num(r.vs.avg, 1) : '',
+      eo ? pct(eo.ev) : '', eu ? pct(eu.ev) : '', e ? (e.src === 'P' ? 'Pinnacle, margin removed' : 'average of ' + e.by + ', margin removed') : ''];
+  }));
+}
+/* A player's games in one market, newest first: the bars on his Form tab, as rows. */
+function bkLogTable(key, name, mkt){
+  var pc = BK_SPORT[key].play || {}, logs = bkLogs(key, name).filter(function(x){ return bkVal(key, x, mkt) != null; });
+  var unit = String(pc.unit || '').replace(/^[\s%]+/, '').trim() || 'played';
+  return [['Player', 'Season', 'Game', 'Opponent', bkLabel(key, mkt)].concat(pc.f ? [unit] : [])].concat(logs.map(function(x){
+    var when = x.Date || x.date || x.gameDate || (x.Week != null ? 'Week ' + x.Week : (x.Round != null ? 'Round ' + x.Round : ''));
+    var opp = x.Opp != null ? x.Opp : (x.opp != null ? x.opp : '');
+    return [name, x.Year || x.year || '', String(when).slice(0, 10), opp, bkVal(key, x, mkt)]
+      .concat(pc.f ? [x[pc.f] != null ? +(+x[pc.f] * (pc.scale || 1)).toFixed(pc.dp || 0) : ''] : []);
+  }));
+}
+function bkTsv(table){
+  return table.map(function(row){ return row.map(function(c){ return String(c == null ? '' : c).replace(/[\t\r\n]+/g, ' '); }).join('\t'); }).join('\n');
+}
+function bkCopyBtn(args, label){
+  return '<button type="button" class="mk-copy" onclick="LAB.bkCopy(this,' + args + ')">' + esc(label || 'Copy table') + '</button>';
 }
 /* ===== WATCHLIST (staging) ====================================================================
    Star a player and he is on the home page every time you open the site, with his next game and
@@ -30008,6 +30066,25 @@ window.LAB = {
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
+  /* Copy a section to the clipboard as tab-separated text. Says what happened, either way. */
+  bkCopy: function(el, kind, key, mkt, name){
+    var f = state.view.focus, table = kind === 'log' ? bkLogTable(key, name, mkt) : (f ? bkTable(key, f.g, mkt, kind) : []);
+    var text = bkTsv(table), n = Math.max(0, table.length - 1), was = el ? el.textContent : '';
+    var say = function(t){ if (!el) return; el.textContent = t; setTimeout(function(){ el.textContent = was; }, 2200); };
+    var good = function(){ say('Copied ' + n + ' row' + (n === 1 ? '' : 's') + ' — paste into a sheet'); };
+    var old = function(){                       // older browsers, and pages not served over https
+      try {
+        var ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+        var okk = document.execCommand && document.execCommand('copy'); document.body.removeChild(ta);
+        if (okk) good(); else say('Could not copy on this browser');
+      } catch(e){ say('Could not copy on this browser'); }
+    };
+    state.view.bkCopied = text;                 // the last export, for tests and for nothing else
+    if (!n){ say('Nothing to copy'); return; }
+    try { navigator.clipboard.writeText(text).then(good, old); } catch(e){ old(); }
+  },
+  bkExportProbe: function(kind, key, g, mkt, name){ var t = kind === 'log' ? bkLogTable(key, name, mkt) : bkTable(key, g, mkt, kind); return { table:t, tsv:bkTsv(t) }; },
   bkWatch: function(key, name){ bkWatchToggle(key, name); render(); },
   bkWatchProbe: function(){ return { list:bkWatchList().slice(), rows:bkWatchList().map(bkWatchRow), html:bkWatchSection() }; },
   bkWatchReset: function(){ BK_WATCH = null; },
@@ -30019,8 +30096,11 @@ window.LAB = {
   routeGo: function(hash){ ROUTE.pending = routeParse(hash); render(); },
   copyLink: function(el){
     var url = location.href;
-    var done = function(){ if (el){ var was = el.textContent; el.textContent = 'Link copied'; setTimeout(function(){ el.textContent = was; }, 1600); } };
-    try { navigator.clipboard.writeText(url).then(done, done); } catch(e){ done(); }
+    var was = el ? el.textContent : '';
+    var say = function(t){ if (el){ el.textContent = t; setTimeout(function(){ el.textContent = was; }, 1800); } };
+    // it used to say "Link copied" whether or not the browser had let it; now it says which
+    var done = function(){ say('Link copied'); }, no = function(){ say('Copy it from the address bar'); };
+    try { navigator.clipboard.writeText(url).then(done, no); } catch(e){ no(); }
   },
   hsType: function(q){ HS.q = q; HS.hits = hsHits(q); HS.at = 0; hsDraw(); },
   hsClose: function(){ var el = document.getElementById('hs-list'); if (el) el.innerHTML = ''; },
