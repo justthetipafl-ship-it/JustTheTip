@@ -1,0 +1,44 @@
+name: Freeze test data
+
+# Moves the test suite's frozen snapshot to the data as it stands now.
+#
+# The suite runs on one pinned snapshot (tests/frozen.json) so that a red run means the code
+# changed something, not that tonight's slate is thin. A snapshot goes stale in a different way:
+# when a builder starts writing a new file or field, the tests for it need data that has it.
+# Run this then. It points the testdata branch at the current data commit, writes that commit
+# and the current time into tests/frozen.json, and starts the suite on the new snapshot.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pin the current data commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin data
+          SHA=$(git rev-parse FETCH_HEAD)
+          NOW=$(date -u +%Y-%m-%dT%H:%M:00Z)
+          git push --force origin "$SHA:refs/heads/testdata"
+          python3 - "$SHA" "$NOW" <<'PY'
+          import json, sys
+          p = 'tests/frozen.json'
+          d = json.load(open(p))
+          d['sha'], d['now'] = sys.argv[1], sys.argv[2]
+          json.dump(d, open(p, 'w'), indent=2); open(p, 'a').write('\n')
+          PY
+          git config user.name jtt-bot; git config user.email actions@github.com
+          git add tests/frozen.json
+          git commit -m "Test data: freeze at $NOW" || { echo "already at this snapshot"; exit 0; }
+          git push origin HEAD:main
+          # a push made with the job's own token starts no workflow, so ask for the suite by name
+          gh workflow run tests.yml --ref main -f data=frozen

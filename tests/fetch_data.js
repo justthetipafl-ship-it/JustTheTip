@@ -7,6 +7,16 @@
  *
  * In CI the repo is already checked out, so this COPIES from the working tree rather than
  * downloading. Run with --remote to pull from GitHub instead (useful on a fresh machine).
+ *
+ *   node tests/fetch_data.js --frozen   # the pinned snapshot named in tests/frozen.json
+ *
+ * FROZEN DATA. The suite used to run on whatever the data happened to be that day, so a correct
+ * page failed when a slate was thin, a book had not posted, or a player sat out - three red runs
+ * in a month with nothing wrong. --frozen stages one fixed snapshot of the data branch instead
+ * (the commit in tests/frozen.json, kept alive by the `testdata` branch) and records the moment
+ * it was taken, which the harness then uses as the page's clock: the same games are "coming up"
+ * on every run. The page's own code (config.js, scoring.js) still comes from the working tree,
+ * because that is what is under test. Without --frozen nothing has changed: live data, real clock.
  */
 const fs = require('fs');
 const path = require('path');
@@ -52,12 +62,37 @@ const DATA = ['meta.json', 'fixture.json', 'teams.json', 'players.json', 'odds.j
               'threes.json'];
 
 const remote = process.argv.includes('--remote');
+const frozen = process.argv.includes('--frozen');
+const STAMP = path.join(OUT, '.frozen.json');
+let DATA_ROOT = REPO;                       // where the data folders are read from
+if (frozen) {
+  const { execSync } = require('child_process');
+  const pin = JSON.parse(fs.readFileSync(path.join(__dirname, 'frozen.json'), 'utf8'));
+  const snap = path.join(require('os').tmpdir(), 'jtt-frozen-' + pin.sha.slice(0, 12));
+  if (!fs.existsSync(path.join(snap, '.done'))) {
+    fs.rmSync(snap, { recursive: true, force: true }); fs.mkdirSync(snap, { recursive: true });
+    const run = c => execSync(c, { cwd: REPO, stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 1 << 30 });
+    // have it already (a local clone that fetched it), or get exactly that commit
+    try { run('git cat-file -e ' + pin.sha + '^{commit}'); }
+    catch (e) { run('git fetch --no-tags --depth 1 origin ' + pin.sha); }
+    execSync('git archive ' + pin.sha + ' | tar -x -C "' + snap + '"', { cwd: REPO, shell: '/bin/bash', maxBuffer: 1 << 30 });
+    fs.writeFileSync(path.join(snap, '.done'), pin.sha);
+  }
+  DATA_ROOT = snap;
+  fs.rmSync(OUT, { recursive: true, force: true });       // never a mix of two days' files
+  fs.mkdirSync(OUT, { recursive: true });
+  fs.writeFileSync(STAMP, JSON.stringify({ sha: pin.sha, now: pin.now }));
+  console.log('frozen data: ' + pin.sha.slice(0, 10) + ', clock set to ' + pin.now);
+} else if (fs.existsSync(STAMP)) {
+  fs.rmSync(OUT, { recursive: true, force: true });       // leaving frozen mode: start clean, real clock
+}
 const want = process.argv.slice(2).filter(a => !a.startsWith('--'));
 const sports = want.length ? want : Object.keys(DIRS);
 
 async function grab(rel, dest) {
   if (!remote) {
-    const src = path.join(REPO, rel);
+    // data comes from the snapshot when frozen; the sport's own code always from the working tree
+    const src = path.join(/\/data\/|^data\//.test(rel) ? DATA_ROOT : REPO, rel);
     if (!fs.existsSync(src)) return false;
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
@@ -86,7 +121,7 @@ async function grab(rel, dest) {
        where there is no folder to read. */
     if (!remote) {
       let names = [];
-      try { names = fs.readdirSync(path.join(REPO, dir, 'data')); } catch (e) {}
+      try { names = fs.readdirSync(path.join(DATA_ROOT, dir, 'data')); } catch (e) {}
       for (const f of names) {
         if (!/\.(json|txt)$/.test(f)) continue;
         const dest = path.join(OUT, dir, 'data', f);
@@ -103,7 +138,7 @@ async function grab(rel, dest) {
     console.log('  ' + sp.padEnd(4) + ' ' + got + ' file(s) -> tests/serve/' + dir);
   }
   // shared files the page fetches at the root
-  for (const f of ['data/ladder.json', 'data/signal_report.json'])
+  for (const f of ['data/ladder.json', 'data/signal_report.json', 'data/health.json'])
     await grab(f, path.join(OUT, f));
   console.log('done. Run: node tests/harness.js');
 })();

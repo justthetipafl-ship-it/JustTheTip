@@ -21,6 +21,16 @@ on:
              '.github/workflows/odds-worker.yml', '.github/workflows/ladder.yml',
              '.github/workflows/calibrate.yml' ]
   workflow_dispatch:
+    inputs:
+      data:
+        description: "frozen = the pinned snapshot (default); live = today's data"
+        required: false
+        default: frozen
+  # ONCE A DAY ON LIVE DATA. Pushes are tested on a frozen snapshot, so a red run there means the
+  # code changed something. This run is the other question - does the suite still hold on what
+  # the site is serving today - and a failure here with no push behind it is about the data.
+  schedule:
+    - cron: "41 19 * * *"        # 05:41 Brisbane
 
 jobs:
   tests:
@@ -76,15 +86,27 @@ jobs:
       # below like the rest - noted here only because the field it guards feeds the threshold, the
       # hit count, the price lookup and the chart scale, and a bad value in it does not error.
 
-      - name: Boot check
+      - name: Boot check (staging page, today's data)
         run: node --max-old-space-size=6000 tests/harness.js
       # The suite below drives the STAGING page (tests/index.html). The page people actually see
       # is the one at the root, and the two are different files for days at a time - so the live
       # one at least has to boot on today's data, or a red run here says nothing about the site.
       - name: Boot check (live page)
         run: JTT_PAGE=../index.html node --max-old-space-size=6000 tests/harness.js
+      # THE SUITE RUNS ON FROZEN DATA. It used to run on whatever the data was that day, and a
+      # correct page failed three times in a month because a slate was thin or a book had not
+      # posted. tests/frozen.json pins one snapshot of the data branch and the moment it was
+      # taken; the harness sets the page's clock to that moment, so the same games are coming up
+      # on every run. The two boot checks above still use today's data, and the daily scheduled
+      # run puts the whole suite through today's data.
+      - name: Stage the frozen snapshot
+        if: github.event_name != 'schedule' && github.event.inputs.data != 'live'
+        run: |
+          node tests/fetch_data.js --frozen
+          node --max-old-space-size=6000 tests/harness.js
       - name: Suite
         run: |
+          if [ -f tests/serve/.frozen.json ]; then echo "data: frozen $(cat tests/serve/.frozen.json)"; else echo "data: live"; fi
           shopt -s nullglob
           fails=0
           for t in tests/*_test.js; do

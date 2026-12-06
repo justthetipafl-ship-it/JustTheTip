@@ -13,7 +13,7 @@
  *
  * Next now means the earliest game that has not finished, asked from the clock.
  */
-const { boot } = require('./harness');
+const { boot, now: clockNow } = require('./harness');
 
 let pass = 0, fail = 0;
 function ok(what, cond, extra) {
@@ -65,7 +65,7 @@ const H = 3600 * 1000;
 
   /* THE REAL FILE. Every team's next game is its EARLIEST unfinished one. */
   S.data.fixture = real;
-  const now = Date.now();
+  const now = clockNow();   // the page's clock: real with live data, the snapshot's when frozen
   const teams = {};
   real.forEach((g) => { teams[g.home] = 1; teams[g.away] = 1; });
   let checked = 0, wrong = 0, season = 0;

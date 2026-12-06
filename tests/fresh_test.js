@@ -6,7 +6,7 @@
  * season they are for, and turns amber on the same rules as the site health job. Checked here
  * with the clock set by hand, so "9 hours old" is 9 hours and not whatever today happens to be.
  */
-const { boot } = require('./harness');
+const { boot, now: clockNow } = require('./harness');
 let pass = 0, fail = 0;
 function ok(what, cond, extra) {
   if (cond) { pass++; console.log('  ok   ' + what + (extra ? ' ' + extra : '')); }
@@ -53,7 +53,7 @@ function ok(what, cond, extra) {
   LAB.bkMode('markets');
 
   const n = await boot('nfl'); await n.focus(0); n.LAB.bkForce(true);
-  const nf = n.LAB.bkFreshProbe('nfl', null, Date.now()).facts;
+  const nf = n.LAB.bkFreshProbe('nfl', null, clockNow()).facts;
   ok('NFL names its season by a single year', nf.parts.some(p => p === n.S.data.meta.currentSeason + ' season'), nf.parts.join(' · '));
 
   console.log(pass + ' passed, ' + fail + ' failed');

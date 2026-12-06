@@ -14,7 +14,7 @@
  *
  * Those are what these check.
  */
-const { boot, ok, done } = require('./harness');
+const { boot, ok, done, now: clockNow } = require('./harness');
 
 (async () => {
   const t = await boot('nba');
@@ -33,7 +33,7 @@ const { boot, ok, done } = require('./harness');
   ok('the crew window and the sheet window are different lists', crewG);
   const sheetGames = LAB.csGamesProbe('nba') || [];
   ok('the sheet has games in its window (' + sheetGames.length + ')', sheetGames.length > 0);
-  const now = Date.now();
+  const now = clockNow();   // the page's clock: real with live data, the snapshot's when frozen
   const late = sheetGames.filter((x) => x.ms > now + 24 * 36e5 + 6e4);
   ok('and not one of them starts beyond 24 hours (' + late.length + ' over)', late.length === 0);
   const past = sheetGames.filter((x) => x.ms < now - 6 * 36e5);

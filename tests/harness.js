@@ -28,6 +28,25 @@ const PAGE_REL = process.env.JTT_PAGE || 'index.html';
 const DIRS = { afl:'AFL', nfl:'nfl', epl:'EPL', mlb:'mlb', nbl:'nbl', nhl:'nhl', nba:'nba' };
 const PAGE = path.resolve(__dirname, PAGE_REL);
 
+/* THE CLOCK. When the data is a frozen snapshot (tests/fetch_data.js --frozen writes this stamp),
+   the page is told it is the moment the snapshot was taken - otherwise every game in it is in the
+   past by tomorrow and "coming up" is empty. Time still moves, so timers and "12 min ago" behave;
+   it just starts from then. With live data there is no stamp and the clock is the real one.
+   Tests that need the time should ask now() rather than Date.now(), so they agree with the page. */
+let FROZEN = null;
+try { FROZEN = JSON.parse(fs.readFileSync(path.join(ROOT, '.frozen.json'), 'utf8')); } catch (e) { FROZEN = null; }
+const CLOCK_OFFSET = FROZEN && FROZEN.now ? Date.parse(FROZEN.now) - Date.now() : 0;
+const now = () => Date.now() + CLOCK_OFFSET;
+function freezeClock(w) {
+  if (!CLOCK_OFFSET) return;
+  const Real = w.Date;
+  class Shifted extends Real {
+    constructor(...a) { if (a.length === 0) super(Real.now() + CLOCK_OFFSET); else super(...a); }
+    static now() { return Real.now() + CLOCK_OFFSET; }
+  }
+  w.Date = Shifted;
+}
+
 const localPath = u => path.join(ROOT, String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
 const readLocal = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
 
@@ -82,6 +101,7 @@ async function boot(sport, opts) {
     url: 'http://localhost/index.html', runScripts: 'dangerously',
     ...resourceOpt, pretendToBeVisual: true,
     beforeParse(w) {
+      freezeClock(w);
       w.fetch = (u, o) => {
         FETCHED.push(String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
         MODES[FETCHED[FETCHED.length - 1]] = (o && o.cache) || 'default';
@@ -153,7 +173,7 @@ async function boot(sport, opts) {
   return { w, LAB, S, focus, app: () => w.document.getElementById('app'), wait };
 }
 
-module.exports = { boot, ok, done, wait, ROOT, PAGE, MISSES, FETCHED, MODES, RAW, STORE };
+module.exports = { boot, ok, done, wait, now, FROZEN, ROOT, PAGE, MISSES, FETCHED, MODES, RAW, STORE };
 
 if (require.main === module) {
   (async () => {
