@@ -100,6 +100,59 @@ BOOKMAKERS = ['Sportsbet', 'TAB', 'Pointsbet', 'Ladbrokes', 'Unibet', 'BetRight'
 # extra credits.
 REF_BOOKS = ['Pinnacle']
 
+# EXCHANGE BOOKS: a peer-to-peer exchange, where the prices are other people's resting orders and
+# each comes with the money standing behind it. Kept apart from everything else, in an `ex` block:
+# not a price a reader here can take (Novig is a US exchange), and not a reference in the Pinnacle
+# sense either - it is read differently. What the exchange will pay on the UNDER, and how much is
+# resting there, is the yardstick for a bookmaker's OVER, and the other way about.
+# One exchange is the tenth book and still two batches of five, so it costs no extra credits.
+# Probed 6 Dec 2026: Novig sent 5,048 NBA and 8,370 NFL player prices, each with its depth.
+EX_BOOKS = ['Novig']
+EX_MIN_PRICE, EX_MAX_PRICE = 1.05, 15.0     # outside this a line is a longshot rung nobody compares with
+def is_ex_book(name):
+    n = str(name or '').strip().lower()
+    return any(n == b.lower() for b in EX_BOOKS)
+
+def exchange_block(resp, mkmap, sport):
+    """Two-way player lines from the exchange books, with the money resting at each price.
+
+    Per row: over / under are the best prices on offer; overLiq / underLiq the stake that can be
+    matched at that price; overDeep / underDeep the stake across every price level the feed lists
+    (the best price and up to three behind it). A row needs both sides: one side alone says
+    nothing about the other."""
+    acc, names = {}, set()
+    for g in group_games(resp):
+        for bk in g.get('bookmakers', []):
+            book = bk.get('name', '')
+            if not is_ex_book(book):
+                continue
+            names.add(book)
+            for mkt in bk.get('markets', []):
+                jm, is_alt = jtt_market(mkt.get('key', ''), mkmap)
+                if not jm or is_alt:
+                    continue
+                for o in mkt.get('outcomes', []):
+                    player, point, price = o.get('player_name'), o.get('point'), o.get('price')
+                    side = (o.get('name') or '').lower()
+                    if player is None or point is None or not price or side[:1] not in ('o', 'u'):
+                        continue
+                    try:
+                        price = float(price); liq = float(o.get('liquidity') or 0)
+                        deep = liq + sum(float(x.get('liquidity') or 0) for x in (o.get('alt_prices') or []))
+                    except (TypeError, ValueError):
+                        continue
+                    rec = acc.setdefault((player, jm, float(point), book), {})
+                    k = 'over' if side[0] == 'o' else 'under'
+                    rec[k], rec[k + 'Liq'], rec[k + 'Deep'] = price, round(liq, 2), round(deep, 2)
+    rows = []
+    for (player, jm, line, book), r in acc.items():
+        if 'over' not in r or 'under' not in r:
+            continue
+        if not (EX_MIN_PRICE <= r['over'] <= EX_MAX_PRICE and EX_MIN_PRICE <= r['under'] <= EX_MAX_PRICE):
+            continue
+        rows.append(dict(player=player, market=jm, line=line, book=book, **r))
+    return {'bookNames': sorted(names), 'lines': rows}
+
 # PROBE BOOKS: asked for on one run to see what a book sends, and nothing more. Named in the
 # JTT_PROBE_BOOKS environment variable (comma separated) for that run only. Their rows are logged
 # and thrown away - not prices, not reference - so a probe can never change what the site shows.
@@ -349,7 +402,7 @@ def transform(resp, mkmap, sport, ref=False):
         h2h1h = {}
         for bk in g.get('bookmakers', []):
             book = bk.get('name', '')
-            if is_probe_book(book):            # looked at, never used
+            if is_probe_book(book) or is_ex_book(book):   # a probe is never used; an exchange has its own block
                 continue
             if is_ref_book(book) != ref:       # one pass for the books a reader can use, one for the reference
                 continue
@@ -556,7 +609,7 @@ def player_games(resp):
         teams = '%s@%s' % (game.get('away_team', ''), game.get('home_team', ''))
         when = str(game.get('commence_time') or '')
         for bk in g.get('bookmakers', []):
-            if is_ref_book(bk.get('name', '')) or is_probe_book(bk.get('name', '')):
+            if is_ref_book(bk.get('name', '')) or is_probe_book(bk.get('name', '')) or is_ex_book(bk.get('name', '')):
                 continue
             for mkt in bk.get('markets', []):
                 for o in mkt.get('outcomes', []):
@@ -715,7 +768,7 @@ def main():
     # The reference book must never be able to stop the real pull: if the request is refused with
     # it in (a name the plan does not carry, say), ask again for the usual eight alone.
     try:
-        resp = client.get_odds(sport, markets, BOOKMAKERS + REF_BOOKS + PROBE_BOOKS)
+        resp = client.get_odds(sport, markets, BOOKMAKERS + REF_BOOKS + EX_BOOKS + PROBE_BOOKS)
         if PROBE_BOOKS:
             probe_report(resp, sport)
     except Exception as e:
@@ -723,6 +776,13 @@ def main():
         resp = client.get_odds(sport, markets, BOOKMAKERS)
     data = transform(resp, mkmap, sport)
     data['ref'] = ref_block(resp, mkmap, sport)
+    data['ex'] = exchange_block(resp, mkmap, sport)
+    if data['ex']['lines']:
+        liq = sorted(min(r['overLiq'], r['underLiq']) for r in data['ex']['lines'])
+        print('%s exchange: %s - %d two-way lines | money resting on the thinner side: median $%.0f, %d lines with $250 or more' % (
+            sport, ', '.join(data['ex']['bookNames']), len(liq), liq[len(liq) // 2], sum(1 for x in liq if x >= 250)))
+    else:
+        print('%s exchange: %s' % (sport, 'no two-way player lines' if data['ex']['bookNames'] else 'none returned'))
     print('%s reference books: %s - %d two-way lines, %d ladder rungs' % (
         sport, ', '.join(data['ref']['bookNames']) or 'none returned',
         len(data['ref']['lines']), len(data['ref']['alt'])))
@@ -758,7 +818,7 @@ def main():
     print('%s opening lines: +%d new, %d held' % (sport, added, held))
     print('%s odds: %d lines, %d alt, %d books, %d games (credits ~%d)' % (
         sport, len(data['lines']), len(data['alt']), len(data['bookNames']), len(data['matchOdds']),
-        len(markets) * math.ceil(len(BOOKMAKERS) / 5)))
+        len(markets) * math.ceil(len(BOOKMAKERS + REF_BOOKS + EX_BOOKS + PROBE_BOOKS) / 5)))
 
 
 if __name__ == '__main__':
