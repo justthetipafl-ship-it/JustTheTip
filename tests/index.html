@@ -2023,6 +2023,11 @@
   .mk-ev{display:block;font-size:9px;font-weight:800;letter-spacing:.02em;font-family:var(--font-mono);}
   .mk-p.ev1{color:#7ee2a0;border-color:rgba(34,197,94,.45);} .mk-p.ev1 .mk-ev{color:#7ee2a0;}
   .mk-p.ev2{color:#04110a;background:var(--accent);border-color:var(--accent);} .mk-p.ev2 .mk-ev,.mk-p.ev2 em{color:#04110a;}
+  .mk-mn{padding:10px 16px 12px;border-top:1px solid var(--border);} .mk-mnh{font-size:12px;color:var(--text-2);line-height:1.5;margin-bottom:6px;} .mk-mnh b{color:var(--text);}
+  .mk-mnr{display:grid;grid-template-columns:minmax(0,1.6fr) repeat(3,minmax(0,1fr));gap:8px;padding:7px 0;border-top:1px solid var(--border);font-size:12px;align-items:center;cursor:pointer;}
+  .mk-mnr.hd{cursor:default;border-top:0;font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--text-3);}
+  .mk-mnr span{text-align:right;font-family:var(--font-mono);} .mk-mnr span:first-child{text-align:left;font-family:inherit;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .mk-mnr.hd span{font-family:inherit;} .mk-mnr small{color:var(--text-3);font-size:11px;} .mk-mnr .up{color:#7ee2a0;font-weight:700;} .mk-mnr .dn{color:#f08a7a;font-weight:700;}
   .mk-ice{display:grid;grid-template-columns:minmax(0,1.5fr) repeat(5,minmax(0,1fr));gap:6px;padding:8px 2px;border-top:1px solid var(--border);font-size:12px;align-items:center;}
   .mk-ice span{text-align:right;font-family:var(--font-mono);} .mk-ice span:first-child{text-align:left;font-family:inherit;font-weight:700;}
   .mk-ice small{font-weight:500;color:var(--text-3);font-size:11px;} .mk-ice.hd{border-top:0;font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--text-3);}
@@ -22393,6 +22398,81 @@ function bkSingle(q){
     if (state.view.cmbQ === q && (state.view.cmbMode || 'single') === 'single'){ state.view.cmbResult = cmbResolve(q); render(); }
   }, 600);
 }
+/* ===== MINUTES WITH TONIGHT'S ABSENCES (staging) ==============================================
+   When a regular is ruled out, his minutes go somewhere, and a player's line is mostly his
+   minutes. This does not model where they go. It counts: for each player in the rotation, his
+   average minutes this season in the games that every one of tonight's listed-out regulars
+   missed, beside his average in his other games. If the club has played six games without its
+   point guard, those six games are the best evidence there is of what happens tonight - and if it
+   has played none, the page says so instead of guessing.
+
+   A "regular" is someone averaging BK_MIN_REGULAR minutes or more over the club's recent games;
+   a man at the end of the bench being out moves nobody's minutes. Fewer than BK_MIN_FEW games
+   without them is shown and marked thin. */
+var BK_MIN_REGULAR = 15, BK_MIN_FEW = 3;
+function bkMinutesFacts(key, team){
+  var S = state.sports[key], cs = curSeason(key), tn = normTeam(team);
+  var rot = (asArray(S.data.lineups) || []).filter(function(r){ return r && r.player && normTeam(r.team) === tn; });
+  if (!rot.length) return null;
+  var isOut = function(n){ var st = injStatus(key, n, team); return !!(st && st.st === 'out'); };
+  var outs = rot.filter(function(r){ return (+r.minAvg || 0) >= BK_MIN_REGULAR && isOut(r.player); })
+               .sort(function(a, b){ return (+b.minAvg || 0) - (+a.minAvg || 0); });
+  // this season's games for this club, and who took the floor in each
+  var played = {}, mins = {}, games = {};
+  rot.forEach(function(r){
+    played[r.player] = {}; mins[r.player] = {};
+    nbLogs(key, r.player).forEach(function(x){
+      if (+(x.Year || x.year) !== cs || (x.st != null && +x.st !== 2)) return;
+      if (normTeam(x.Team || x.team) !== tn && String(x.Team || x.team || '').toUpperCase() !== String(abbrOf(key, team) || '').toUpperCase()) return;
+      var id = String(x.MatchId != null ? x.MatchId : x.Date);
+      played[r.player][id] = 1; mins[r.player][id] = +x.minutes || 0; games[id] = 1;
+    });
+  });
+  var all = Object.keys(games);
+  var without = outs.length ? all.filter(function(id){ return outs.every(function(o){ return !played[o.player][id]; }); }) : [];
+  var avg = function(name, ids){
+    var v = ids.filter(function(id){ return played[name][id]; }).map(function(id){ return mins[name][id]; });
+    return v.length ? { n:v.length, min:v.reduce(function(a, b){ return a + b; }, 0) / v.length } : null;
+  };
+  var inWo = {}; without.forEach(function(id){ inWo[id] = 1; });
+  var rest = all.filter(function(id){ return !inWo[id]; });
+  var rows = rot.filter(function(r){ return !isOut(r.player); }).map(function(r){
+    var wo = outs.length ? avg(r.player, without) : null, base = avg(r.player, outs.length ? rest : all);
+    return { name:r.player, wo:wo, base:base, season:avg(r.player, all), diff:wo && base ? wo.min - base.min : null };
+  }).filter(function(r){ return r.season; });
+  rows.sort(function(a, b){ return ((b.diff == null ? -99 : b.diff) - (a.diff == null ? -99 : a.diff)) || (b.season.min - a.season.min); });
+  return { team:team, outs:outs.map(function(o){ return { name:o.player, min:+o.minAvg || 0, raw:(injStatus(key, o.player, team) || {}).raw || 'Out' }; }),
+           gamesWithout:without.length, games:all.length, rows:rows };
+}
+function bkMinutesSide(key, team){
+  var f = bkMinutesFacts(key, team); if (!f) return '';
+  var ab = esc(abbrOf(key, team));
+  if (!f.outs.length) return '<div class="mk-mn"><div class="mk-mnh"><b>' + ab + '</b> · no regular is listed out, so minutes should look like the season’s.</div></div>';
+  var who = f.outs.map(function(o){ return esc(o.name) + ' (' + Math.round(o.min) + ' min)'; }).join(', ');
+  var head = '<div class="mk-mnh"><b>' + ab + '</b> · listed out: ' + who + '. '
+    + (f.gamesWithout ? ab + ' has played <b>' + f.gamesWithout + '</b> of ' + f.games + ' games this season without '
+        + (f.outs.length > 1 ? 'all of them' : 'him') + (f.gamesWithout < BK_MIN_FEW ? ' — a thin sample.' : '.')
+      : ab + ' has not played a game this season without ' + (f.outs.length > 1 ? 'all of them together' : 'him') + ', so there is nothing to count.') + '</div>';
+  if (!f.gamesWithout) return '<div class="mk-mn">' + head + '</div>';
+  var n1 = function(v){ return v == null ? '—' : v.toFixed(1); };
+  var body = '<div class="mk-mnr hd"><span>PLAYER</span><span>WITHOUT</span><span>OTHER GAMES</span><span>CHANGE</span></div>'
+    + f.rows.filter(function(r){ return r.wo; }).slice(0, 9).map(function(r){
+        return '<div class="mk-mnr" role="button" tabindex="0" onclick="LAB.player(\'' + key + '\',\'' + jsq(r.name) + '\')"><span><b>' + esc(r.name) + '</b></span>'
+          + '<span>' + n1(r.wo.min) + ' <small>' + r.wo.n + 'g</small></span>'
+          + '<span>' + (r.base ? n1(r.base.min) + ' <small>' + r.base.n + 'g</small>' : '—') + '</span>'
+          + '<span class="' + (r.diff == null ? '' : r.diff >= 1 ? 'up' : r.diff <= -1 ? 'dn' : '') + '">' + (r.diff == null ? '—' : (r.diff >= 0 ? '+' : '−') + Math.abs(r.diff).toFixed(1)) + '</span></div>';
+      }).join('');
+  return '<div class="mk-mn">' + head + body + '</div>';
+}
+function bkMinutesSection(key, g){
+  if (!BK_SPORT[key] || !BK_SPORT[key].hoops || !(asArray(state.sports[key].data.lineups) || []).length) return '';
+  var body = bkMinutesSide(key, g.away) + bkMinutesSide(key, g.home);
+  if (!body) return '';
+  return bkSection('minutes', 'Minutes with tonight’s absences', '', body,
+    'Minutes a game this season in the games every listed-out regular missed, beside the same player’s other games. Counted from the game logs, not modelled: '
+    + 'it shows what has happened without them, on however many games that is. A regular is anyone averaging ' + BK_MIN_REGULAR + ' minutes or more; '
+    + 'the injury list is the feed’s, and a late scratch will not be in it.', false);
+}
 /* ===== EXPORT (staging) =======================================================================
    For the people who keep their own sheet. "Copy table" puts a section on the clipboard as
    tab-separated text, which pastes straight into Excel or Google Sheets as rows and columns.
@@ -23103,7 +23183,7 @@ function bkTabBar(key, g){
 function bkView(key, g){
   var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
   if (tab === 'degen') body = signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
-  else if (tab === 'game') body = bkMovesSection(key, g) + moBlock(key, g)
+  else if (tab === 'game') body = bkMovesSection(key, g) + bkMinutesSection(key, g) + moBlock(key, g)
     // who is expected to start, where the sport has a line-up file: it was three taps deep in Research
     + ((asArray(state.sports[key].data.lineups) || []).length ? '<div class="mk-sec mk-report">' + lineupSection(key, g) + '</div>' : '')
     + cardSection('match', key, g) + cardSection('team', key, g);
@@ -30151,6 +30231,7 @@ window.LAB = {
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
+  bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
   bkIceProbe: function(key, name, mkt){ return bkIceFacts(key, name, mkt); },
   /* Copy a section to the clipboard as tab-separated text. Says what happened, either way. */
