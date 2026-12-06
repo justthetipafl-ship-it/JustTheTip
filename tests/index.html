@@ -2054,6 +2054,7 @@
   .mk-mvr small{display:block;color:var(--text-3);font-size:11px;margin-top:2px;}
   .mk-mvr .dn{color:#7ee2a0;font-weight:700;} .mk-mvr .up{color:#f08a7a;font-weight:700;}
   @media (max-width:560px){ .mk-mvh,.mk-mvr{grid-template-columns:minmax(0,1fr) 44px 44px 86px;padding:9px 10px;gap:6px;} }
+  @media (max-width:560px){ .mk-mode .mk-wd{display:none;} }
   .mk-fresh{font-size:11px;color:var(--text-3);margin:-4px 2px 10px;line-height:1.5;}
   .mk-fresh.warn{color:#f5c451;border:1px solid rgba(245,196,81,.4);border-radius:8px;padding:8px 10px;margin:0 0 10px;}
   .mk-fresh b{display:block;font-weight:700;margin-top:2px;}
@@ -8584,7 +8585,10 @@ function dejaVuSection(key, g){
       + '<option value=""'+(!state.view.dvBook ? ' selected' : '')+'>Best price \u00b7 not one ticket</option>'
       + booksFor(key).map(function(b){
           return '<option value="'+esc(b)+'"'+(state.view.dvBook === b ? ' selected' : '')+'>'+esc(b)+'</option>';
-        }).join('') + '</select></div>'
+        }).join('') + '</select>'
+    // (a stray closing tag sat here: it closed the controls after the first dropdown and left the
+    // second one's closing tag to close whatever held the section - harmless on the old page,
+    // where nothing held it, and enough to push the slip off the new layout in Nerd mode)
     + '<select class="ob-sel" onchange="LAB.dvMkt(this.value || null)">'
       + '<option value=""'+(!only || !only.length ? ' selected' : '')+'>All markets</option>'
       + allMkts.map(function(m){
@@ -11282,13 +11286,16 @@ function focusPage(){
     + (S.t3 === 'ready' && !bkOn(key) ? '<button class="fx-build" onclick="LAB.mrOpen()">'
         + '<i class="ti ti-report"></i>Match report</button>' : '')
     + (bkOn(key) ? (function(){
-        var m = state.view.bkMode === 'research' || state.view.bkMode === 'report' ? state.view.bkMode : 'markets';
+        // four views of one game, one switch: Nerd mode was a separate button that changed the
+        // page underneath whichever view was on
+        var m = state.view.nerd ? 'nerd' : (state.view.bkMode === 'research' || state.view.bkMode === 'report' ? state.view.bkMode : 'markets');
         return '<span class="mk-mode" role="group" aria-label="View">'
-          + [['markets', 'Markets'], ['research', 'Research'], ['report', 'Match report']].map(function(x){
+          + // the second word drops away on a phone, where four labels have a quarter of the width each
+            [['markets', 'Markets'], ['research', 'Research'], ['report', 'Match<span class="mk-wd"> report</span>'], ['nerd', 'Nerd<span class="mk-wd"> mode</span>']].map(function(x){
               return '<button type="button" class="' + (m === x[0] ? 'on' : '') + '" aria-pressed="' + (m === x[0]) + '" onclick="LAB.bkMode(\'' + x[0] + '\')">' + x[1] + '</button>';
             }).join('') + '</span>'; })() : '')
-    + '<button class="fx-nerd'+(state.view.nerd ? ' on' : '')+'" onclick="LAB.nerd()" title="Arbs, middles and line value across books">'
-    + '<i class="ti ti-math-symbols"></i>Nerd Mode</button></div>'
+    + (bkOn(key) ? '' : '<button class="fx-nerd'+(state.view.nerd ? ' on' : '')+'" onclick="LAB.nerd()" title="Arbs, middles and line value across books">'
+    + '<i class="ti ti-math-symbols"></i>Nerd Mode</button>') + '</div>'
     + ''
     + '<div class="fx-hero">'
     + '<div class="fxr-team tp-link" onclick="LAB.teamView(\''+key+'\',\''+jsq(g.away)+'\')">'
@@ -11320,7 +11327,7 @@ function focusPage(){
       + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   if (bkOn(key) && state.view.bkMode !== 'research' && !state.view.nerd)
     return bkShell(key, g, head + t3, S.t3 === 'ready');
-  return head + moBlock(key, g) + t3
+  var page = head + (bkOn(key) ? bkFresh(key, g) : '') + moBlock(key, g) + t3
     // What kind of game is this: season averages head to head, the previous meetings, the
     // conditions. One card now; everything below is about individual players.
     + (S.t3==='ready' && !state.view.nerd ? cardSection('match', key, g) : '')
@@ -11351,6 +11358,12 @@ function focusPage(){
        It still shows outside the card in Nerd Mode and before the research data lands, because in
        both of those the Players card is not on the page at all. */
     + ((S.t3==='ready' && !state.view.nerd) ? '' : playerIndexSection(key, g));
+  /* RESEARCH AND NERD MODE IN THE SAME FRAME AS MARKETS. They used to drop back to the old
+     900px column, so switching view made the fixtures rail and the slip vanish and the page
+     jump to a third of the screen. Same rails, same width; only the middle changes. */
+  if (bkOn(key)) return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main mk-old">' + page + '</div>'
+    + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
+  return page;
 }
 
 /* Player modal, Form tab: the receipts behind a pick. Every number here is the same one the
@@ -23052,9 +23065,9 @@ function routeNow(){
   var enc = function(x){ return encodeURIComponent(String(x)).replace(/%3A/g, ':').replace(/%7C/g, '|').replace(/%20/g, '+'); };
   if (f){
     id = '#/g/' + f.sport + '/' + enc(routeGameSlug(f.sport, f.g));
-    var mk = bkOn(f.sport) && v.bkMode !== 'research' && v.bkMode !== 'report';
+    var mk = bkOn(f.sport) && v.bkMode !== 'research' && v.bkMode !== 'report' && !v.nerd;
     path = id + '/' + (mk ? (state.sports[f.sport].t3 === 'ready' ? bkTabNow(f.sport, f.g) : (v.bkTab || ''))
-                          : (bkOn(f.sport) && v.bkMode === 'report' ? 'report' : 'research'));
+                          : (bkOn(f.sport) && v.nerd ? 'nerd' : bkOn(f.sport) && v.bkMode === 'report' ? 'report' : 'research'));
     if (mk && v.bkOpen){ q.push('row=' + enc(v.bkOpen)); if (v.bkX && v.bkX !== 'form') q.push('x=' + enc(v.bkX)); }
   } else {
     var t = v.tab || 'fixture';
@@ -23098,8 +23111,9 @@ function routeApply(r){
       if (at < 0) home(k);
       else {
         var tab = r.seg[3] || '';
-        v.bkMode = tab === 'research' || tab === 'report' ? tab : 'markets';
-        if (tab && tab !== 'research' && tab !== 'report') v.bkTab = tab;
+        v.bkMode = tab === 'research' || tab === 'report' || tab === 'nerd' ? tab : 'markets';
+        v.nerd = tab === 'nerd';
+        if (tab && tab !== 'research' && tab !== 'report' && tab !== 'nerd') v.bkTab = tab;
         v.bkOpen = r.q.row || null; v.bkX = r.q.x || 'form';
         v.tab = 'fixture';
         LAB.focus(k, at);
@@ -29009,7 +29023,7 @@ function render(){
   var loading = Object.keys(SPORTS).filter(function(k){ return state.sports[k].status==='loading'; });
   (function(){
     var f = state.view.focus;
-    var wide = f ? !!(bkOn(f.sport) && state.view.bkMode !== 'research' && !state.view.nerd)
+    var wide = f ? !!bkOn(f.sport)
                  : !!bkHomeOn();
     if (document.body) document.body.classList.toggle('mk-wide', wide);
   })();
@@ -29373,7 +29387,7 @@ window.LAB = {
     state.view.cardFold[id] = !cardIsOpen(id);
   },
   crewOpen: function(id){ state.view.crewTile = id || null; if (window.scrollTo) window.scrollTo(0, 0); render(); },
-  nerd: function(){ state.view.nerd = !state.view.nerd; render(); },
+  nerd: function(){ state.view.nerd = !state.view.nerd; if (!state.view.nerd && state.view.bkMode === 'nerd') state.view.bkMode = 'markets'; render(); },
   degSport: function(k){ state.view.degSport = k; state.view.degStat = null; render(); },
   degBook: function(b){ state.view.degBook = b || null; render(); },
   degStat: function(st){ state.view.degStat = st; render(); },
@@ -30321,7 +30335,7 @@ window.LAB = {
   bkOddsSport: function(k){ state.view.bkOddsSport = k; render(); },
   bkHomeProbe: function(){ return { on:bkHomeOn(), sports:bkSports(), html:bkHome() }; },
   bkUnleg: function(i){ var l = (state.view.cmbLegs || []).slice(); l.splice(i, 1); state.view.cmbLegs = l; render(); },
-  bkMode: function(m){ state.view.bkMode = m; render(); },
+  bkMode: function(m){ state.view.bkMode = m; state.view.nerd = m === 'nerd'; render(); },
   bkFold: function(id, wasShut){ var s = state.view.bkShut = state.view.bkShut || {}; s[id] = !wasShut; render(); },
   /* A tapped price becomes a leg in Check My Bet, through the same parser a typed bet goes
      through, so there is one definition of what a leg is. */

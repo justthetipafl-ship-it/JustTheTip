@@ -75,7 +75,37 @@ function ok(what, cond, extra) {
   ok('…/report opens the match report as a view of that game', !!V.focus && V.bkMode === 'report' && /\/report$/.test(hash()) && /class="mk-sec mk-report"/.test(t.app().innerHTML) && !t.w.document.querySelector('.cmb-overlay'), hash());
   {
     const sw = t.w.document.querySelector('.mk-mode'), btns = sw ? [...sw.querySelectorAll('button')].map(b => b.textContent + (b.className === 'on' ? '*' : '')) : [];
-    ok('the view switch is Markets / Research / Match report, with the one in view marked', btns.join('|') === 'Markets|Research|Match report*', btns.join('|'));
+    ok('the view switch is Markets / Research / Match report / Nerd mode, with the one in view marked', btns.join('|') === 'Markets|Research|Match report*|Nerd mode', btns.join('|'));
+    ok('and there is no separate Nerd Mode button beside it', !t.w.document.querySelector('.fx-nerd'));
+    // every view sits in the same full-width frame: fixtures rail, the view, the slip
+    for (const m of ['research', 'nerd', 'report', 'markets']) {
+      LAB.bkMode(m);
+      const d = t.w.document, on = [...d.querySelectorAll('.mk-mode button')].filter(b => b.className === 'on').map(b => b.textContent).join(',');
+      ok(m + ': in the frame, rails either side, body set wide, its own button marked',
+         !!d.querySelector('.mk-shell > .mk-left') && !!d.querySelector('.mk-shell > .mk-main') && !!d.querySelector('.mk-shell > .mk-right') && d.body.classList.contains('mk-wide')
+         && on === { research: 'Research', nerd: 'Nerd mode', report: 'Match report', markets: 'Markets' }[m], on);
+    }
+    // nothing in any view may close the frame early: every tag the page writes is balanced
+    {
+      const d0 = Object.getOwnPropertyDescriptor(t.w.Element.prototype, 'innerHTML'); let raw = '';
+      Object.defineProperty(t.w.Element.prototype, 'innerHTML', { set(v) { if (this.id === 'app') raw = v; d0.set.call(this, v); }, get() { return d0.get.call(this); }, configurable: true });
+      const bad = [];
+      for (const m of ['markets', 'research', 'report', 'nerd']) {
+        LAB.bkMode(m);
+        const st = [], re = /<(div|details|aside|nav|section)\b[^>]*>|<\/(div|details|aside|nav|section)>/g; let x, wrong = null;
+        while ((x = re.exec(raw))) { if (x[1]) st.push(x[1]); else { const top = st.pop(); if (top !== x[2]) { wrong = '</' + x[2] + '> closes ' + top + ' near "' + raw.slice(Math.max(0, x.index - 60), x.index).replace(/<[^>]+>/g, ' ').trim().slice(-40) + '"'; break; } } }
+        if (wrong || st.length) bad.push(m + ': ' + (wrong || st.length + ' left open'));
+      }
+      Object.defineProperty(t.w.Element.prototype, 'innerHTML', d0);
+      ok('the markup of every view is balanced', bad.length === 0, bad.join(' | '));
+    }
+    LAB.bkMode('nerd');
+    ok('Nerd mode has its own address', /\/nerd$/.test(hash()) && V.nerd === true, hash());
+    LAB.bkMode('research');
+    ok('leaving Nerd mode turns it off', V.nerd === false && /\/research$/.test(hash()), hash());
+    LAB.routeGo('#/g/nba/' + want.slug + '/nerd');
+    ok('…/nerd opens Nerd mode', V.nerd === true && V.bkMode === 'nerd' && [...t.w.document.querySelectorAll('.mk-mode button')].some(b => b.className === 'on' && b.textContent === 'Nerd mode'));
+    LAB.routeGo('#/g/nba/' + want.slug + '/report');
     ok('and there is no separate Match report button beside it', !t.w.document.querySelector('.fx-build'));
     LAB.bkMode('markets');
     ok('switching back to Markets returns the address to a market tab', V.bkMode === 'markets' && /\/points$/.test(hash()), hash());
