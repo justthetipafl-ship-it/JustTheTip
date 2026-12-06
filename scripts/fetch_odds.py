@@ -508,19 +508,67 @@ def ref_block(resp, mkmap, sport):
     return {'bookNames': r['bookNames'], 'lines': two, 'alt': r['alt']}
 
 
-def write_opening(out_path, data):
-    """Keep the FIRST price we saw for each player-market-line, per game day.
+def player_games(resp):
+    """{player: (teams, kickoff)} - which game each priced player belongs to in this pull.
+    Used only to tell one game's prices from the next game's for the same player."""
+    out = {}
+    for g in group_games(resp):
+        game = g.get('game', {})
+        teams = '%s@%s' % (game.get('away_team', ''), game.get('home_team', ''))
+        when = str(game.get('commence_time') or '')
+        for bk in g.get('bookmakers', []):
+            if is_ref_book(bk.get('name', '')):
+                continue
+            for mkt in bk.get('markets', []):
+                for o in mkt.get('outcomes', []):
+                    pl = o.get('player_name')
+                    if pl:
+                        out[pl] = (teams, when)
+    return out
+
+
+def _same_game(a_teams, a_when, b_teams, b_when):
+    """Two sightings are the same game when the teams match and the kick-offs are within half a
+    day. Books disagree on a start time by minutes, and a time near midnight UTC would otherwise
+    read as two dates - and throw the opening price away for no reason."""
+    if a_teams != b_teams:
+        return False
+    try:
+        import datetime
+        f = lambda x: datetime.datetime.fromisoformat(str(x).replace('Z', '+00:00'))
+        return abs((f(a_when) - f(b_when)).total_seconds()) < 12 * 3600
+    except Exception:
+        return str(a_when)[:10] == str(b_when)[:10]
+
+
+OPEN_KEEP_DAYS = 9      # an opening price outlives a week of NFL build-up, and not much more
+
+
+def write_opening(out_path, data, pg=None):
+    """Keep the FIRST price we saw for each player-market-line-book, FOR THE GAME IT BELONGS TO.
 
     Odds are overwritten every run, so movement was being thrown away and could never be
-    backfilled - a line that opened at 2.5 and sat at 3.5 by kick-off looked the same as one that
-    never moved. This writes a sibling odds_open.json holding the opening price and the time it was
-    taken, keyed by player|market|line|book. Existing keys are never touched, so the first snapshot
-    of the day is the one that survives; the file resets when the day rolls over.
+    backfilled. This writes a sibling odds_open.json holding the opening price and the time it was
+    taken, keyed by player|market|line|book.
+
+    It used to start again every day (UTC), which made "opened" mean "first price today": an NFL
+    line posted on Tuesday showed Sunday morning's price as its opening, and five days of movement
+    were gone. Now an opening price is kept until the player's GAME changes - the same teams and
+    kick-off mean the same game, so the price stands; a different game means a new opening.
+
+    `pg` is {player: (teams, kickoff)} from this pull. A player the pull cannot place in a game
+    falls back to the old rule for his rows (a new opening each day), so nothing is ever compared
+    across games by accident. Rows no longer in the feed are kept while their game is still the
+    player's current one - a line a book has moved off is exactly the "opened at 22.5" a reader
+    wants - and dropped after OPEN_KEEP_DAYS.
+    `day` is the date this file was last brought up to date; the page checks it against the odds.
     """
     import datetime
+    pg = pg or {}
     base = os.path.dirname(out_path) or '.'
     path = os.path.join(base, 'odds_open.json')
-    today = datetime.datetime.utcnow().strftime('%Y-%m-%d')
+    now = datetime.datetime.utcnow()
+    today = now.strftime('%Y-%m-%d')
     prev = {}
     if os.path.exists(path):
         try:
@@ -528,23 +576,54 @@ def write_opening(out_path, data):
                 prev = json.load(fh) or {}
         except (json.JSONDecodeError, OSError):
             prev = {}
-    if prev.get('day') != today:
-        prev = {'day': today, 'opened': {}}          # a new slate starts clean
-    opened = prev.setdefault('opened', {})
-    stamp = datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%MZ')
+    opened = prev.get('opened') if isinstance(prev.get('opened'), dict) else {}
+    stamp = now.strftime('%Y-%m-%dT%H:%MZ')
+
+    def game_of(player):
+        g = pg.get(player)
+        return (g[0], g[1]) if g else ('day', today)
+
+    def still(entry, player):
+        """Does this stored opening belong to the game the player is in now?"""
+        teams, when = game_of(player)
+        if 'g' not in entry:                         # written by the old daily rule
+            return prev.get('day') == today
+        if teams == 'day' or entry['g'] == 'day':
+            return entry['g'] == teams and entry.get('gt') == when
+        return _same_game(entry['g'], entry.get('gt'), teams, when)
+
     added = 0
+    live = set()
     for row in (data.get('lines') or []) + (data.get('alt') or []):
         pl, mk, ln, bk = row.get('player'), row.get('market'), row.get('line'), row.get('book')
         if pl is None or mk is None or ln is None or bk is None:
             continue
         k = '%s|%s|%s|%s' % (pl, mk, ln, bk)
-        if k in opened:
+        live.add(k)
+        if k in opened and still(opened[k], pl):
+            if 'g' not in opened[k]:                 # carry an old-format row forward under its game
+                opened[k]['g'], opened[k]['gt'] = game_of(pl)
             continue
-        o, u = row.get('over'), row.get('under')
-        opened[k] = {'o': o, 'u': u, 't': stamp}
+        teams, when = game_of(pl)
+        opened[k] = {'o': row.get('over'), 'u': row.get('under'), 't': stamp, 'g': teams, 'gt': when}
         added += 1
+
+    # rows not in this pull: keep while they are still about the player's current game, then let go
+    cutoff = (now - datetime.timedelta(days=OPEN_KEEP_DAYS)).strftime('%Y-%m-%dT%H:%MZ')
+    for k in list(opened):
+        e = opened[k]
+        pl = k.split('|', 1)[0]
+        if str(e.get('t') or '') < cutoff:
+            del opened[k]
+        elif k not in live and e.get('u') is None:
+            del opened[k]                            # a ladder rung the books dropped: nothing reads it, and
+                                                     # there are tens of thousands - only two-way lines are kept
+        elif pl in pg and not still(e, pl):
+            del opened[k]                            # his next game is on the board: the old one is over
+        elif pl not in pg and 'g' in e and e['g'] == 'day' and e.get('gt') != today:
+            del opened[k]
     with open(path, 'w') as fh:
-        json.dump(prev, fh, separators=(',', ':'))
+        json.dump({'day': today, 'opened': opened}, fh, separators=(',', ':'))
     return added, len(opened)
 
 
@@ -634,7 +713,7 @@ def main():
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
     with open(out_path, 'w') as fh:
         json.dump(data, fh, separators=(',', ':'))
-    added, held = write_opening(out_path, data)
+    added, held = write_opening(out_path, data, player_games(resp))
     print('%s opening lines: +%d new, %d held' % (sport, added, held))
     print('%s odds: %d lines, %d alt, %d books, %d games (credits ~%d)' % (
         sport, len(data['lines']), len(data['alt']), len(data['bookNames']), len(data['matchOdds']),
