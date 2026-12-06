@@ -12274,8 +12274,8 @@ function canonOddsNames(key){
     return k ? shared(n, k) : null;
   };
   var seen = {}, moved = 0;
-  ['lines', 'alt', 'books', 'matchOdds', 'ref'].forEach(function(which){
-    var rows = which === 'ref' ? (d.ref && d.ref.lines) : d[which];      // the reference book's rows, same spelling
+  ['lines', 'alt', 'books', 'matchOdds', 'ref', 'ex'].forEach(function(which){
+    var rows = which === 'ref' ? (d.ref && d.ref.lines) : which === 'ex' ? (d.ex && d.ex.lines) : d[which];   // reference and exchange rows, same spelling
     if (!Array.isArray(rows)) return;
     rows.forEach(function(r){
       if (!r || !r.player) return;
@@ -22011,11 +22011,60 @@ function bkFair(key, name, mkt, line){
   return m && m.n >= BK_EV_MIN_BOOKS ? { over:m.sum / m.n, src:'M', by:m.n + ' books', n:m.n } : null;
 }
 /* { ev, src, by, fair } for one side at one price, or null where there is no yardstick. */
+/* THE EXCHANGE YARDSTICK (E). An exchange is other people's resting orders, each with money behind
+   it. If the exchange will pay 2.17 on the UNDER, then whoever is offering that thinks the under
+   lands less than 1/2.17 = 46% of the time - so the OVER lands at least 54%, and is worth 1.85 or
+   less. A bookmaker paying more than 1.85 on that over is paying above the exchange.
+
+   So for a price on one side, the yardstick is the exchange's price on the OTHER side, and the
+   figure is a floor, not an estimate: it takes the exchange at its word and nothing more. It is
+   read only when at least BK_EX_MIN dollars are resting there - five dollars on a thin market is
+   somebody's stray order, not a price - and "depth" always travels with the figure.
+
+   Not an alert. These prices are as old as the last odds check, and a price above the exchange
+   is often gone within minutes. It says what a price was worth when it was checked. */
+var BK_EX_MIN = 100, BK_EX_DEEP = 500;
+function bkExch(key, name, mkt, line){
+  var S = state.sports[key], all = S.data.oddsAll || S.data.odds || {};
+  S.idx.bk = S.idx.bk || {};
+  var X = S.idx.bk.ex;
+  if (!X){
+    X = S.idx.bk.ex = {};
+    ((all.ex && all.ex.lines) || []).forEach(function(r){
+      if (r && r.over > 1 && r.under > 1) X[r.player + '|' + r.market + '|' + r.line] = r;
+    });
+  }
+  return X[oddsPlayer(key, name) + '|' + mkt + '|' + line] || null;
+}
+/* One side at one price against the exchange, or null: { ev, p, fair, depth, by, opp }. */
+function bkExEv(key, name, mkt, line, side, price){
+  var e = bkExch(key, name, mkt, line);
+  if (!e || !(price > 1)) return null;
+  var opp = side === 'under' ? +e.over : +e.under, depth = side === 'under' ? +e.overLiq : +e.underLiq;
+  if (!(opp > 1) || !(depth >= BK_EX_MIN)) return null;
+  var p = 1 - 1 / opp;
+  return { ev:price * p - 1, p:p, fair:1 / p, src:'E', by:e.book || 'the exchange', depth:depth, opp:opp };
+}
+/* Which yardstick a price is measured against, in order: Pinnacle where it has the line; else the
+   exchange where it has the line and enough money resting; else the local books' average.
+   When Pinnacle is the yardstick and the exchange has the line too, the exchange's reading rides
+   along as `ex`, so the page can say both. */
 function bkEv(key, name, mkt, line, side, price){
-  var f = bkFair(key, name, mkt, line);
-  if (!f || !(price > 1)) return null;
-  var p = side === 'under' ? 1 - f.over : f.over;
-  return { ev:price * p - 1, p:p, fair:1 / p, src:f.src, by:f.by };
+  if (!(price > 1)) return null;
+  var f = bkFair(key, name, mkt, line), x = bkExEv(key, name, mkt, line, side, price);
+  if (f && f.src === 'P'){
+    var p = side === 'under' ? 1 - f.over : f.over;
+    return { ev:price * p - 1, p:p, fair:1 / p, src:'P', by:f.by, ex:x };
+  }
+  if (x) return x;
+  if (!f) return null;
+  var pm = side === 'under' ? 1 - f.over : f.over;
+  return { ev:price * pm - 1, p:pm, fair:1 / pm, src:f.src, by:f.by };
+}
+function bkEvSrc(e){
+  return e.src === 'P' ? 'Pinnacle, margin removed'
+       : e.src === 'E' ? 'the other side on ' + e.by + ', $' + Math.round(e.depth) + ' resting'
+       : 'average of ' + e.by + ', margin removed';
 }
 /* ===== SINCE IT OPENED (staging) ==============================================================
    The odds job keeps the first price it saw for every player, market, line and book, for the game
@@ -22102,12 +22151,16 @@ function bkPrice(key, r, mkt, N, od, extra, side, ev, mv){
   if (!od || !(od.price > 1)) return '<div class="mk-p na">—</div>';
   // an under is checked against the line itself ("under 7.5"), an over against the next whole number up
   var show = ev && ev.ev >= BK_EV_SHOW;
-  var tip = ev ? ' · fair price ' + ev.fair.toFixed(2) + ' (' + (ev.src === 'P' ? 'Pinnacle, margin removed' : 'average of ' + ev.by + ', margin removed')
+  var tip = ev ? ' · fair price ' + ev.fair.toFixed(2) + ' (' + bkEvSrc(ev)
       + ') · ' + (ev.ev >= 0 ? '+' : '−') + Math.abs(ev.ev * 100).toFixed(1) + '% expected value' : '';
   if (show) extra = (extra || '') + '<span class="mk-ev">+' + (ev.ev * 100).toFixed(1) + '% ' + ev.src + '</span>';
+  // Pinnacle is the yardstick and the exchange agrees the price is high, with money behind it: said in words
+  if (ev && ev.ex && ev.ex.ev > 0) tip += ' · also ' + (ev.ex.ev * 100).toFixed(1) + '% above the exchange (' + ev.ex.by + ', $' + Math.round(ev.ex.depth) + ' resting)';
+  // against the exchange alone, solid green needs real money behind the price, not only a gap
+  var deepOk = !ev || ev.src !== 'E' || ev.depth >= BK_EX_DEEP;
   var mark = mv ? '<i class="mk-mv ' + (mv.pct < 0 ? 'dn' : 'up') + '" aria-label="' + (mv.pct < 0 ? 'shorter' : 'longer') + ' since open">' + (mv.pct < 0 ? '▼' : '▲') + '</i>' : '';
   if (mv) tip += ' · opened ' + mv.was.toFixed(2) + (mv.pct < 0 ? ', shorter by ' : ', longer by ') + Math.abs(mv.pct).toFixed(0) + '%';
-  return '<button type="button" class="mk-p' + (show ? (ev.ev >= BK_EV_STRONG ? ' ev2' : ' ev1') : '') + '" title="' + esc((od.book || '') + tip) + ' — add to Check My Bet" '
+  return '<button type="button" class="mk-p' + (show ? (ev.ev >= BK_EV_STRONG && deepOk ? ' ev2' : ' ev1') : '') + '" title="' + esc((od.book || '') + tip) + ' — add to Check My Bet" '
     + 'onclick="LAB.bkLeg(\'' + key + '\',\'' + jsq(r.name) + '\',\'' + mkt + '\',' + N + (side === 'under' ? ',\'under\'' : '') + ')">'
     + od.price.toFixed(2) + mark + (extra || '') + '<em>' + esc(od.book || '') + '</em></button>';
 }
@@ -22141,7 +22194,8 @@ function bkOverUnder(key, g, mkt, sig, startShut){
     + 'The second line is every game on file against tonight’s opponent. '
     + 'Each price is the best of the books that have posted, named under it. '
     + '<b>A green price pays more than the market’s own fair price</b>, and the figure is by how much (expected value). '
-    + 'P = measured against Pinnacle with its margin removed; M = against the average of at least ' + BK_EV_MIN_BOOKS
+    + 'P = measured against Pinnacle with its margin removed; E = against what an exchange (Novig) will pay on the other side, used only with $' + BK_EX_MIN
+    + ' or more resting there and solid green only from $' + BK_EX_DEEP + '; M = against the average of at least ' + BK_EV_MIN_BOOKS
     + ' local books, a weaker yardstick. It compares prices; it does not predict the result, and a price that is out of line is often a book slow to move. '
     + '▼ beside a price means that book has shortened it ' + BK_MOVE_MIN + '% or more since it first priced this game, ▲ that it has lengthened; “was” under a line is where the books opened him. '
     + bkCopyBtn("'ou','" + key + "','" + mkt + "'"), startShut);
@@ -22239,6 +22293,13 @@ function bkXBooks(key, mkt, r){
         if (!f) return '<div class="mk-dim" style="margin-top:8px">No fair price for this line: Pinnacle has not posted it and fewer than ' + BK_EV_MIN_BOOKS + ' local books quote both sides.</div>';
         return '<div class="mk-bk fair"><span>Fair price · ' + (f.src === 'P' ? 'Pinnacle, margin removed' : 'average of ' + f.by + ', margin removed') + '</span><span>' + ln + '</span>'
           + '<span>' + (1 / f.over).toFixed(2) + '</span><span>' + (1 / (1 - f.over)).toFixed(2) + '</span></div>';
+      })()
+    + (function(){
+        var ln = r.ln && r.ln.line, e = ln != null ? bkExch(key, r.name, mkt, ln) : null;
+        if (!e) return '';
+        var cell = function(px, liq){ return '<span>' + (+px).toFixed(2) + '<small>$' + Math.round(+liq || 0) + ' resting</small></span>'; };
+        return '<div class="mk-bk fair"><span>' + esc(e.book || 'Exchange') + ' · exchange, not a book you can use here</span><span>' + ln + '</span>'
+          + cell(e.over, e.overLiq) + cell(e.under, e.underLiq) + '</div>';
       })()
     + '<div class="mk-dim" style="margin-top:8px">Every book that has posted this market for him. The best price each way is highlighted; books do not always agree on the line. '
     + 'The fair price is what the line would pay with no bookmaker margin; a price above it has positive expected value.</div>';
@@ -22551,7 +22612,7 @@ function bkTable(key, g, mkt, kind){
       r.ln.under ? num(r.ln.under.price) : '', r.ln.under ? r.ln.under.book || '' : '',
       r.l5.join(' '), r.n10 ? r.over10 : '', r.n10 || '', pct(r.overAll), r.games || '', num(r.avg, 1),
       r.vs && r.vs.over != null ? r.vs.over : '', r.vs ? r.vs.n : '', r.vs ? num(r.vs.avg, 1) : '',
-      eo ? pct(eo.ev) : '', eu ? pct(eu.ev) : '', e ? (e.src === 'P' ? 'Pinnacle, margin removed' : 'average of ' + e.by + ', margin removed') : ''];
+      eo ? pct(eo.ev) : '', eu ? pct(eu.ev) : '', e ? bkEvSrc(e) : ''];
   }));
 }
 /* A player's games in one market, newest first: the bars on his Form tab, as rows. */
@@ -30305,7 +30366,7 @@ window.LAB = {
   bkMovesProbe: function(key, g){ return { ok:bkOpenOk(key), moves:bkMoves(key, g), html:bkMovesSection(key, g) }; },
   bkOpenLineProbe: function(key, name, mkt){ return bkOpenLine(key, name, mkt); },
   bkFreshProbe: function(key, g, now, health){ return { facts:bkFreshFacts(key, g, now, health), html:bkFresh(key, g) }; },
-  bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
+  bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ex:bkExch(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
   routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
   routeGo: function(hash){ ROUTE.pending = routeParse(hash); render(); },
   copyLink: function(el){
