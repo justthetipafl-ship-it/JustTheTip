@@ -373,6 +373,7 @@ def build_snap_idx(sc):
     se = col(sc, "season"); wk = col(sc, "week")
     pct = col(sc, "offense_pct", "off_pct")
     dpct = col(sc, "defense_pct", "def_pct")
+    tm = col(sc, "team")
     out = {}
     for _, r in sc.iterrows():
         p = g(r, pct); d = g(r, dpct)
@@ -383,7 +384,10 @@ def build_snap_idx(sc):
             except (TypeError, ValueError): continue
             if v <= SNAP_PCT_SCALE_CUTOFF: v *= 100.0
             vals.append(v)
-        out[(_norm(g(r, nm, "")), int(g(r, se)), int(g(r, wk)))] = r1(max(vals)) if vals else None
+        val = r1(max(vals)) if vals else None
+        out[(_norm(g(r, nm, "")), int(g(r, se)), int(g(r, wk)))] = val
+        if tm is not None:        # the same key with the team: the only thing that separates two
+            out[(_norm(g(r, nm, "")), int(g(r, se)), int(g(r, wk)), _nfl_team(g(r, tm, "")))] = val
     return out
 
 def build_played_idx(sc):
@@ -819,6 +823,51 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
     tgt_share_c = col(ps, "target_share")
     airyds_c = col(ps, "receiving_air_yards")
 
+    # -- TWO PLAYERS, ONE NAME ---------------------------------------------------------------
+    # Everything on the site is keyed by a player's name, and so was this build: two different
+    # people called Justin Jefferson (the Vikings receiver and a Browns linebacker) were poured
+    # into one record. It carried the receiver's catches, the linebacker's tackles, and whichever
+    # team and position happened to be read last - so the page showed "Justin Jefferson, CLE, LB"
+    # and the receiver was nowhere. Five names collide across 2024-2026.
+    #
+    # The player id tells them apart. Where a name belongs to more than one id, the one the books
+    # price keeps the plain name (an offensive player first, then whoever has played more), and
+    # each other one is written with his team after it - "Justin Jefferson (CLE)" - in the game
+    # logs and the player list alike. Nobody else's name changes.
+    rename = {}             # (name key, player id) -> the name this player is written under
+    clash_orig = {}         # that name -> the name both players share
+    if id_c is not None:
+        seen = {}           # name key -> {pid: [offence?, games, (season, week), last team, name]}
+        for _, r in ps.iterrows():
+            pos0 = str(g(r, pos_c, "")).strip().upper()
+            pos0 = pos0 if pos0 in POSITIONS else DEF_GROUP.get(pos0)
+            if pos0 not in KEEP_POS or str(g(r, st_c, "REG")).upper() != "REG":
+                continue
+            nm0 = str(g(r, name_c, "")).strip(); pid0 = str(g(r, id_c, "") or "")
+            if not nm0 or not pid0:
+                continue
+            d = seen.setdefault(_norm(nm0), {}).setdefault(pid0, [0, 0, (0, 0), "", nm0])
+            d[0] = 1 if pos0 in POSITIONS else d[0]
+            d[1] += 1
+            when = (int(g(r, se_c)), int(g(r, wk_c)))
+            if when >= d[2]:
+                d[2] = when; d[3] = str(g(r, team_c, "")).upper()
+        for nk, ids in seen.items():
+            if len(ids) < 2:
+                continue
+            order = sorted(ids.items(), key=lambda kv: (-kv[1][0], -kv[1][1], kv[0]))
+            used = {order[0][1][4]}
+            for pid0, d in order[1:]:
+                label = f"{d[4]} ({roster_team.get(pid0, d[3]) or pid0})"
+                if label in used:                      # same name AND same team: fall back to the id
+                    label = f"{d[4]} ({pid0})"
+                used.add(label)
+                rename[(nk, pid0)] = label
+                clash_orig[label] = d[4]
+            clash_orig[order[0][1][4]] = order[0][1][4]
+        if rename:
+            print(f"  shared names kept apart: {sorted(rename.values())}")
+
     gamelogs = []
     agg = {}
     short_idx = {}          # (TEAM, short_norm) -> full name; None = ambiguous
@@ -837,6 +886,9 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         season, week = int(g(r, se_c)), int(g(r, wk_c))
         team = str(g(r, team_c, "")).upper()
         pid = str(g(r, id_c, "") or "")
+        orig = name                                # the name the snap and tracking feeds know
+        name = rename.get((_norm(name), pid), name)
+        shared = name in clash_orig
         opp = str(g(r, opp_c, "")).upper()
         gi = game_idx.get((season, week, team), {})
         row = {"Year": str(season), "Week": week,
@@ -863,9 +915,12 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         # TD convention matches the books' "anytime TD": rushing + receiving only
         row["totalTds"] = r1(row["rushTds"] + row["recTds"])
         row["anytimeTd"] = 1 if (row["rushTds"] + row["recTds"]) > 0 else 0
-        snap = snap_idx.get((_norm(name), season, week))
+        # a shared name is looked up WITH the team, or one player gets the other's snaps
+        snap = (snap_idx.get((_norm(orig), season, week, team)) if shared
+                else snap_idx.get((_norm(orig), season, week)))
         row["snapPct"] = snap if snap is not None else 0.0
-        for k, v in (ngs_idx.get((_norm(name), season, week)) or {}).items():
+        # tracking data is keyed by name alone; it belongs to the player who kept the plain name
+        for k, v in ((ngs_idx.get((_norm(orig), season, week)) if name == orig else None) or {}).items():
             row[k] = v
         ts = g(r, tgt_share_c, 0.0)
         row["tgtShare"] = r3(ts * 100 if ts <= 1.0 else ts)
@@ -875,7 +930,7 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         P = agg.setdefault(_norm(name), {"name": name, "position": pos,
                                          "team": team, "rows": []})
         cur_team = roster_team.get(pid, team)   # roster wins over a stale last-played team (trades/FA signings)
-        P["team"] = cur_team; P["position"] = pos
+        P["team"] = cur_team; P["position"] = pos; P["orig"] = orig
         if pid in roster_espn: P["espnId"] = roster_espn[pid]
         P["rawPos"] = str(g(r, pos_c, "")).strip().upper()
         P["rows"].append(row)
@@ -917,7 +972,7 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         # unambiguous (which also covers a player traded mid-season).
         by_pname, by_pt = {}, {}
         for k, P in agg.items():
-            pk = _pname(P["name"])
+            pk = _pname(P.get("orig", P["name"]))    # the snap feed's name, so both sharers are seen
             by_pname[pk] = k if pk not in by_pname else None
             for x in P["rows"]:
                 tk = (pk, x["Team"])
@@ -925,10 +980,12 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         ambiguous = sum(1 for v in by_pt.values() if v is None)
         if ambiguous:
             print(f"  {ambiguous} name+team key(s) shared by more than one player - skipped")
-        have = {(_pname(r["Player"]), int(r["Year"]), int(r["Week"])) for r in gamelogs}
-        seasons_of = {}
-        for r in gamelogs:
-            seasons_of.setdefault(_pname(r["Player"]), set()).add(int(r["Year"]))
+        have = set(); seasons_of = {}
+        for P in agg.values():
+            pk = _pname(P.get("orig", P["name"]))
+            for r in P["rows"]:
+                have.add((pk, int(r["Year"]), int(r["Week"])))
+                seasons_of.setdefault(pk, set()).add(int(r["Year"]))
         for (pn, season, week), team in played_idx.items():
             if (pn, season, week) in have:
                 continue
@@ -959,7 +1016,8 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
                         "MatchId": gi.get("matchId", f"{season}_{week:02d}_{team}"),
                         "Player": P["name"], "Team": team,
                         "Opp": gi.get("opp", ""), "home": gi.get("home", 0)})
-            sn = snap_idx.get((_norm(P["name"]), season, week))
+            sn = (snap_idx.get((_norm(P.get("orig", P["name"])), season, week, team)) if P["name"] in clash_orig
+                  else snap_idx.get((_norm(P["name"]), season, week)))
             row["snapPct"] = sn if sn is not None else 0.0
             row["zeroGame"] = 1                # traceable: this row was reconstructed, not reported
             gamelogs.append(row)
@@ -1756,6 +1814,37 @@ def selftest():
     assert "Kenneth Walker III" in got2, "the suffix alias must work with no ids at all"
     assert "Bijan Robinson" not in got2 and "Brian Robinson" not in got2
 
+    # -- two players, one name: a receiver and a linebacker, told apart by player id ----------
+    def _twin(pid, team, pos, season, week, **kw):
+        base = {"player_display_name": "Sam Twin", "player_id": pid, "position": pos, "team": team,
+                "opponent_team": "BUF" if team != "BUF" else "KC", "season": season, "week": week,
+                "season_type": "REG", "passing_yards": 0, "attempts": 0, "completions": 0,
+                "passing_tds": 0, "interceptions": 0, "sacks": 0, "carries": 0, "rushing_yards": 0,
+                "rushing_tds": 0, "receptions": 0, "targets": 0, "receiving_yards": 0,
+                "receiving_tds": 0, "fantasy_points_ppr": 0.0, "target_share": 0.0,
+                "receiving_air_yards": 0, "def_tackles_solo": 0, "def_tackle_assists": 0,
+                "def_tackles_for_loss": 0, "def_sacks": 0}
+        base.update(kw); return base
+    tw = pd.DataFrame(
+        [_twin("00-WR", "KC", "WR", 2025, w, receptions=6, targets=9, receiving_yards=80 + w) for w in (1, 2, 3)]
+        + [_twin("00-LB", "BUF", "ILB", 2025, w, def_tackles_solo=5, def_tackle_assists=2) for w in (1, 3)]
+        + [_twin("00-ONE", "KC", "RB", 2025, 1, player_display_name="Only One", carries=10, rushing_yards=40)])
+    tsc = pd.DataFrame(
+        [{"player": "Sam Twin", "team": "KC", "season": 2025, "week": w, "offense_pct": 0.9, "defense_pct": 0.0} for w in (1, 2, 3)]
+        + [{"player": "Sam Twin", "team": "BUF", "season": 2025, "week": w, "offense_pct": 0.0, "defense_pct": 0.5} for w in (1, 3)])
+    tp, tg, _, tid = build_players_gamelogs(tw, build_snap_idx(tsc), {}, 2025)
+    by = {x["name"]: x for x in tp}
+    assert set(by) == {"Sam Twin", "Sam Twin (BUF)", "Only One"}, sorted(by)
+    assert by["Sam Twin"]["team"] == "KC" and by["Sam Twin"]["position"] == "WR", by["Sam Twin"]
+    assert by["Sam Twin"]["matches"] == 3 and by["Sam Twin"]["tackles"] == 0, by["Sam Twin"]
+    assert by["Sam Twin"]["recYds"] == 82.0 and by["Sam Twin"]["snapPct"] == 90.0, by["Sam Twin"]
+    assert by["Sam Twin (BUF)"]["team"] == "BUF" and by["Sam Twin (BUF)"]["position"] == "LB"
+    assert by["Sam Twin (BUF)"]["matches"] == 2 and by["Sam Twin (BUF)"]["recYds"] == 0
+    assert by["Sam Twin (BUF)"]["tackles"] == 7.0 and by["Sam Twin (BUF)"]["snapPct"] == 50.0, by["Sam Twin (BUF)"]
+    assert sorted(r["Team"] for r in tg if r["Player"] == "Sam Twin") == ["KC"] * 3
+    assert sorted(r["Team"] for r in tg if r["Player"] == "Sam Twin (BUF)") == ["BUF"] * 2
+    assert tid == {"00-WR": "Sam Twin", "00-LB": "Sam Twin (BUF)", "00-ONE": "Only One"}, tid
+    print("  two players sharing a name stay two players - OK")
     print("SELFTEST PASSED - all schema + numeric assertions hold.")
 
 # ?? cli ?????????????????????????????????????????????????????????????????????
