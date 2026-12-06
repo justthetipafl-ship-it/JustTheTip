@@ -2006,6 +2006,7 @@
   .mk-nm b{font-size:14px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;}
   .mk-nm i{font-style:normal;font-size:11px;color:var(--text-3);font-weight:700;}
   .mk-dg{font-size:10px;font-weight:800;color:#04110a;background:var(--accent);border-radius:4px;padding:2px 6px;white-space:nowrap;}
+  .mk-dg u{text-decoration:none;font-weight:700;opacity:.72;margin-left:5px;padding-left:5px;border-left:1px solid rgba(4,17,10,.35);}
   .mk-l5{display:flex;align-items:center;gap:3px;margin-top:6px;flex-wrap:wrap;}
   .mk-c{min-width:26px;text-align:center;font-size:11px;font-weight:800;padding:3px 2px;border-radius:4px;
     background:var(--surface-3);color:var(--text-2);border:1px solid var(--border);font-family:var(--font-mono);}
@@ -2139,7 +2140,12 @@
   .hs-none{padding:12px;font-size:12px;color:var(--text-3);}
   .mk-link{flex:none;margin-left:auto;background:transparent;border:1px solid var(--border);border-radius:999px;color:var(--text-3);
     font:inherit;font-size:12px;font-weight:700;padding:10px 14px;cursor:pointer;white-space:nowrap;min-height:40px;}
-  @media (max-width:560px){ body.mk-on .hdr-status{display:none;} .hs{flex:1 1 auto;position:static;}
+  @media (max-width:560px){ body.mk-on .hdr-status{display:none;} .hs{flex:0 0 44px;position:static;}
+    /* closed, the box is a magnifier: there is no room for the words, and half a word reads as a fault */
+    .hs:not(:focus-within) input{padding:0;cursor:pointer;color:transparent;background:var(--surface) center/18px no-repeat
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239aa7b5' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-3.6-3.6'/%3E%3C/svg%3E");}
+    .hs:not(:focus-within) input::placeholder{color:transparent;}
+    .hs:not(:focus-within) input::-webkit-search-cancel-button{display:none;}
     /* a phone header has room for a short box only, so the box takes the whole header while you type in it */
     .hs:focus-within{position:absolute;left:10px;right:10px;top:8px;z-index:30;}
     .hs:focus-within input{height:40px;background:var(--surface-2);}
@@ -12092,24 +12098,72 @@ function nameHyphenKey(n){
 function canonOddsNames(key){
   var S = state.sports[key], d = S.data.odds;
   if (!d) return 0;
-  var roster = {}, ini = {}, iniN = {}, hyp = {}, hypN = {};
+  var roster = {}, ini = {}, iniN = {}, hyp = {}, hypN = {}, iniAll = {}, sfx = {}, sfxN = {}, posOf = {};
   var pl = S.data.players;
   (Array.isArray(pl) ? pl : (pl && pl.players) || []).forEach(function(p){
     if (!p || !p.name) return;
-    roster[foldName(p.name)] = p.name;
-    var k = nameInitialKey(p.name); if (k){ iniN[k] = (iniN[k] || 0) + 1; ini[k] = p.name; }
+    roster[foldName(p.name)] = p.name; posOf[p.name] = p.position || p.pos;
+    var bare = foldName(String(p.name).replace(/[\s,]+(jr|sr|ii|iii|iv)\.?$/i, ''));
+    if (bare !== foldName(p.name)){ sfxN[bare] = (sfxN[bare] || 0) + 1; sfx[bare] = p.name; }
+    var k = nameInitialKey(p.name); if (k){ iniN[k] = (iniN[k] || 0) + 1; ini[k] = p.name; (iniAll[k] = iniAll[k] || []).push(p.name); }
     var h = nameHyphenKey(p.name);  if (h){ hypN[h] = (hypN[h] || 0) + 1; hyp[h] = p.name; }
   });
   Object.keys(ini).forEach(function(k){ if (iniN[k] > 1) delete ini[k]; });
-  Object.keys(hyp).forEach(function(h){ if (hypN[h] > 1) delete hyp[h]; });
-  var canon = function(n){
+  /* A SHORT NAME SHARED BY SEVERAL PLAYERS. One book writes "J Jefferson"; the NFL has a Justin,
+     a Jermar and a Jordan Jefferson, so the rule above (one player per initial + surname) gives up
+     and Justin Jefferson is listed twice, once per spelling, with that book's prices cut off from
+     the rest. The other prices settle it. The short name is given to a player only when he is
+     the ONE player of that initial and surname who is priced under his full name and whose
+     position plays the markets the short name is priced in ("C Williams" in passing yards is the
+     quarterback, not the receiver C.J. Williams). And never when the same book quotes both
+     spellings at the same market and line for different prices, which makes them two people.
+     Anything less certain is left alone. */
+  var quotes = null, mktsOf = {};
+  var quotesOf = function(){
+    if (quotes) return quotes;
+    quotes = {};
+    ['lines', 'alt'].forEach(function(which){
+      (Array.isArray(d[which]) ? d[which] : []).forEach(function(r){
+        if (!r || !r.player) return;
+        var who = base(r.player) || r.player;                 // the roster's spelling where it has one
+        var qk = (r.book || '') + '|' + r.market + '|' + r.line, qv = r.over != null ? +r.over : null;
+        (quotes[who] = quotes[who] || {})[qk] = qv;
+        if (who !== r.player) (quotes[r.player] = quotes[r.player] || {})[qk] = qv;
+        (mktsOf[r.player] = mktsOf[r.player] || {})[r.market] = 1;
+      });
+    });
+    return quotes;
+  };
+  var shared = function(n, k){
+    var first = String(n).trim().split(/\s+/)[0].replace(/[^A-Za-z]/g, '');
+    if (first.length > 2 || !iniAll[k] || iniAll[k].length < 2) return null;     // only a bare initial
+    var Q = quotesOf(), mine = Q[n] || {};
+    var map = POS_MKTS[key], need = Object.keys(mktsOf[n] || {});
+    var fits = iniAll[k].filter(function(c){
+      if (!Q[c] || !nameFirstCompat(n, c)) return false;
+      var ok = map && map[posOf[c]];
+      return !ok || need.every(function(m){ return ok.indexOf(m) >= 0; });
+    });
+    if (fits.length !== 1) return null;
+    var theirs = Q[fits[0]];
+    return Object.keys(mine).some(function(x){ return theirs[x] != null && mine[x] != null && theirs[x] !== mine[x]; }) ? null : fits[0];
+  };
+  var base = function(n){
     var hit = roster[foldName(n)];
     if (hit) return hit;
+    // "Brian Thomas" for Brian Thomas Jr.: the same name less its suffix, where only one player has it
+    var fb = foldName(String(n).replace(/[\s,]+(jr|sr|ii|iii|iv)\.?$/i, ''));
+    if (sfx[fb] && sfxN[fb] === 1) return sfx[fb];
     var k = nameInitialKey(n), c = k && ini[k];
     if (c && nameFirstCompat(n, c)) return c;
     var h = nameHyphenKey(n), c2 = h && hyp[h];
     if (c2 && nameFirstCompat(n, c2)) return c2;
     return null;
+  };
+  var canon = function(n){
+    var hit = base(n); if (hit) return hit;
+    var k = nameInitialKey(n);
+    return k ? shared(n, k) : null;
   };
   var seen = {}, moved = 0;
   ['lines', 'alt', 'books', 'matchOdds'].forEach(function(which){
@@ -20636,7 +20690,7 @@ function nbaScoreSection(key, g){
   return nbaFold(paneBand('Scoring')
     + chips
     + '<div class="pt-head"><b>' + esc(me.name) + '</b> v ' + esc(abbrOf(key, me.opp))
-      + ' · ' + rec.pts.toFixed(1) + ' a game over ' + rec.games + ' games'
+      + ' · ' + nbSeasonHead(key, me.name, 'points', rec, 'pts')
       + (me.priced ? '' : ' · no market') + '</div>'
     + verdict
     + (stabBody ? '<div class="pa-sub">How much of this you can forecast</div>' + stabBody : '')
@@ -21436,6 +21490,19 @@ function nbLine(key, name, mkt){
   });
   return { line:+best, over:o, under:u, books:at.length };
 }
+/* His average THIS SEASON, counted from the game logs. The Scoring and Rebounding headers used the
+   builder's record, which pools last season - "22.4 a game over 107 games" in December. */
+function nbSeasonAvg(key, name, mkt){
+  var cs = curSeason(key);
+  var v = nbLogs(key, name).filter(function(x){ return +(x.Year || x.year) === cs && (x.st == null || +x.st === 2); })
+            .map(function(x){ return bkVal(key, x, mkt); }).filter(function(x){ return x != null; });
+  return v.length ? { avg:v.reduce(function(a, b){ return a + b; }, 0) / v.length, n:v.length } : null;
+}
+function nbSeasonHead(key, name, mkt, rec, f){
+  var s = nbSeasonAvg(key, name, mkt);
+  return s ? s.avg.toFixed(1) + ' a game this season (' + s.n + ' game' + (s.n === 1 ? '' : 's') + ')'
+           : rec[f].toFixed(1) + ' a game over ' + rec.games + ' games, last season included';
+}
 function nbLogs(key, name){
   var all = ((state.sports[key].idx || {}).logsByName || {})[name] || [];
   return sortLogsDesc(all.filter(function(x){ return (+x.minutes || 0) > 0; }).slice());
@@ -21701,6 +21768,13 @@ function bkRows(key, g, mkt){
                 var m = l5.filter(function(x){ return pf && x[pf] != null; });
                 return m.length ? m.reduce(function(a, x){ return a + (+x[pf] || 0); }, 0) / m.length : null; })(),
               rk:cfg ? nbDefRank(key, cfg, opp) : null };
+    /* The other sports rank a defence by what it allows TO A POSITION (receiving yards to tight
+       ends, shots to wingers), so the row says which position. No rank is printed out of a
+       pool too small to mean anything. */
+    if (!r.rk){
+      var pos = p.position || p.pos, dv = pos ? dvpRankFor(key, opp, pos, mkt) : null;
+      if (dv && dv.rank != null) r.rk = { rank:dv.rank, of:dv.total, pos:pos };
+    }
     /* AGAINST TONIGHT'S OPPONENT: every game on file against them, this season and earlier. It is
        usually a handful of games, so the count is always printed beside it. */
     var oppN = normTeam(opp), oppA = String(abbrOf(key, opp) || '').toUpperCase();
@@ -21754,8 +21828,15 @@ function bkSignals(key, g){
   });
   return (S.idx.bk[ck] = { by:by, n:n, list:list });
 }
+/* How a position is written in a sentence: "VAN allow 9th-most to left wings", not "to Ls". */
+var BK_POS = { nhl:{ C:'centres', L:'left wings', R:'right wings', D:'defencemen', G:'goalies' },
+               nbl:{ G:'guards', F:'forwards', C:'centres' }, nba:{ G:'guards', F:'forwards', C:'centres' } };
 function bkWho(key, r, sig, line, xid){
-  var tags = (sig.by[r.name] || []).map(function(t){ return '<span class="mk-dg">' + esc(t) + '</span>'; }).join('');
+  // each tile's graded record rides on its badge, so the signal carries its proof with it
+  var tags = (sig.by[r.name] || []).map(function(t){
+    var rec = bkRecFor([key], t), has = rec && rec.hit != null;
+    return '<span class="mk-dg" title="' + esc(t + (rec ? ': ' + bkRecTxt(rec) + (has ? ' graded' : '') : ': no graded record yet')) + '">'
+      + esc(t) + (has ? '<u>' + Math.round(rec.hit * 100) + '%</u>' : '') + '</span>'; }).join('');
   var chips = r.l5.map(function(v, i){
     return '<span class="mk-c' + (line != null && v > line ? ' hit' : '') + (i === r.l5.length - 1 ? ' now' : '') + '">' + v + '</span>';
   }).join('');
@@ -21765,7 +21846,8 @@ function bkWho(key, r, sig, line, xid){
   if (r.avg != null) bits.push('avg <b>' + r.avg.toFixed(1) + '</b>');
   var pc = BK_SPORT[key].play || {};
   if (r.min5 != null) bits.push('<b>' + (r.min5 * (pc.scale || 1)).toFixed(pc.dp || 0) + '</b>' + esc(pc.unit || ''));
-  if (r.rk) bits.push(esc(abbrOf(key, r.opp)) + ' allow ' + ordinalish(r.rk.rank) + '-most');
+  if (r.rk) bits.push(esc(abbrOf(key, r.opp)) + ' allow ' + ordinalish(r.rk.rank) + '-most'
+    + (r.rk.pos ? ' to ' + esc((BK_POS[key] || {})[r.rk.pos] || r.rk.pos + 's') : ''));
   var vsLine = r.vs ? '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · '
       + (r.vs.over != null ? '<b>' + r.vs.over + '/' + r.vs.n + '</b> over · ' : '')
       + 'avg <b>' + r.vs.avg.toFixed(1) + '</b>' + (r.vs.over == null ? ' in ' + r.vs.n : '')
@@ -21779,11 +21861,12 @@ function bkWho(key, r, sig, line, xid){
     + (chips ? '<div class="mk-l5">' + chips + '</div>' : '')
     + (bits.length ? '<div class="mk-st">' + bits.join(' · ') + '</div>' : '') + vsLine + '</div>';
 }
-function bkPrice(key, r, mkt, N, od, under){
+function bkPrice(key, r, mkt, N, od, extra, side){
   if (!od || !(od.price > 1)) return '<div class="mk-p na">—</div>';
+  // an under is checked against the line itself ("under 7.5"), an over against the next whole number up
   return '<button type="button" class="mk-p" title="' + esc(od.book || '') + ' — add to Check My Bet" '
-    + 'onclick="LAB.bkLeg(\'' + key + '\',\'' + jsq(r.name) + '\',\'' + mkt + '\',' + N + ')">'
-    + od.price.toFixed(2) + (under || '') + '<em>' + esc(od.book || '') + '</em></button>';
+    + 'onclick="LAB.bkLeg(\'' + key + '\',\'' + jsq(r.name) + '\',\'' + mkt + '\',' + N + (side === 'under' ? ',\'under\'' : '') + ')">'
+    + od.price.toFixed(2) + (extra || '') + '<em>' + esc(od.book || '') + '</em></button>';
 }
 function bkSection(id, title, sub, body, note, startShut){
   var st = (state.view.bkShut || {})[id];
@@ -21804,10 +21887,7 @@ function bkOverUnder(key, g, mkt, sig, startShut){
         return '<div class="mk-row mk-ou">' + bkWho(key, r, sig, r.ln.line, xid)
           + '<div class="mk-ln">' + r.ln.line + '</div>'
           + bkPrice(key, r, mkt, N, r.ln.over, '')
-          + (r.ln.under && r.ln.under.price > 1
-              ? '<div class="mk-p" style="cursor:default" title="' + esc(r.ln.under.book || '') + '">' + r.ln.under.price.toFixed(2)
-                + '<em>' + esc(r.ln.under.book || '') + '</em></div>'
-              : '<div class="mk-p na">—</div>')
+          + bkPrice(key, r, mkt, r.ln.line, r.ln.under, '', 'under')
           + '</div>' + (state.view.bkOpen === xid ? bkExpand(key, g, mkt, r) : '');
       }).join('');
   return bkSection(mkt + '|ou', bkLabel(key, mkt) + ' — Over / Under', rows.length + ' players', body,
@@ -22276,6 +22356,10 @@ function bkOdds(){
       return bkRailBtn(SPORTS[k].name, k === key, "LAB.bkOddsSport('" + k + "')", null,
         S.t2 !== 'ready' ? 'loading…' : (has(k) ? '' : 'nothing posted')); }).join('');
   if (has(key)){
+    // the L5 / L10 / season columns are read off the game logs, which load with a game page;
+    // opened cold, the Odds page showed three columns of dashes until some game had been opened
+    var St = state.sports[key];
+    if (!St.t3) setTimeout(function(){ if (!state.sports[key].t3) loadTier3(key); }, 0);
     var mkts = marketsFor(key), sel = state.view.mkt[key]; if (!sel || mkts.indexOf(sel) < 0) sel = mkts[0];
     var mSel = state.view.match[key] || '', ms = matchesFor(key);
     left += '<div class="mk-rh dim">MARKET</div>' + mkts.map(function(m){
@@ -23951,7 +24035,7 @@ function nbaGlassSection(key, g){
   return nbaFold(paneBand('Rebounding')
     + chips
     + '<div class="pt-head"><b>' + esc(me.name) + '</b> v ' + esc(abbrOf(key, me.opp))
-      + ' · ' + rec.reb.toFixed(1) + ' a game over ' + rec.games + ' games'
+      + ' · ' + nbSeasonHead(key, me.name, 'rebounds', rec, 'reb')
       + (me.priced ? '' : ' · no market') + '</div>'
     + gVerdict
     + (gStabBody ? '<div class="pa-sub">How much of this you can forecast</div>' + gStabBody : '')
@@ -29565,13 +29649,13 @@ window.LAB = {
   bkFold: function(id, wasShut){ var s = state.view.bkShut = state.view.bkShut || {}; s[id] = !wasShut; render(); },
   /* A tapped price becomes a leg in Check My Bet, through the same parser a typed bet goes
      through, so there is one definition of what a leg is. */
-  bkLeg: function(key, name, mkt, N){
+  bkLeg: function(key, name, mkt, N, side){
     var m = (cmbMarkets(key) || []).filter(function(x){ return x[0] === mkt; })[0];
     if (!m){ LAB.player(key, name); return; }
     // on a desktop the slip is on the page, in the right-hand rail; on a phone it is the panel
     state.view.cmbMode = 'multi';
     state.view.cmbOpen = !(window.matchMedia && window.matchMedia('(min-width:1100px)').matches);
-    LAB.cmbAddLeg(name + ' ' + N + '+ ' + m[1]);
+    LAB.cmbAddLeg(side === 'under' ? name + ' under ' + N + ' ' + m[1] : name + ' ' + N + '+ ' + m[1]);
   },
   bkForce: function(on){ BK_FORCE = on; render(); },
   bkProbe: function(key, g, mkt){ return { rows:bkRows(key, g, mkt), sig:bkSignals(key, g), html:bkView(key, g) }; },

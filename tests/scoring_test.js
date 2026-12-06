@@ -40,8 +40,16 @@ const text = (h) => String(h || '').replace(/<option[^>]*>[^<]*<\/option>/g, '')
   const me = cands[0], rec = me.rec;
   const html = LAB.scoreProbe('nba', g), tx = text(html);
   ok('the pane draws for ' + me.name, html.length > 1500);
-  ok('the header carries his points and games from the file',
-     tx.indexOf(rec.pts.toFixed(1) + ' a game over ' + rec.games + ' games') > 0);
+  // the header is THIS season, counted from his game logs - the file's record pools last season
+  {
+    const logs = ((t.S.idx.logsByName || {})[me.name] || []).filter(x => (+x.minutes || 0) > 0);
+    const cs = Math.max(...logs.map(x => +(x.Year || x.year)));
+    const now = logs.filter(x => +(x.Year || x.year) === cs && (x.st == null || +x.st === 2));
+    const avg = now.reduce((a, x) => a + (+x.points || 0), 0) / now.length;
+    const want = avg.toFixed(1) + ' a game this season (' + now.length + ' game' + (now.length === 1 ? '' : 's') + ')';
+    ok('the header carries his points a game this season, counted from his logs', tx.indexOf(want) > 0, want);
+    ok('and never more games than the season has had', now.length <= 82 && now.length <= rec.games);
+  }
 
   /* THE PLAYER FOLLOWS THE READER ACROSS THE CARD. One picker state for all four tabs. */
   LAB.state.view.ptName = cands[1].name;

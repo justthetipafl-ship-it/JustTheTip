@@ -46,6 +46,20 @@ const WANT = {
     ok('with this sport’s tabs', W.tabs.filter(x => tabs.indexOf(x) >= 0).length >= 2 && W.not.every(x => tabs.indexOf(x) < 0)
        && tabs.indexOf('Degen') === 0 && tabs.indexOf('Game') === tabs.length - 1, '(' + tabs.join(' · ') + ')');
     ok('every row is a player in this game', rows.every(x => [String(g.home), String(g.away)].indexOf(String(x.team)) >= 0));
+    {
+      // the opponent's rank against the player's position, where the sport's defence file has one
+      const ranked = rows.filter(x => x.rk);
+      ok('an opponent rank names the position it is against and sits inside the league', ranked.every(x => x.rk.pos && x.rk.rank >= 1 && x.rk.rank <= x.rk.of && x.rk.of >= 8), ranked.length + ' of ' + rows.length + ' rows ranked');
+      // one player, one spelling: a book's short name is folded into the roster's name
+      const roster = new Set((S.data.players || []).map(p => p.name));
+      const map = S.idx.canonMap || {};
+      ok('every merged odds name lands on a real roster name', Object.keys(map).every(k => roster.has(map[k])), Object.keys(map).length + ' merged');
+      const priced = new Set((odds.lines || []).concat(odds.alt || []).map(x => x.player));
+      const key1 = n => { const p = String(n).replace(/[^A-Za-z' -]/g, ' ').trim().split(/\s+/); return p.length > 1 && p[0].length === 1 ? p[0].toLowerCase() + '|' + p[p.length - 1].toLowerCase() : null; };
+      const full = n => { const p = String(n).replace(/\s+(Jr|Sr|II|III|IV)\.?$/i, '').replace(/[^A-Za-z' -]/g, ' ').trim().split(/\s+/); return p[0][0].toLowerCase() + '|' + p[p.length - 1].toLowerCase(); };
+      const left = [...priced].filter(n => key1(n)).filter(n => [...priced].filter(m => !key1(m) && roster.has(m) && full(m) === key1(n)).length === 1);
+      console.log('       short names still on their own (ambiguous or a different player): ' + (left.join(', ') || 'none'));
+    }
 
     const r = rows.find(x => x.ln && x.vals.length >= 5) || rows.find(x => x.ln) || rows[0];
     if (r.ln) {

@@ -46,6 +46,15 @@ function ok(what, cond, extra) {
   const bestUnder = Math.max(...mine.filter(o => o.under != null).map(o => +o.under));
   ok('the over is the best price at his line across the books', r.ln.over.price === bestOver, '(' + r.name + ' ' + r.ln.line + ' @ ' + bestOver + ')');
   ok('and so is the under', r.ln.under.price === bestUnder);
+  {
+    // the under is a price you can tap, and it goes to Check My Bet as an under on the line itself
+    const before = (LAB.state.view.cmbLegs || []).length;
+    LAB.bkLeg('nba', r.name, 'points', r.ln.line, 'under');
+    await t.wait(50);
+    const legs = LAB.state.view.cmbLegs || [], leg = legs[legs.length - 1];
+    ok('tapping the under adds an under leg on that line', legs.length === before + 1 && leg && String(leg.side) === 'under' && +leg.line === +r.ln.line && JSON.stringify(leg).indexOf(r.name) > 0, JSON.stringify(leg).slice(0, 160));
+    LAB.bkUnleg(legs.length - 1);
+  }
   ok('the book named is one that posts that price', mine.some(o => o.book === r.ln.over.book && +o.over === bestOver));
 
   const logs = (S.idx.logsByName[r.name] || []).filter(x => (+x.minutes || 0) > 0)
@@ -85,7 +94,12 @@ function ok(what, cond, extra) {
   const flagged = Object.keys(sig.by);
   if (flagged.length) {
     const who = flagged.find(n => rows.some(x => x.name === n));
-    ok('a flagged player carries his tile on his row', !who || html.indexOf('<span class="mk-dg">' + sig.by[who][0].replace(/&/g, '&amp;')) >= 0, '(' + (who || 'none priced') + ')');
+    const tile = who && sig.by[who][0].replace(/&/g, '&amp;');
+    ok('a flagged player carries his tile on his row', !who || new RegExp('<span class="mk-dg" title="[^"]*">' + tile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html), '(' + (who || 'none priced') + ')');
+    // the badge carries the tile's graded record, or says plainly that there is none yet
+    const badges = html.match(/<span class="mk-dg" title="[^"]*">[\s\S]*?<\/span>/g) || [];
+    ok('every badge says what the tile\'s record is', badges.length > 0 && badges.every(b => /title="[^"]+: (\d+% of \d+ graded|record building · \d+|no graded record yet)"/.test(b)), badges[0]);
+    ok('a percentage on a badge is the one in its record', badges.every(b => { const m = /: (\d+)% of/.exec(b), u = /<u>(\d+)%<\/u>/.exec(b); return m ? (u && u[1] === m[1]) : !u; }));
     ok('the Degen tab counts them', new RegExp('Degen · ' + sig.n).test(html));
   }
   LAB.bkTab('degen'); await t.wait(200);
