@@ -97,6 +97,19 @@ function ok(what, cond, extra) {
   LAB.closePlayer ? LAB.closePlayer() : (V.player = null, LAB.focus(null));
   ok('closing the page drops it from the address', hash().indexOf('player=') < 0, hash());
 
+  console.log('A SPORT STILL LOADING');
+  {
+    // a link to one sport must never show another sport's games while that sport loads
+    const St = LAB.state.sports.nba, was = St.status;
+    LAB.focus(null); V.player = null; LAB.routeGo('#/nba');
+    St.status = 'loading'; LAB.bkSport('nba');
+    const h = LAB.bkHomeProbe().html;
+    ok('while NBA loads, an NBA link shows no other sport\'s games', !/class="mk-card"/.test(h) && /Loading NBA fixtures/.test(h));
+    St.status = was; LAB.bkSport('nba');
+    const h2 = LAB.bkHomeProbe().html;
+    ok('and once loaded it shows NBA only', /class="mk-card"/.test(h2) && /NBA · Coming up/.test(h2) && !/NHL · Coming up|NFL · Coming up|NBL · Coming up/.test(h2));
+  }
+
   console.log('SEARCH');
   ok('one letter finds nothing', LAB.hsProbe('w').length === 0);
   const last = who.split(' ').slice(-1)[0].toLowerCase();

@@ -21969,14 +21969,19 @@ function bkLadder(key, g, mkt, sig, startShut){
         return '<div class="mk-row" style="' + grid + '">' + bkWho(key, r, sig, r.ln ? r.ln.line : null, xid)
           + rungs.map(function(N){
               var hit = l10.length ? '<small>' + l10.filter(function(v){ return v >= N; }).length + '/' + l10.length + '</small>' : '';
-              return bkPrice(key, r, mkt, N, r.rung[N], hit);
+              // "20+" is the over on 19.5. Where that exact line has a fair price, the rung is
+              // measured against it; a rung with no two-way line behind it gets no figure.
+              var od = r.rung[N];
+              return bkPrice(key, r, mkt, N, od, hit, 'over', od ? bkEv(key, r.name, mkt, N - 0.5, 'over', od.price) : null);
             }).join('') + '</div>'
           + (state.view.bkOpen === xid ? '<div style="min-width:560px">' + bkExpand(key, g, mkt, r) + '</div>' : '');
       }).join('') + '</div>';
   return bkSection(mkt + '|lad', (BK_SPORT[key].hoops ? 'To Score N+ ' : 'N+ ') + (mkt === 'threes' ? 'Threes' : bkLabel(key, mkt)),
     rows.length + ' players', body,
     'Under each price: how many of his last ten games reached that number. Swipe sideways for more rungs. '
-    + 'The books post more rungs than fit here; these are the ones most players have.', startShut);
+    + 'The books post more rungs than fit here; these are the ones most players have. '
+    + 'A green rung pays more than the fair price of the same line (20+ is the over on 19.5), P against Pinnacle, M against the local books’ average; '
+    + 'most rungs have no two-way line behind them and so no figure.', startShut);
 }
 /* ===== A PLAYER, OPENED IN PLACE =============================================================
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
@@ -22259,7 +22264,15 @@ function bkSports(){
 }
 function bkHome(){
   var sp = bkSports(), only = state.view.bkSport;
-  if (only && !sp.live.some(function(x){ return x.k === only; })) only = null;
+  /* A sport asked for by link (#/nba) may not have loaded yet. Dropping the filter until it does
+     put every other sport's games on screen for a second, under a link that said NBA - and a
+     quick tap then opened the wrong sport's game. While it loads, wait; only when it has loaded
+     with nothing coming up does the page fall back to everything. */
+  var waiting = false;
+  if (only && !sp.live.some(function(x){ return x.k === only; })){
+    waiting = sp.off.some(function(x){ return x.k === only && x.loading; });
+    if (!waiting) only = null;
+  }
   var btn = function(k, label, n, on){
     return '<button type="button" class="mk-g' + (on ? ' on' : '') + '" onclick="LAB.bkSport(' + (k ? '\'' + k + '\'' : 'null') + ')">'
       + esc(label) + (n != null ? '<span>' + n + '</span>' : '') + '</button>';
@@ -22283,6 +22296,7 @@ function bkHome(){
       + (x.games.length === 1 ? '' : 's') + '</span></div>'
       + '<div class="mk-grid">' + x.games.map(function(gm){ return bkCard(x.k, gm); }).join('') + '</div>';
   }).join('');
+  if (waiting) secs = '<div class="empty"><i class="ti ti-loader"></i>Loading ' + esc(SPORTS[only].name) + ' fixtures…</div>';
   if (!secs) secs = '<div class="empty"><i class="ti ti-calendar-off"></i>'
     + (sp.off.some(function(x){ return x.loading; }) ? 'Loading fixtures…' : 'Nothing coming up in the sports that are switched on.') + '</div>';
   var right = '<aside class="mk-right" aria-label="Bet slip">' + bkSlip()

@@ -71,6 +71,24 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     ok('the yardstick named is the one used: Pinnacle where it has the line, else the local average', wrongSrc.length === 0, srcP + ' against Pinnacle, ' + srcM + ' against the local average, ' + none + ' with no yardstick');
     ok('most prices are not green', green < checked / 2, green + ' of ' + checked + ' at +1% or better, ' + strong + ' at +4% or better');
 
+    // 3b. the ladder: a rung N+ is the over on N - 0.5, and is measured against that exact line only
+    {
+      let n = 0, badR = [], withEv = 0;
+      for (const gm of live.slice(0, 6)) for (const mkt of mkts) {
+        let rows = []; try { rows = LAB.bkProbe(sport, gm.g, mkt).rows; } catch (e) { continue; }
+        for (const r of rows) for (const N of Object.keys(r.rung)) {
+          const od = r.rung[N]; if (!od || !(od.price > 1)) continue;
+          const got = LAB.bkEvProbe(sport, r.name, mkt, +N - 0.5, 'over', od.price);
+          const k = got.who + '|' + mkt + '|' + (+N - 0.5), m = MK[k];
+          const p = REF[k] != null ? REF[k] : (m && m.seen.size >= 3 ? m.sum / m.seen.size : null);
+          n++;
+          if (p == null ? !!got.ev : (!got.ev || !near(got.ev.ev, od.price * p - 1))) badR.push(k);
+          if (p != null) withEv++;
+        }
+      }
+      ok('a ladder rung is measured against the over on its own line, or not at all', badR.length === 0, withEv + ' of ' + n + ' rungs have a yardstick' + (badR.length ? ' — ' + badR.slice(0, 3).join('; ') : ''));
+    }
+
     // 4. the two sides of one line at the fair price are worth nothing, and cannot both be positive at one book
     const k0 = Object.keys(REF)[0] || Object.keys(MK).find(k => MK[k].seen.size >= 3);
     if (k0) {
