@@ -22270,19 +22270,40 @@ function bkXTabs(key, mkt, r){
 
    Shots here are shots ON GOAL, the thing the books price. Shot attempts (blocked and missed
    included) are not in the game logs and are not shown or estimated. */
+/* Shot attempts for one skater-game, from the league's play-by-play (attempts.json): every shot
+   he tried, on goal or not. null where the file has not got that game - never a zero in its place. */
+function bkAttempt(key, x){
+  var S = state.sports[key], A = S.data.attempts;
+  if (!A || !A.rows) return null;
+  S.idx.bk = S.idx.bk || {};
+  var ix = S.idx.bk.att;
+  if (!ix){
+    ix = S.idx.bk.att = { rows:{}, games:{} };
+    A.rows.forEach(function(r){ ix.rows[r[0] + '|' + r[1]] = r; });
+    (A.games || []).forEach(function(g){ ix.games[String(g)] = 1; });
+  }
+  var r = ix.rows[x.MatchId + '|' + x.PlayerId];
+  if (r) return { att:+r[2], on:+r[3], missed:+r[4], blocked:+r[5] };
+  // the game was built and he has no row: he attempted nothing. A game not built is unknown.
+  return ix.games[String(x.MatchId)] ? { att:0, on:0, missed:0, blocked:0 } : null;
+}
 function bkIceFacts(key, name, mkt){
   var cs = curSeason(key);
   var all = bkLogs(key, name).filter(function(x){ return (+x.toiMin || 0) > 0; });      // newest first
   var season = all.filter(function(x){ return +(x.Year || x.year) === cs; });
   var win = function(rows){
     if (!rows.length) return null;
-    var toi = 0, shots = 0, val = 0, hasVal = true;
+    var toi = 0, shots = 0, val = 0, hasVal = true, aN = 0, aAtt = 0, aOn = 0, aToi = 0;
     rows.forEach(function(x){
       toi += +x.toiMin || 0; shots += +x.shots || 0;
       var v = bkVal(key, x, mkt); if (v == null) hasVal = false; else val += v;
+      var a = bkAttempt(key, x);
+      if (a){ aN++; aAtt += a.att; aOn += a.on; aToi += +x.toiMin || 0; }
     });
     return { n:rows.length, toi:toi / rows.length, shots:shots / rows.length, shots60:toi ? shots / toi * 60 : null,
-             val:hasVal ? val / rows.length : null, val60:hasVal && toi ? val / toi * 60 : null };
+             val:hasVal ? val / rows.length : null, val60:hasVal && toi ? val / toi * 60 : null,
+             // attempts only over the games the play-by-play has, with that count kept beside them
+             attN:aN, att:aN ? aAtt / aN : null, att60:aN && aToi ? aAtt / aToi * 60 : null, onShare:aAtt ? aOn / aAtt : null };
   };
   return { season:win(season), l10:win(all.slice(0, 10)), l5:win(all.slice(0, 5)), games:all.slice(0, 10), nSeason:season.length };
 }
@@ -22290,14 +22311,18 @@ function bkXIce(key, mkt, r){
   var f = bkIceFacts(key, r.name, mkt);
   if (!f.l5) return '<div class="mk-dim">No games with ice time on file for him.</div>';
   var isShots = mkt === 'shots', lab = bkLabel(key, mkt);
+  var hasAtt = isShots && f.l10 && f.l10.attN >= Math.min(3, f.l10.n);      // the attempts columns, once there is something in them
+  var pc0 = function(v){ return v == null ? '—' : Math.round(v * 100) + '%'; };
   var n1 = function(v){ return v == null ? '—' : v.toFixed(1); }, n2 = function(v){ return v == null ? '—' : v.toFixed(2); };
   var row = function(name, w, full){
     if (!w) return '';
     // the count is said only where the name does not already say it: "Last 5" of a man with three games
     return '<div class="mk-ice"><span>' + name + (w.n === full ? '' : ' <small>' + w.n + ' game' + (w.n === 1 ? '' : 's') + '</small>') + '</span><span>' + n1(w.toi) + '</span><span>' + n2(w.shots) + '</span><span>' + n1(w.shots60) + '</span>'
+      + (hasAtt ? '<span>' + n1(w.att) + (w.attN && w.attN < w.n ? ' <small>' + w.attN + 'g</small>' : '') + '</span><span>' + n1(w.att60) + '</span>' : '')
       + (isShots ? '' : '<span>' + n2(w.val) + '</span><span>' + n2(w.val60) + '</span>') + '</div>';
   };
   var head = '<div class="mk-ice hd"><span>WINDOW</span><span>ICE TIME</span><span>SHOTS</span><span>SHOTS / 60</span>'
+    + (hasAtt ? '<span>ATTEMPTS</span><span>ATT / 60</span>' : '')
     + (isShots ? '' : '<span>' + esc(lab.toUpperCase()) + '</span><span>' + esc(lab.toUpperCase()) + ' / 60</span>') + '</div>';
   var s = f.season, l5 = f.l5, say = [];
   if (s && s.n >= 8){
@@ -22307,16 +22332,22 @@ function bkXIce(key, mkt, r){
     if (dR != null) say.push('His shots per 60 minutes are <b>' + n1(l5.shots60) + '</b> against ' + n1(s.shots60) + ' for the season'
       + (Math.abs(dR) < 8 ? ', about level.' : ', <b>' + Math.abs(dR).toFixed(0) + '% ' + (dR > 0 ? 'higher' : 'lower') + '</b>.'));
   } else say.push('He has ' + (s ? s.n : 0) + ' games this season, too few to compare a five-game run against.');
-  var games = '<div class="mk-ice g hd"><span>GAME</span><span>ICE TIME</span><span>SHOTS</span><span>SHOTS / 60</span>' + (isShots ? '' : '<span>' + esc(lab.toUpperCase()) + '</span>') + '</div>'
+  if (hasAtt && l5.att != null) say.push('He has attempted <b>' + n1(l5.att) + '</b> shots a game over his last ' + l5.attN + ', and <b>' + pc0(l5.onShare) + '</b> of them reached the goalie'
+    + (s && s.onShare != null && s.attN >= 8 ? ' (season: ' + n1(s.att) + ' attempts, ' + pc0(s.onShare) + ' on goal).' : '.'));
+  var games = '<div class="mk-ice g hd"><span>GAME</span><span>ICE TIME</span><span>SHOTS</span><span>SHOTS / 60</span>' + (hasAtt ? '<span>ATTEMPTS</span><span>ATT / 60</span>' : '') + (isShots ? '' : '<span>' + esc(lab.toUpperCase()) + '</span>') + '</div>'
     + f.games.map(function(x){
         var toi = +x.toiMin || 0, sh = +x.shots || 0, v = bkVal(key, x, mkt);
         return '<div class="mk-ice g"><span>' + esc(String(x.Date || x.date || '').slice(5)) + ' <small>' + (x.home ? 'v ' : '@ ') + esc(String(x.Opp || x.opp || '')) + '</small></span><span>' + toi.toFixed(1) + '</span><span>' + sh + '</span><span>'
-          + (toi ? (sh / toi * 60).toFixed(1) : '—') + '</span>' + (isShots ? '' : '<span>' + (v == null ? '—' : v) + '</span>') + '</div>';
+          + (toi ? (sh / toi * 60).toFixed(1) : '—') + '</span>'
+          + (hasAtt ? (function(){ var a = bkAttempt(key, x); return '<span>' + (a ? a.att : '—') + '</span><span>' + (a && toi ? (a.att / toi * 60).toFixed(1) : '—') + '</span>'; })() : '')
+          + (isShots ? '' : '<span>' + (v == null ? '—' : v) + '</span>') + '</div>';
       }).join('');
   return '<div class="mk-dim">' + say.join(' ') + '</div>' + head + row('Last 5', f.l5, 5) + row('Last 10', f.l10, 10) + row('This season', f.season, -1)
     + '<div class="pa-sub" style="margin-top:14px">His last ' + f.games.length + ', newest first</div>' + games
     + '<div class="mk-dim" style="margin-top:8px">Per-60 figures are total ' + (isShots ? 'shots' : 'shots or ' + esc(lab.toLowerCase())) + ' over total minutes on ice, times sixty. '
-    + 'Shots are shots on goal, the thing the books price; blocked and missed attempts are not in the game logs and are not estimated here.</div>';
+    + (hasAtt ? 'Shots are shots on goal, the thing the books price. Attempts add the ones that were blocked or missed, counted from the league’s play-by-play; '
+               + 'a small game count beside an attempts figure means the play-by-play covers only that many of the games in the window.</div>'
+             : 'Shots are shots on goal, the thing the books price; blocked and missed attempts are not in the game logs and are not estimated here.</div>');
 }
 function bkExpand(key, g, mkt, r){
   var tabs = bkXTabs(key, mkt, r);
@@ -30234,6 +30265,7 @@ window.LAB = {
   bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
   bkIceProbe: function(key, name, mkt){ return bkIceFacts(key, name, mkt); },
+  bkAttemptProbe: function(key, x){ return bkAttempt(key, x); },
   /* Copy a section to the clipboard as tab-separated text. Says what happened, either way. */
   bkCopy: function(el, kind, key, mkt, name){
     var f = state.view.focus, table = kind === 'log' ? bkLogTable(key, name, mkt) : (f ? bkTable(key, f.g, mkt, kind) : []);

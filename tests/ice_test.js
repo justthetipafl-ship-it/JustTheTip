@@ -51,6 +51,27 @@ const near = (a, b) => a != null && b != null && Math.abs(a - b) < 1e-9;
   ok('it says shots are shots on goal and attempts are not estimated', /shots on goal/.test(text) && /not estimated/.test(text));
   ok('no advice words', !/\b(back|fade|bet this|value|lock|smash)\b/i.test(text));
 
+  // ---- shot attempts, once the play-by-play file is there ----
+  if (mkt === 'shots') {
+    ok('with no attempts file the tab says attempts are not estimated, and shows no attempts column', !/ATTEMPTS/.test(text) && /not estimated/.test(text));
+    // a hand-made file: his newest four games built, attempts = shots + 3 in each, the fifth game not built
+    const built = mine.slice(0, 4), rowsA = built.map(x => [x.MatchId, x.PlayerId, (+x.shots || 0) + 3, +x.shots || 0, 2, 1]);
+    S.data.attempts = { rows: rowsA, games: built.map(x => String(x.MatchId)) }; S.idx.bk = {};
+    const a5 = LAB.bkIceProbe('nhl', r.name, 'shots').l5;
+    const sh4 = built.reduce((p, x) => p + (+x.shots || 0), 0), toi4 = built.reduce((p, x) => p + +x.toiMin, 0);
+    ok('attempts are averaged over the games the play-by-play has, not the whole window', a5.attN === 4 && near(a5.att, (sh4 + 12) / 4), a5.attN + ' of ' + a5.n + ' games, ' + (a5.att || 0).toFixed(2));
+    ok('attempts per 60 use those games\' minutes only', near(a5.att60, (sh4 + 12) / toi4 * 60));
+    ok('share on goal is shots on goal over attempts', near(a5.onShare, sh4 / (sh4 + 12)));
+    ok('a game the file has not built is unknown, not zero', LAB.bkAttemptProbe('nhl', mine[4]) === null);
+    S.data.attempts.games.push(String(mine[4].MatchId)); S.idx.bk = {};
+    const z = LAB.bkAttemptProbe('nhl', mine[4]);
+    ok('a built game with no row for him is a real zero', z && z.att === 0);
+    LAB.bkOpen(mkt + '|ou|' + r.name); LAB.bkOpen(mkt + '|ou|' + r.name); LAB.bkX('ice');
+    const t2 = (w.document.querySelector('.mk-x') || { innerHTML: '' }).innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    ok('the tab then shows attempts and says where they come from', /ATTEMPTS/.test(t2) && /ATT \/ 60/.test(t2) && /play-by-play/.test(t2) && /reached the goalie/.test(t2));
+    S.data.attempts = null; S.idx.bk = {};
+  }
+
   const n = await boot('nba'); await n.focus(0); n.LAB.bkForce(true);
   const ng = (n.LAB.bkHomeProbe().sports.live.find(x => x.k === 'nba') || { games: [] }).games[0];
   if (ng) { const nr = n.LAB.bkProbe('nba', ng.g, 'points').rows[0];
