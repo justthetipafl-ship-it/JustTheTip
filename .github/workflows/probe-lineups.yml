@@ -1,0 +1,58 @@
+name: Probe line-up sources (temporary)
+# One-off: can a GitHub runner reach the places that publish confirmed line-ups, and what do they
+# return? Deleted once the answer is known.
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, urllib.request, datetime, ssl
+          UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Safari/537.36',
+                'Accept': 'application/json, text/plain, */*', 'Referer': 'https://www.nba.com/', 'Origin': 'https://www.nba.com'}
+          def get(name, url, show):
+              try:
+                  r = urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=25)
+                  raw = r.read(); print('\n==', name, r.status, len(raw), 'bytes')
+                  try: show(json.loads(raw))
+                  except Exception as e: print('   not json / unexpected:', repr(e), raw[:200])
+              except Exception as e:
+                  print('\n==', name, 'FAILED', repr(e)[:200])
+          et = datetime.datetime.utcnow() - datetime.timedelta(hours=5)
+          for d in (et, et + datetime.timedelta(days=1)):
+              ymd = d.strftime('%Y%m%d')
+              def show(j, ymd=ymd):
+                  print('   keys', list(j)[:6])
+                  for g in (j.get('games') or [])[:3]:
+                      for side in ('homeTeam', 'awayTeam'):
+                          t = g.get(side) or {}
+                          print('  ', g.get('gameId'), t.get('teamAbbreviation'), [(p.get('playerName'), p.get('position'), p.get('lineupStatus'), p.get('rosterStatus')) for p in (t.get('players') or [])[:7]])
+              get('nba daily lineups ' + ymd, 'https://stats.nba.com/js/data/leaders/00_daily_lineups_%s.json' % ymd, show)
+          def sb(j):
+              ev = j.get('events') or []; print('   events', len(ev))
+              for e in ev[:2]:
+                  print('  ', e.get('id'), e.get('shortName'), e.get('date'), (e.get('status') or {}).get('type', {}).get('name'))
+              return ev
+          ids = []
+          def sbshow(j): ids.extend([e.get('id') for e in sb(j)][:2])
+          get('espn nba scoreboard', 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard', sbshow)
+          for i in ids[:1]:
+              def sm(j):
+                  print('   keys', list(j)[:14])
+                  for t in (j.get('rosters') or [])[:2]:
+                      print('   roster', (t.get('team') or {}).get('abbreviation'), [(r.get('athlete', {}).get('displayName'), r.get('starter'), r.get('didNotPlay')) for r in (t.get('roster') or [])[:6]])
+                  bs = j.get('boxscore') or {}
+                  for t in (bs.get('players') or [])[:2]:
+                      st = (t.get('statistics') or [{}])[0].get('athletes') or []
+                      print('   box', (t.get('team') or {}).get('abbreviation'), [(a.get('athlete', {}).get('displayName'), a.get('starter')) for a in st[:6]])
+                  print('   injuries', [(x.get('team', {}).get('abbreviation'), len(x.get('injuries') or [])) for x in (j.get('injuries') or [])])
+              get('espn summary ' + str(i), 'https://site.api.espn.com/apis/site/v2/sports/basketball/nba/summary?event=%s' % i, sm)
+          get('nba cdn scoreboard', 'https://cdn.nba.com/static/json/liveData/scoreboard/todaysScoreboard_00.json',
+              lambda j: print('   games', [(g.get('gameId'), g.get('gameStatusText')) for g in (j.get('scoreboard') or {}).get('games', [])][:4]))
+          def nhl(j):
+              gs = [g for d in (j.get('gameWeek') or []) for g in d.get('games', [])][:2]; print('   nhl games', [(g.get('id'), g.get('gameState')) for g in gs])
+          get('nhl schedule now', 'https://api-web.nhle.com/v1/schedule/now', nhl)
+          PY
