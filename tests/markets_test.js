@@ -139,8 +139,23 @@ function ok(what, cond, extra) {
   LAB.bkSport('nba'); await t.wait(300);
   home = t.app().innerHTML;
   ok('choosing a sport shows only that sport', (home.match(/class="mk-hs"/g) || []).length === 1 && (home.match(/class="mk-card"/g) || []).length === nNba);
-  LAB.bkSport(null); LAB.tab('crew'); await t.wait(400);
-  ok('the other tabs are as they were', !/class="mk-card"/.test(t.app().innerHTML));
+  // ---- the Degen Crew in the same shell ------------------------------------------------------------
+  LAB.bkSport(null); LAB.tab('crew'); LAB.crewSport('nba'); await t.wait(1500);
+  let crew = t.app().innerHTML;
+  ok('the Degen Crew sits in the same shell', /class="mk-shell"/.test(crew) && /class="mk-left"/.test(crew) && !/class="mk-card"/.test(crew));
+  const navTiles = [...crew.matchAll(/class="mk-g[^"]*" onclick="LAB\.crewOpen\('(u:[^']+)'\)">([^<]+)<span>(\d+)<\/span>/g)];
+  ok('its left rail lists every tile with how many signals it has', navTiles.length >= 3, '(' + navTiles.length + ' tiles)');
+  ok('and the grid is still there, each tile with its record where one exists', /class="ct-grid"/.test(crew));
+  if (navTiles.length) {
+    const [, id, title, n] = navTiles.find(m => +m[3] > 0) || navTiles[0];
+    LAB.crewOpen(id.replace(/&#39;/g, "'").replace(/\\'/g, "'")); await t.wait(600);
+    crew = t.app().innerHTML;
+    ok('choosing a tile in the rail opens it in the middle', /mk-g on[^>]*crewOpen/.test(crew) && crew.indexOf('sig-ttl">' + title) >= 0
+       && (crew.match(/class="crew-row"/g) || []).length > 0, '(' + title + ', ' + n + ')');
+    LAB.crewOpen(null);
+  }
+  LAB.crewSport('all'); LAB.tab('stats'); await t.wait(400);
+  ok('the tabs not yet restyled are as they were', !/class="mk-shell"/.test(t.app().innerHTML));
   LAB.tab('fixture'); LAB.focus('nba', (S.data.fixture || []).indexOf(g)); await t.wait(400);
 
   // ---- a tapped price becomes a leg ----------------------------------------------------------------

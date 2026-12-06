@@ -58,7 +58,9 @@ const WANT = {
     ok('the ladder offers rungs the books have posted',
        // drawn or folded: a tab with several markets opens on its first section only
        Object.keys(r.rung).length > 0 && /<b>(To Score )?N\+ /.test(html));
-    LAB.bkOpen(W.mkt + '|ou|' + r.name); await t.wait(250);
+    // a player with no main line has no Over/Under row; his row is on the ladder
+    const xid = W.mkt + (r.ln ? '|ou|' : '|lad|') + r.name;
+    LAB.bkOpen(xid); await t.wait(250);
     const open = t.app().innerHTML;
     ok('a row opens on Form and Every book', /mk-bars/.test(open) && /Every book/.test(open));
     /* THE SPORT'S OWN RESEARCH, under the row. Every tab offered has to draw something: a tab that
@@ -75,7 +77,7 @@ const WANT = {
     }
     ok('every tab offered draws something', empty.length <= 1, empty.length ? '(empty: ' + empty.join(', ') + ')' : '(' + xt.length + ' tabs)');
     LAB.bkX('form');
-    LAB.bkOpen(W.mkt + '|ou|' + r.name);
+    LAB.bkOpen(xid);
     const N = Object.keys(r.rung).map(Number).sort((a, b) => a - b)[0];
     const before = (LAB.state.view.cmbLegs || []).length;
     LAB.bkLeg(sport, r.name, W.mkt, N); await t.wait(500);

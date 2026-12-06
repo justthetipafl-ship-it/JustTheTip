@@ -2109,6 +2109,14 @@
   .mk-cf b{color:var(--text-2);}
   .mk-chips{display:flex;gap:6px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none;}
   @media (min-width:1100px){ .mk-chips{display:none;} }
+  /* the Degen Crew in the same shell */
+  .mk-g small{display:block;font-size:10px;font-weight:600;color:var(--text-3);margin-top:1px;}
+  .mk-g.all{color:var(--accent);}
+  .ct-rec{display:block;font-size:10px;font-weight:700;color:var(--text-3);margin-top:6px;font-family:var(--font-mono);}
+  .mk-shell .ct-grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;margin-bottom:18px;}
+  .mk-shell .ct{border-radius:12px;padding:14px;}
+  .mk-shell .ct:hover{border-color:var(--accent);}
+  @media (min-width:1100px){ .mk-shell .crew-filter{display:none;} }
   .nbb{margin:0 0 4px;}
   .nbb-row{display:grid;grid-template-columns:minmax(0,1fr) 34px 42px 38px 40px 96px;gap:9px;
     align-items:center;padding:7px 4px;border-top:1px solid var(--border);cursor:pointer;
@@ -15895,6 +15903,7 @@ function crewTileCard(id, icon, title, desc, n, sport){
     + '<i class="ti '+icon+'"></i>'+badge
     + '<span class="ct-t">'+esc(title)+'</span>'
     + '<span class="ct-d">'+esc(desc || '')+'</span>'
+    + (function(){ var r = bkHomeOn() ? bkRecFromId(id) : ''; return r ? '<span class="ct-rec">' + esc(r) + '</span>' : ''; })()
     + (sport ? '<span class="ct-sp">'+esc(SPORTS[sport].name)+'</span>' : '')+'</button>';
 }
 function crewHead(f, active, extra){
@@ -22097,6 +22106,83 @@ function bkHome(){
 }
 /* The tab in view. The choice is remembered across games, so a tab one sport has and another
    does not (Points, on an NFL game) falls back to that sport's first market. */
+/* ===== THE DEGEN CREW, IN THE SAME SHELL (staging) ============================================
+   The signals are what nobody else has, so the page that lists them gets the same frame as the
+   games: on the left every tile with how many it has fired and its graded record, so you can
+   move from tile to tile without going back to a grid; in the middle the tile itself, exactly
+   as crewPage draws it; on the right the slip. The page's content is crewPage's, untouched. */
+function bkRecFor(sports, title){
+  var w = 0, n = 0;
+  (sports || []).forEach(function(k){
+    var r = SIG_REC.byTile[k + '|' + title];
+    if (r && r.decided){ n += r.decided; w += r.w || 0; }
+  });
+  return n >= SIG_REC_MIN ? { hit:w / n, n:n } : (n ? { hit:null, n:n } : null);
+}
+function bkRecTxt(rec){
+  if (!rec) return '';
+  return rec.hit == null ? 'record building · ' + rec.n : Math.round(rec.hit * 100) + '% of ' + rec.n;
+}
+function bkRecFromId(id){
+  var active = Object.keys(SPORTS).filter(function(k){ return state.view.active[k]; });
+  var f = state.view.crewSport || 'all';
+  if (String(id).indexOf('u:') === 0) return bkRecTxt(bkRecFor(f === 'all' ? active : [f], id.slice(2)));
+  if (String(id).indexOf('sp:') === 0){ var b = id.slice(3).split('|'); return bkRecTxt(bkRecFor([b[0]], b[1])); }
+  return '';
+}
+function bkCrew(){
+  loadSignalRecord();
+  var active = Object.keys(SPORTS).filter(function(k){ return state.view.active[k]; });
+  var f = state.view.crewSport || 'all';
+  if (f !== 'all' && active.indexOf(f) < 0) f = 'all';
+  var main = crewPage();                                   // also starts any loading it needs
+  var show = f === 'all' ? active : [f], open = state.view.crewTile || null;
+  var uni = {}, order = [], own = {}, have = [], total = {};
+  show.forEach(function(k){
+    var S = state.sports[k]; if (S.t3 !== 'ready' || S.t2 !== 'ready') return;
+    have.push(k); total[k] = 0;
+    crewCapture(k).tiles.forEach(function(t){
+      total[k] += t.rows.length;
+      if (t.phase === 'u'){
+        if (!uni[t.title]){ uni[t.title] = { title:t.title, n:0 }; order.push(t.title); }
+        uni[t.title].n += t.rows.length;
+      } else (own[k] = own[k] || []).push({ title:t.title, n:t.rows.length });
+    });
+  });
+  var uniList = CREW_UNIVERSAL.filter(function(t){ return uni[t]; })
+    .concat(order.filter(function(t){ return CREW_UNIVERSAL.indexOf(t) < 0; }));
+  var btn = function(id, label, n, rec){
+    return '<button type="button" class="mk-g' + (open === id ? ' on' : '') + '" onclick="LAB.crewOpen(\'' + jsq(id) + '\')">'
+      + esc(label) + (n != null ? '<span>' + n + '</span>' : '') + (rec ? '<small>' + esc(rec) + '</small>' : '') + '</button>';
+  };
+  var left = '<aside class="mk-left" aria-label="Tiles">'
+    + '<div class="mk-rh">SPORT</div>'
+    + '<button type="button" class="mk-g' + (f === 'all' ? ' on' : '') + '" onclick="LAB.crewSport(\'all\')">All sports</button>'
+    + active.filter(function(k){ return total[k] !== 0 || f === k; }).map(function(k){   // a sport with nothing firing is left out
+        return '<button type="button" class="mk-g' + (f === k ? ' on' : '') + '" onclick="LAB.crewSport(\'' + k + '\')">'
+          + esc(SPORTS[k].name) + (total[k] != null ? '<span>' + total[k] + '</span>' : '') + '</button>';
+      }).join('')
+    + '<div class="mk-rh dim">TODAY</div>'
+    + (open ? '<button type="button" class="mk-g all" onclick="LAB.crewOpen(null)">← All tiles</button>' : '')
+    + btn('sheet', 'Cheat Sheet', null, 'next ' + CS_HOURS + ' hours')
+    + (uniList.length ? '<div class="mk-rh dim">SIGNALS</div>'
+        + uniList.map(function(t){ return btn('u:' + t, t, uni[t].n, bkRecTxt(bkRecFor(have, t))); }).join('') : '')
+    + have.map(function(k){
+        return (own[k] || []).length ? '<div class="mk-rh dim">' + esc(SPORTS[k].name) + '</div>'
+          + own[k].map(function(t){ return btn('sp:' + k + '|' + t.title, t.title, t.n, bkRecTxt(bkRecFor([k], t.title))); }).join('') : '';
+      }).join('')
+    + '<div class="mk-rh dim">DEGENERATES</div>'
+    + DEG_TILES.map(function(d){ return btn('deg:' + d[0], d[1], null, ''); }).join('')
+    + '</aside>';
+  var right = '<aside class="mk-right" aria-label="Bet slip">' + bkSlip()
+    + '<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">READING A RECORD</div>'
+    + '<div class="mk-dim">The figure under each tile is how often its signals have come in, graded from the signal ledger: '
+    + 'every signal is logged when it fires and settled after the game. A tile shows a rate once ' + SIG_REC_MIN
+    + ' have settled; before that it says how many it has. A record is history, not a forecast.</div>'
+    + '<button type="button" class="mk-go" onclick="LAB.tab(\'results\')">See the full results</button></div></div>'
+    + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + main + '</div>' + right + '</div>';
+}
 function bkTabNow(key, g){
   var tabs = g ? bkTabsFor(key, g) : BK_SPORT[key].tabs, want = state.view.bkTab;
   if (tabs.some(function(t){ return t[0] === want; })) return want;
@@ -27914,7 +28000,7 @@ function render(){
   (function(){
     var f = state.view.focus;
     var wide = f ? !!(bkOn(f.sport) && state.view.bkMode !== 'research' && !state.view.nerd)
-                 : !!(bkHomeOn() && (state.view.tab || 'fixture') === 'fixture');
+                 : !!(bkHomeOn() && ['fixture', 'crew'].indexOf(state.view.tab || 'fixture') >= 0);
     if (document.body) document.body.classList.toggle('mk-wide', wide);
   })();
   var older = Object.keys(SPORTS).filter(function(k){ var r = state.sports[k].logsRest; return r && r.length; });
@@ -27938,7 +28024,7 @@ function render(){
   } else if (state.view.tab === 'results'){
     h += resultsPage();
   } else if (state.view.tab === 'crew'){
-    h += crewPage();
+    if (bkHomeOn()) h = tabsOnly + bkCrew(); else h += crewPage();
   } else if (state.view.tab === 'stats'){
     h += statsPage();
   } else if (state.view.tab === 'odds'){
@@ -29164,6 +29250,7 @@ window.LAB = {
   bkOpen: function(id){ state.view.bkOpen = state.view.bkOpen === id ? null : id; render(); },
   bkX: function(t){ state.view.bkX = t; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
+  bkCrewProbe: function(){ return bkCrew(); },
   bkHomeProbe: function(){ return { on:bkHomeOn(), sports:bkSports(), html:bkHome() }; },
   bkUnleg: function(i){ var l = (state.view.cmbLegs || []).slice(); l.splice(i, 1); state.view.cmbLegs = l; render(); },
   bkMode: function(m){ state.view.bkMode = m; render(); },
