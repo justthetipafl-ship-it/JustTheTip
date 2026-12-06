@@ -45,7 +45,7 @@
 </style></head>
 <body>
 <h1>Record a bet</h1>
-<div class="sub">Saves to <span class="mono">data/results.json</span> in the JustTheTip repo. The site reads that file for the results dashboard.</div>
+<div class="sub">Saves to <span class="mono">data/results.json</span> on the <span class="mono">data</span> branch of the JustTheTip repo. The site reads that file for the results dashboard.</div>
 
 <div id="msg"></div>
 
@@ -125,7 +125,8 @@
   <div class="note" style="margin-top:7px">
     Stored only in this browser (localStorage), never sent anywhere except github.com. Use a
     <b>fine-grained personal access token</b> limited to the JustTheTip repo with
-    <b>Contents: read and write</b> — nothing else. If the phone is lost, revoke it on GitHub and the
+    <b>Contents: read and write</b>, plus <b>Actions: read and write</b> if you want a save to publish
+    straight away (without it a save shows at the site's next refresh) — nothing else. If the phone is lost, revoke it on GitHub and the
     token is dead.
   </div>
   <div class="row" style="margin-top:10px">
@@ -137,7 +138,12 @@
 <script>
 (function(){
 'use strict';
-var REPO = 'justthetipafl-ship-it/JustTheTip', FILE = 'data/results.json', BRANCH = 'main';
+/* THE LEDGER LIVES ON THE `data` BRANCH. Generated data moved off main on 5 Dec 2026, and the
+   site is now assembled from main (code) plus data (every data file). This page kept writing to
+   main, where nothing reads it: the first save after the move created a fresh four-bet file there
+   and the site never saw it. Read and write the branch the site reads. */
+var REPO = 'justthetipafl-ship-it/JustTheTip', FILE = 'data/results.json', BRANCH = 'data';
+var DEPLOY = 'pages.yml';     // the "Deploy site" job: a save is not on the site until it has run
 // NBA was missing here while SPORT_ALIAS below already mapped it, so an NBA bet could be imported
 // from the spreadsheet but not typed in by hand.
 var SPORTS = ['AFL','NFL','EPL','MLB','NBL','NHL','NBA','Other'];
@@ -688,8 +694,17 @@ $('save').onclick = function(){
       branch: BRANCH, sha: sha || undefined }) })
       .then(function(put){
         if (!put.ok) throw new Error('Save failed: ' + put.status + ' ' + ((put.body && put.body.message) || ''));
-        msg('ok', 'Saved ' + batch.length + ' bet' + (batch.length === 1 ? '' : 's') + '. ' + all.length + ' on file.');
+        var said = 'Saved ' + batch.length + ' bet' + (batch.length === 1 ? '' : 's') + '. ' + all.length + ' on file.';
         batch = []; saveDraft(); drawBatch();
+        /* A commit to the data branch does not publish itself, so ask for a deploy. That needs
+           the token to have Actions: read and write. Without it the save still stands and the
+           site picks it up at its next refresh - say which happened, never just "Saved". */
+        return api('/actions/workflows/' + DEPLOY + '/dispatches', { method:'POST', body: JSON.stringify({ ref:'main' }) })
+          .then(function(d){
+            msg('ok', said + (d.ok ? ' The site is updating now; allow about two minutes.'
+              : ' It will show on the site at the next refresh (within two hours, usually much sooner). '
+                + 'To publish straight away, give this token Actions: read and write.'));
+          }, function(){ msg('ok', said + ' It will show on the site at the next refresh.'); });
       });
   }).catch(function(e){ msg('err', e.message); })
     .then(function(){ $('save').disabled = false; });
