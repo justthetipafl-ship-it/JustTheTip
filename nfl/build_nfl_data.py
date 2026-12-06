@@ -388,7 +388,27 @@ def build_snap_idx(sc):
         out[(_norm(g(r, nm, "")), int(g(r, se)), int(g(r, wk)))] = val
         if tm is not None:        # the same key with the team: the only thing that separates two
             out[(_norm(g(r, nm, "")), int(g(r, se)), int(g(r, wk)), _nfl_team(g(r, tm, "")))] = val
+        # THE SNAP FEED DROPS SUFFIXES. It writes "Brian Thomas" and "Luther Burden"; the stats
+        # feed writes "Brian Thomas Jr." and "Luther Burden III". Matched on the exact name, every
+        # Jr., Sr., II and III in the league read as 0% of snaps - 489 of 654 such player-games in
+        # 2026 - and a page that hides games a player did not play then hides his whole season.
+        # So each row is also filed under the suffix-free key, marked, and used only as a fallback.
+        pk = _pname(g(r, nm, ""))
+        if pk:
+            k3 = ("~", pk, int(g(r, se)), int(g(r, wk)))
+            out[k3] = val if k3 not in out or out[k3] == val else None      # two players, one key: no answer
+            if tm is not None:
+                out[("~", pk, int(g(r, se)), int(g(r, wk)), _nfl_team(g(r, tm, "")))] = val
     return out
+
+def snap_of(snap_idx, name, season, week, team=None):
+    """A player's snap share for one game: by exact name, else by the name without its suffix.
+    With a team, only that team's row counts (two players can share a name)."""
+    tail = (season, week) if team is None else (season, week, team)
+    v = snap_idx.get((_norm(name),) + tail)
+    if v is None:
+        v = snap_idx.get(("~", _pname(name)) + tail)
+    return v
 
 def build_played_idx(sc):
     """(pname, season, week) -> team, for every player who took a snap in a REG game.
@@ -916,8 +936,7 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
         row["totalTds"] = r1(row["rushTds"] + row["recTds"])
         row["anytimeTd"] = 1 if (row["rushTds"] + row["recTds"]) > 0 else 0
         # a shared name is looked up WITH the team, or one player gets the other's snaps
-        snap = (snap_idx.get((_norm(orig), season, week, team)) if shared
-                else snap_idx.get((_norm(orig), season, week)))
+        snap = snap_of(snap_idx, orig, season, week, team if shared else None)
         row["snapPct"] = snap if snap is not None else 0.0
         # tracking data is keyed by name alone; it belongs to the player who kept the plain name
         for k, v in ((ngs_idx.get((_norm(orig), season, week)) if name == orig else None) or {}).items():
@@ -1016,8 +1035,7 @@ def build_players_gamelogs(ps, snap_idx, game_idx, current, ros=None, ngs_idx=No
                         "MatchId": gi.get("matchId", f"{season}_{week:02d}_{team}"),
                         "Player": P["name"], "Team": team,
                         "Opp": gi.get("opp", ""), "home": gi.get("home", 0)})
-            sn = (snap_idx.get((_norm(P.get("orig", P["name"])), season, week, team)) if P["name"] in clash_orig
-                  else snap_idx.get((_norm(P["name"]), season, week)))
+            sn = snap_of(snap_idx, P.get("orig", P["name"]), season, week, team if P["name"] in clash_orig else None)
             row["snapPct"] = sn if sn is not None else 0.0
             row["zeroGame"] = 1                # traceable: this row was reconstructed, not reported
             gamelogs.append(row)
@@ -1845,6 +1863,12 @@ def selftest():
     assert sorted(r["Team"] for r in tg if r["Player"] == "Sam Twin (BUF)") == ["BUF"] * 2
     assert tid == {"00-WR": "Sam Twin", "00-LB": "Sam Twin (BUF)", "00-ONE": "Only One"}, tid
     print("  two players sharing a name stay two players - OK")
+    # the snap feed writes a name without its suffix; the stats feed keeps it
+    sx = pd.DataFrame([_twin("00-JR", "KC", "WR", 2025, 1, player_display_name="Al Junior Jr.", receptions=4, targets=6, receiving_yards=50)])
+    ssc = pd.DataFrame([{"player": "Al Junior", "team": "KC", "season": 2025, "week": 1, "offense_pct": 0.8, "defense_pct": 0.0}])
+    sp, sg, _, _ = build_players_gamelogs(sx, build_snap_idx(ssc), {}, 2025)
+    assert sg[0]["snapPct"] == 80.0 and sp[0]["snapPct"] == 80.0, (sg[0]["snapPct"], sp[0]["snapPct"])
+    print("  a Jr. finds his snaps under the suffix-free name - OK")
     print("SELFTEST PASSED - all schema + numeric assertions hold.")
 
 # ?? cli ?????????????????????????????????????????????????????????????????????
