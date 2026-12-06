@@ -5,8 +5,17 @@
 # and records which commit it was, so data-out can tell exactly what this job changed.
 set -euo pipefail
 REMOTE="${JTT_REMOTE:-origin}"
-if ! git fetch --no-tags --depth 1 "$REMOTE" data 2>/dev/null; then
-  echo "::error::the data branch could not be fetched - refusing to run a job against no data"
+# The branch is replaced many times an hour, and a fetch that lands in the middle of one, or on a
+# network blip, fails once and works a few seconds later. One failure used to fail the whole job
+# (the NHL build on 6 December 2026). Try a few times before deciding the branch is not there.
+ok=""
+for attempt in 1 2 3 4 5; do
+  if git fetch --no-tags --depth 1 "$REMOTE" data 2>"${RUNNER_TEMP:-/tmp}/jtt-data-in.err"; then ok=1; break; fi
+  echo "data in: fetch failed (attempt $attempt): $(tail -1 "${RUNNER_TEMP:-/tmp}/jtt-data-in.err" 2>/dev/null)"
+  sleep $((attempt * 4))
+done
+if [ -z "$ok" ]; then
+  echo "::error::the data branch could not be fetched after 5 attempts - refusing to run a job against no data"
   exit 1
 fi
 SHA=$(git rev-parse FETCH_HEAD)
