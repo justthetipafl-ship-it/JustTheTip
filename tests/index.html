@@ -22141,6 +22141,14 @@ function bkLeft(key, g){
     + (off.length ? '<div class="mk-rh dim">NOTHING SCHEDULED</div>' + off.join('') : '')
     + '</aside>';
 }
+/* Put the Check My Bet panel on its Single tab with this bet already answered. */
+function bkSingle(q){
+  var v = state.view;
+  v.cmbMode = 'single'; v.cmbQ = q; v.cmbSugOff = true; v.cmbResult = cmbResolve(q);
+  if (v.cmbResult && v.cmbResult.loading) setTimeout(function(){
+    if (state.view.cmbQ === q && (state.view.cmbMode || 'single') === 'single'){ state.view.cmbResult = cmbResolve(q); render(); }
+  }, 600);
+}
 function bkSlip(){
   var legs = state.view.cmbLegs || [];
   var total = 1, priced = legs.length > 0;
@@ -22153,10 +22161,14 @@ function bkSlip(){
           + '<span><em>' + (l.price > 1 ? (+l.price).toFixed(2) : '—') + '</em>'
           + '<button type="button" aria-label="Remove leg" onclick="LAB.bkUnleg(' + i + ')">×</button></span></div>';
       }).join('')
-      + '<div class="mk-tot"><span>Legs multiplied</span><b>' + (priced ? total.toFixed(2) : '—') + '</b></div>'
-      + '<button type="button" class="mk-go" onclick="LAB.cmbOpen()">Check it</button>'
-      + '<div class="mk-dim">Multiplied is not what a book pays on a same-game multi; legs in one game move together. '
-      + 'Check it works out how often these have landed together.</div>'
+      // one leg is a single bet and is checked as one; the multi check is for two or more
+      + (legs.length === 1
+        ? '<button type="button" class="mk-go" onclick="LAB.bkCheck()">Check this bet</button>'
+          + '<div class="mk-dim">Shows the history behind this one bet. Add another price and it becomes a multi.</div>'
+        : '<div class="mk-tot"><span>Legs multiplied</span><b>' + (priced ? total.toFixed(2) : '—') + '</b></div>'
+          + '<button type="button" class="mk-go" onclick="LAB.bkCheck()">Check this multi</button>'
+          + '<div class="mk-dim">Multiplied is not what a book pays on a same-game multi; legs in one game move together. '
+          + 'The check works out how often these have landed together.</div>')
       : '<div class="mk-dim">Open a game and tap any price to add it here. Nothing is placed: this slip only checks a bet against the record.</div>')
     + '</div></div>';
   return slip;
@@ -29685,6 +29697,7 @@ window.LAB = {
   bkX: function(t){ state.view.bkX = t; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
+  bkSlipProbe: function(){ return bkSlip(); },
   bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
   routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
   routeGo: function(hash){ ROUTE.pending = routeParse(hash); render(); },
@@ -29720,9 +29733,21 @@ window.LAB = {
     var m = (cmbMarkets(key) || []).filter(function(x){ return x[0] === mkt; })[0];
     if (!m){ LAB.player(key, name); return; }
     // on a desktop the slip is on the page, in the right-hand rail; on a phone it is the panel
+    var q = side === 'under' ? name + ' under ' + N + ' ' + m[1] : name + ' ' + N + '+ ' + m[1];
+    var first = !(state.view.cmbLegs || []).length;
+    var phone = !(window.matchMedia && window.matchMedia('(min-width:1100px)').matches);
     state.view.cmbMode = 'multi';
-    state.view.cmbOpen = !(window.matchMedia && window.matchMedia('(min-width:1100px)').matches);
-    LAB.cmbAddLeg(side === 'under' ? name + ' under ' + N + ' ' + m[1] : name + ' ' + N + '+ ' + m[1]);
+    state.view.cmbOpen = phone;
+    if (first){ state.view.bkLegQ = q; if (phone){ bkSingle(q); } }      // a first leg is a single bet
+    LAB.cmbAddLeg(q);
+  },
+  /* The slip's button: the single check for one leg, the multi check for more. */
+  bkCheck: function(){
+    var legs = state.view.cmbLegs || [];
+    if (legs.length === 1){
+      bkSingle(state.view.bkLegQ || (legs[0].p.name + ' ' + cmbLegLabel(legs[0])));
+      state.view.cmbOpen = true; render();
+    } else { state.view.cmbMode = 'multi'; LAB.cmbOpen(); }
   },
   bkForce: function(on){ BK_FORCE = on; render(); },
   bkProbe: function(key, g, mkt){ return { rows:bkRows(key, g, mkt), sig:bkSignals(key, g), html:bkView(key, g) }; },

@@ -53,7 +53,21 @@ function ok(what, cond, extra) {
     await t.wait(50);
     const legs = LAB.state.view.cmbLegs || [], leg = legs[legs.length - 1];
     ok('tapping the under adds an under leg on that line', legs.length === before + 1 && leg && String(leg.side) === 'under' && +leg.line === +r.ln.line && JSON.stringify(leg).indexOf(r.name) > 0, JSON.stringify(leg).slice(0, 160));
-    LAB.bkUnleg(legs.length - 1);
+    // one leg is a single bet: the slip offers the single check, and it opens already answered
+    if (legs.length === 1) {
+      const V = LAB.state.view;
+      LAB.cmbClose && LAB.cmbClose();
+      ok('with one leg the slip says "Check this bet", not multi', /Check this bet</.test(LAB.bkSlipProbe()) && !/Legs multiplied/.test(LAB.bkSlipProbe()));
+      LAB.bkCheck(); await t.wait(50);
+      ok('and it opens the Single check with that bet answered', V.cmbOpen && V.cmbMode === 'single' && V.cmbResult && V.cmbResult.leg && String(V.cmbResult.leg.side) === 'under' && +V.cmbResult.leg.line === +r.ln.line, V.cmbQ);
+      LAB.cmbClose();
+      LAB.bkLeg('nba', r.name, 'points', Math.ceil(r.ln.line)); await t.wait(50); LAB.cmbClose();
+      ok('a second leg makes it a multi', (V.cmbLegs || []).length === 2 && /Check this multi</.test(LAB.bkSlipProbe()) && /Legs multiplied/.test(LAB.bkSlipProbe()));
+      LAB.bkCheck(); await t.wait(50);
+      ok('and the button then opens the Multi check', V.cmbOpen && V.cmbMode === 'multi');
+      LAB.cmbClose(); LAB.bkUnleg(1);
+    }
+    LAB.bkUnleg((LAB.state.view.cmbLegs || []).length - 1);
   }
   ok('the book named is one that posts that price', mine.some(o => o.book === r.ln.over.book && +o.over === bestOver));
 
