@@ -611,6 +611,26 @@ def main():
         by_mkt[r['market']] = by_mkt.get(r['market'], 0) + 1
     if by_mkt:
         print('  by market: ' + ', '.join('%s %d' % kv for kv in sorted(by_mkt.items())))
+    # What the reference book actually sent, before any of it is interpreted: which market keys,
+    # how many prices under each, and one raw price. "0 two-way lines" on its own cannot tell a
+    # book that posted nothing from one whose rows this script does not know how to read.
+    raw = {}
+    for g in group_games(resp):
+        for bk in g.get('bookmakers', []):
+            if not is_ref_book(bk.get('name', '')):
+                continue
+            for mkt in bk.get('markets', []):
+                e = raw.setdefault(mkt.get('key', '?'), [0, None])
+                outs = mkt.get('outcomes', [])
+                e[0] += len(outs)
+                if e[1] is None and outs:
+                    e[1] = outs[0]
+    if raw:
+        print('  reference book sent: ' + ', '.join('%s %d' % (k, v[0]) for k, v in sorted(raw.items())))
+        for k, v in sorted(raw.items())[:6]:
+            print('    e.g. %s: %s' % (k, json.dumps(v[1])[:240]))
+    else:
+        print('  reference book sent nothing at all for this sport')
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
     with open(out_path, 'w') as fh:
         json.dump(data, fh, separators=(',', ':'))
