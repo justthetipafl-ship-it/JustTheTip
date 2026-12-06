@@ -2124,6 +2124,26 @@
     .mk-odds .od-selbar, .mk-odds .mt-chips, .mk-odds .mkt-chips, .mk-odds > .dayband,
     .mk-stats > .st-bar, .mk-stats > .st-bar + .st-seg{display:none;}
   }
+  /* the header search (staging) */
+  .hs{position:relative;margin-left:auto;display:none;flex:0 1 320px;min-width:0;}
+  body.mk-on .hs{display:block;} body.mk-on .hdr-guide{margin-left:10px;}
+  .hs input{width:100%;height:36px;background:var(--surface);border:1px solid var(--border);border-radius:8px;color:var(--text);
+    font:inherit;font-size:13px;padding:0 12px;outline:none;}
+  .hs input:focus{border-color:var(--accent);}
+  .hs-list{position:absolute;top:40px;left:0;right:0;background:var(--surface-2);border:1px solid var(--border-strong);border-radius:10px;
+    z-index:60;max-height:70vh;overflow-y:auto;box-shadow:0 12px 30px rgba(0,0,0,.5);}
+  .hs-item{display:flex;justify-content:space-between;gap:10px;width:100%;background:transparent;border:0;border-bottom:1px solid var(--border);
+    color:var(--text);font:inherit;font-size:13px;font-weight:700;padding:11px 12px;cursor:pointer;text-align:left;min-height:44px;align-items:center;}
+  .hs-item:last-child{border-bottom:0;} .hs-item:hover,.hs-item.on{background:var(--surface-3);}
+  .hs-item span{font-size:11px;font-weight:600;color:var(--text-3);white-space:nowrap;}
+  .hs-none{padding:12px;font-size:12px;color:var(--text-3);}
+  .mk-link{flex:none;margin-left:auto;background:transparent;border:1px solid var(--border);border-radius:999px;color:var(--text-3);
+    font:inherit;font-size:12px;font-weight:700;padding:10px 14px;cursor:pointer;white-space:nowrap;min-height:40px;}
+  @media (max-width:560px){ body.mk-on .hdr-status{display:none;} .hs{flex:1 1 auto;position:static;}
+    /* a phone header has room for a short box only, so the box takes the whole header while you type in it */
+    .hs:focus-within{position:absolute;left:10px;right:10px;top:8px;z-index:30;}
+    .hs:focus-within input{height:40px;background:var(--surface-2);}
+    .hs-list{top:44px;} .hs:not(:focus-within) .hs-list{display:none;} }
   .nbb{margin:0 0 4px;}
   .nbb-row{display:grid;grid-template-columns:minmax(0,1fr) 34px 42px 38px 40px 96px;gap:9px;
     align-items:center;padding:7px 4px;border-top:1px solid var(--border);cursor:pointer;
@@ -2651,6 +2671,9 @@
     <span class="brand-fallback"><i class="ti ti-circle-check-filled"></i></span>
     <span class="brand-text">Just The Tip</span><span class="lab-tag">Lab</span>
   </span>
+  <div class="hs" id="hs"><input type="search" id="hs-in" placeholder="Search a player or team" autocomplete="off"
+       aria-label="Search a player or team" oninput="LAB.hsType(this.value)" onfocus="LAB.hsType(this.value)"
+       onkeydown="LAB.hsKey(event)" onblur="setTimeout(function(){LAB.hsClose()},180)"><div id="hs-list"></div></div>
   <a class="hdr-guide" href="/guide.html">Guide</a>
   <button class="hdr-set" onclick="LAB.settings(true)" title="Settings" aria-label="Settings">
     <i class="ti ti-adjustments"></i></button>
@@ -22281,6 +22304,167 @@ function bkStats(){
   return '<div class="mk-shell"><aside class="mk-left" aria-label="Sport and view">' + left + '</aside>'
     + '<div class="mk-main mk-stats">' + statsPage() + '</div>' + bkRightPlain('') + '</div>';
 }
+/* ===== LINKS (staging) =========================================================================
+   Nothing on the site had an address: a game, a tile or a player could not be linked, bookmarked
+   or shared, and the browser's Back button left the site. Now the address bar always describes
+   what is on screen, and loading an address puts that on screen.
+
+     #/                      home            #/nba                    home, one sport
+     #/g/nba/SA-DAL-20261205/points          a game, on a market tab ("research" for the old page)
+          ?row=points|ou|Victor Wembanyama&x=shoots     with a player's row open on a tab
+     #/crew/nba/u:Streakers  a Degen tile    #/odds/nba/points   #/stats/nba/teams
+     #/results   #/tips      ?player=nba:Victor Wembanyama   the player page, over anything
+
+   Going somewhere (a tab, a game, a tile, a player page) adds a step to the browser's history,
+   so Back returns from it. Looking around where you are (a market tab, an open row) replaces the
+   current step, so Back does not have to be pressed once per tab you looked at.
+
+   A hash, not a path: GitHub Pages serves one file, and a path it does not know is a 404. */
+var ROUTE = { on:false, busy:false, pending:null, last:null, lastId:null };
+function routeGameSlug(key, g){
+  var ms = gameStart(g).ms;
+  return abbrOf(key, g.away) + '-' + abbrOf(key, g.home) + (ms != null ? '-' + new Date(ms).toISOString().slice(0, 10).replace(/-/g, '') : '');
+}
+function routeNow(){
+  var v = state.view, f = v.focus, path, id, q = [];
+  var enc = function(x){ return encodeURIComponent(String(x)).replace(/%3A/g, ':').replace(/%7C/g, '|').replace(/%20/g, '+'); };
+  if (f){
+    id = '#/g/' + f.sport + '/' + enc(routeGameSlug(f.sport, f.g));
+    var mk = bkOn(f.sport) && v.bkMode !== 'research';
+    path = id + '/' + (mk ? (state.sports[f.sport].t3 === 'ready' ? bkTabNow(f.sport, f.g) : (v.bkTab || '')) : 'research');
+    if (mk && v.bkOpen){ q.push('row=' + enc(v.bkOpen)); if (v.bkX && v.bkX !== 'form') q.push('x=' + enc(v.bkX)); }
+  } else {
+    var t = v.tab || 'fixture';
+    if (t === 'crew') path = '#/crew/' + (v.crewSport || 'all') + (v.crewTile ? '/' + enc(v.crewTile) : '');
+    else if (t === 'odds') path = '#/odds' + (v.bkOddsSport ? '/' + v.bkOddsSport + (v.mkt[v.bkOddsSport] ? '/' + enc(v.mkt[v.bkOddsSport]) : '') : '');
+    else if (t === 'stats') path = '#/stats' + (v.stSport ? '/' + v.stSport + '/' + (v.stMode || 'scanner') : '');
+    else if (t === 'results' || t === 'tips') path = '#/' + t;
+    else path = '#/' + (v.bkSport || '');
+    id = t === 'odds' ? '#/odds' : t === 'stats' ? '#/stats' : path;
+  }
+  if (v.player){ q.push('player=' + enc(v.player.sport + ':' + v.player.name)); id += '?player'; }
+  return { url:path.replace(/\/$/, path === '#/' ? '/' : '') + (q.length ? '?' + q.join('&') : ''), id:id };
+}
+function routeParse(hash){
+  var h = String(hash || '').replace(/^#\/?/, ''), qi = h.indexOf('?'), q = {};
+  var dec = function(x){ try { return decodeURIComponent(String(x).replace(/\+/g, ' ')); } catch(e){ return String(x); } };
+  if (qi >= 0){
+    h.slice(qi + 1).split('&').forEach(function(kv){ var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = dec(kv.slice(i + 1)); });
+    h = h.slice(0, qi);
+  }
+  return { seg:h.split('/').filter(function(x){ return x !== ''; }).map(dec), q:q };
+}
+/* Put a parsed address on screen. Returns false when it has to wait for a sport's fixture. */
+function routeApply(r){
+  var v = state.view, a = r.seg[0] || '', k = r.seg[1];
+  var home = function(sport){ v.focus = null; v.tab = 'fixture'; v.bkSport = sport && SPORTS[sport] ? sport : null; };
+  if (a === 'g'){
+    if (!SPORTS[k]) home(null);
+    else {
+      var S = state.sports[k];
+      if (S.status !== 'ready') return false;
+      var fx = asArray(S.data.fixture) || [], want = String(r.seg[2] || ''), at = -1, loose = -1;
+      var teams = want.split('-').slice(0, 2).join('-');
+      fx.forEach(function(g, i){
+        if (at >= 0) return;
+        var sl = routeGameSlug(k, g);
+        if (sl === want) at = i;
+        else if (loose < 0 && sl.split('-').slice(0, 2).join('-') === teams && !gameDone(k, g, gameStart(g).ms)) loose = i;
+      });
+      if (at < 0) at = loose;                      // the same two teams' next meeting, if that date has gone
+      if (at < 0) home(k);
+      else {
+        var tab = r.seg[3] || '';
+        v.bkMode = tab === 'research' ? 'research' : 'markets';
+        if (tab && tab !== 'research') v.bkTab = tab;
+        v.bkOpen = r.q.row || null; v.bkX = r.q.x || 'form';
+        v.tab = 'fixture';
+        LAB.focus(k, at);
+      }
+    }
+  } else if (a === 'crew'){ v.focus = null; v.tab = 'crew'; v.crewSport = SPORTS[k] ? k : 'all'; v.crewTile = r.seg[2] || null; }
+  else if (a === 'odds'){ v.focus = null; v.tab = 'odds'; if (SPORTS[k]){ v.bkOddsSport = k; if (r.seg[2]) v.mkt[k] = r.seg[2]; } }
+  else if (a === 'stats'){ v.focus = null; v.tab = 'stats'; if (SPORTS[k]){ v.stSport = k; ensureSport(k); } if (r.seg[2]) v.stMode = r.seg[2]; }
+  else if (a === 'results' || a === 'tips'){ v.focus = null; v.tab = a; }
+  else home(a);
+  var pl = r.q.player ? String(r.q.player) : '', ci = pl.indexOf(':');
+  if (ci > 0 && SPORTS[pl.slice(0, ci)]){ v.player = { sport:pl.slice(0, ci), name:pl.slice(ci + 1) }; ensureSport(v.player.sport); }
+  else v.player = null;
+  return true;
+}
+/* Called at the top of every render. */
+function routeTick(){
+  if (!bkHomeOn()) return;
+  if (!ROUTE.on){
+    ROUTE.on = true;
+    if (document.body) document.body.classList.add('mk-on');
+    var h0 = String(location.hash || '');
+    if (h0.length > 2) ROUTE.pending = routeParse(h0);            // arrived on a link
+    window.addEventListener('popstate', routeFromBar);
+    window.addEventListener('hashchange', routeFromBar);
+  }
+  if (ROUTE.pending && !ROUTE.busy){
+    ROUTE.busy = true;
+    var done = false;
+    try { done = routeApply(ROUTE.pending); } catch(e){ done = true; }
+    ROUTE.busy = false;
+    if (done){ ROUTE.pending = null; var n0 = routeNow(); ROUTE.last = n0.url; ROUTE.lastId = n0.id;
+      try { history.replaceState(null, '', n0.url); } catch(e){} }
+    return;
+  }
+  if (ROUTE.busy || ROUTE.pending) return;
+  var n = routeNow();
+  if (n.url === ROUTE.last) return;
+  try {
+    if (ROUTE.last == null || n.id === ROUTE.lastId) history.replaceState(null, '', n.url);
+    else history.pushState(null, '', n.url);
+  } catch(e){}
+  ROUTE.last = n.url; ROUTE.lastId = n.id;
+}
+function routeFromBar(){
+  var h = String(location.hash || '#/');
+  if (h === ROUTE.last) return;                    // our own write coming back as an event
+  ROUTE.pending = routeParse(h);
+  render();
+}
+
+/* ===== HEADER SEARCH (staging) ================================================================
+   One box for any player or team in any sport with games coming up. It lives in the header,
+   outside the part of the page that is redrawn, so typing never loses its place. Picking a
+   player opens his page; picking a team opens the team's. */
+var HS = { q:'', hits:[], at:0 };
+function hsHits(q){
+  var n = String(q || '').toLowerCase().replace(/[^a-z0-9 ]/g, '').trim();
+  if (n.length < 2) return [];
+  var P = [], T = [];
+  bkSports().live.forEach(function(x){
+    var k = x.k, S = state.sports[k];
+    if (!S.t2){ loadTier2(k); return; }
+    (asArray(S.data.players) || []).forEach(function(p){
+      if (!p || !p.name) return;
+      var nm = String(p.name).toLowerCase().replace(/[^a-z0-9 ]/g, ''), i = nm.indexOf(n);
+      if (i < 0) return;
+      P.push({ kind:'p', k:k, name:p.name, sub:SPORTS[k].name + (p.team ? ' · ' + abbrOf(k, p.team) : ''),
+               rank:(i === 0 ? 0 : nm.charAt(i - 1) === ' ' ? 1 : 2) });
+    });
+    (asArray(S.data.teams) || []).forEach(function(t){
+      var id = t && (t.team || t.abbr || t.name); if (!id) return;
+      var full = String(teamName(k, id) || id).toLowerCase();
+      if (full.indexOf(n) < 0 && String(id).toLowerCase() !== n) return;
+      T.push({ kind:'t', k:k, name:id, label:teamName(k, id) || id, sub:SPORTS[k].name + ' · team', rank:0 });
+    });
+  });
+  P.sort(function(a, b){ return (a.rank - b.rank) || (a.name < b.name ? -1 : 1); });
+  return T.slice(0, 3).concat(P.slice(0, 9));
+}
+function hsDraw(){
+  var el = document.getElementById('hs-list'); if (!el) return;
+  if (String(HS.q).trim().length < 2){ el.innerHTML = ''; return; }
+  el.innerHTML = '<div class="hs-list" role="listbox">' + (HS.hits.length ? HS.hits.map(function(h, i){
+      return '<button type="button" role="option" class="hs-item' + (i === HS.at ? ' on' : '') + '" onmousedown="event.preventDefault();LAB.hsPick(' + i + ')">'
+        + esc(h.label || h.name) + '<span>' + esc(h.sub) + '</span></button>';
+    }).join('') : '<div class="hs-none">Nobody by that name in the sports with games coming up.</div>') + '</div>';
+}
 function bkTabNow(key, g){
   var tabs = g ? bkTabsFor(key, g) : BK_SPORT[key].tabs, want = state.view.bkTab;
   if (tabs.some(function(t){ return t[0] === want; })) return want;
@@ -22301,7 +22485,8 @@ function bkTabBar(key, g){
   return '<nav class="mk-tabs" aria-label="Markets">' + bkTabsFor(key, g).map(function(t){
     return '<button type="button" class="mk-tab' + (t[0] === 'degen' ? ' dg' : '') + (tab === t[0] ? ' on' : '') + '" '
       + 'onclick="LAB.bkTab(\'' + t[0] + '\')">' + t[1] + (t[0] === 'degen' && sig.n ? ' · ' + sig.n : '') + '</button>';
-  }).join('') + '</nav>';
+  }).join('')
+    + '<button type="button" class="mk-link" onclick="LAB.copyLink(this)" title="Copy a link to this page">Copy link</button></nav>';
 }
 function bkView(key, g){
   var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
@@ -28094,6 +28279,7 @@ function matchRadar(key, g){
 var TABS = [['fixture','ti-calendar','Fixture'],['crew','ti-flame','Degen Crew'],['odds','ti-coin','Odds'],['stats','ti-chart-bar','Stats'],['tips','ti-antenna-bars-5','Live Tips'],['results','ti-trophy','Results']];
 
 function render(){
+  routeTick();
   var loading = Object.keys(SPORTS).filter(function(k){ return state.sports[k].status==='loading'; });
   (function(){
     var f = state.view.focus;
@@ -29349,6 +29535,29 @@ window.LAB = {
   bkX: function(t){ state.view.bkX = t; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
+  routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
+  routeGo: function(hash){ ROUTE.pending = routeParse(hash); render(); },
+  copyLink: function(el){
+    var url = location.href;
+    var done = function(){ if (el){ var was = el.textContent; el.textContent = 'Link copied'; setTimeout(function(){ el.textContent = was; }, 1600); } };
+    try { navigator.clipboard.writeText(url).then(done, done); } catch(e){ done(); }
+  },
+  hsType: function(q){ HS.q = q; HS.hits = hsHits(q); HS.at = 0; hsDraw(); },
+  hsClose: function(){ var el = document.getElementById('hs-list'); if (el) el.innerHTML = ''; },
+  hsKey: function(ev){
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){ ev.preventDefault();
+      HS.at = Math.max(0, Math.min(HS.hits.length - 1, HS.at + (ev.key === 'ArrowDown' ? 1 : -1))); hsDraw(); }
+    else if (ev.key === 'Enter'){ ev.preventDefault(); if (HS.hits.length) LAB.hsPick(HS.at); }
+    else if (ev.key === 'Escape'){ LAB.hsClose(); }
+  },
+  hsPick: function(i){
+    var h = HS.hits[i]; if (!h) return;
+    var inp = document.getElementById('hs-in'); if (inp){ inp.value = ''; inp.blur(); }
+    HS.q = ''; LAB.hsClose();
+    ensureSport(h.k);
+    if (h.kind === 't') LAB.teamView(h.k, h.name); else LAB.player(h.k, h.name);
+  },
+  hsProbe: function(q){ return hsHits(q); },
   bkOddsSport: function(k){ state.view.bkOddsSport = k; render(); },
   bkHomeProbe: function(){ return { on:bkHomeOn(), sports:bkSports(), html:bkHome() }; },
   bkUnleg: function(i){ var l = (state.view.cmbLegs || []).slice(); l.splice(i, 1); state.view.cmbLegs = l; render(); },
