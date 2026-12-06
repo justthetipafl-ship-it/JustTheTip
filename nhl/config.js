@@ -51,7 +51,8 @@ window.SPORT_CONFIG = {
 
   liveWorker: 'https://jtt-live.justthetipafl.workers.dev/nhl',
   viewDefaults: { sortKey:"points", statsStat:"points", teamsSort:"goalsFor" },
-  dataFiles: {},
+  // shot attempts per skater-game, from the league's play-by-play (nhl/build_nhl_attempts.py)
+  dataFiles: { attempts:'data/attempts.json' },
 
   crew: [
     { k:"multi",   n:"Multi Builder",  i:"ti-stack-2",        d:"Stacked legs",      odds:true },
