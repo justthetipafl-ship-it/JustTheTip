@@ -3953,6 +3953,19 @@ function oddsForP(key, name, market){
   rows.forEach(function(r){ if (r.over != null && (!best || r.over > best.over)) best = r; });
   return best;
 }
+/* HOW OLD IS THE INJURY LIST (7 Dec 2026, staging). The line-up panel said "tonight's injury list
+   applied" on trust; the list was refreshed twice a day and could be eight hours old at tip-off.
+   A half-hourly job now refetches it when a game is close and stamps it (injury_meta.json).
+   This turns the stamp into words - "injury list checked 25 min ago" - and says so plainly when
+   it is more than three hours old with the game inside six. No stamp, no claim about its age. */
+function injAgeFacts(key, g, now){
+  var m = (state.sports[key].data || {}).injuryMeta, v = m && m.updated ? String(m.updated) : '';
+  var t = v ? Date.parse(/[Zz]|[+\-]\d\d:?\d\d$/.test(v) ? v : v + 'Z') : NaN;
+  if (isNaN(t)) return { text:'latest injury list applied', old:false, known:false };
+  var age = (now - t) / 3600000, st = g ? gameStart(g).ms : null, toGame = st != null ? (st - now) / 3600000 : null;
+  var old = age > 3 && toGame != null && toGame > -1 && toGame <= 6;
+  return { text:'injury list checked ' + bkAgo(t, now) + (old ? ', so late changes may be missing' : ''), old:old, known:true };
+}
 /* Injury status, one vocabulary for every feed:
      NFL     Status      Out / Doubtful -> out; Questionable -> doubt
      AFL     Returning   "Season", "3 weeks", "TBC" -> out; "Test" (fitness test) -> doubt
@@ -4803,12 +4816,16 @@ function buildLineup(key, team, g){
     var hg = hl.filter(function(r){ return String(r.Date || r.date || '').slice(0, 10) === hd; })
       .sort(function(a,b){ return (+b.toiMin||0) - (+a.toiMin||0); });
     var toi = function(r){ var m = +r.toiMin || 0; return Math.floor(m)+':'+String(Math.round((m % 1)*60)).padStart(2,'0'); };
-    var row = function(r){ return { name:r.Player, tag:r.pos || '', flag:{ label:toi(r), out:false } }; };
+    // He dressed last game; if the injury report has him out or in doubt since, say so on his row.
+    var row = function(r){
+      var st = injStatus(key, r.Player, team);
+      return { name:r.Player, tag:r.pos || '', flag:{ label:(st ? (st.raw || (st.st === 'out' ? 'Out' : 'In doubt')) + ' \u00b7 ' : '') + toi(r), out:!!(st && st.st === 'out') } };
+    };
     var gk = hg.filter(function(r){ return r.pos === 'G'; }).slice(0, 1);
     var fw = hg.filter(function(r){ return r.pos === 'C' || r.pos === 'L' || r.pos === 'R'; }).slice(0, 12);
     var df = hg.filter(function(r){ return r.pos === 'D'; }).slice(0, 6);
     out.status = 'Derived'; out.statusCls = 'soft';
-    out.sub = 'Dressed roster from the last game \u00b7 ' + hd + ' \u00b7 by ice time \u00b7 no lineup feed';
+    out.sub = 'Dressed roster from the last game \u00b7 ' + hd + ' \u00b7 by ice time \u00b7 ' + injAgeFacts(key, g, Date.now()).text + ' \u00b7 no lineup feed';
     if (gk.length) out.groups.push({ name:'Goalie', players: gk.map(row) });
     if (fw.length) out.groups.push({ name:'Forwards', players: fw.map(row) });
     if (df.length) out.groups.push({ name:'Defence', players: df.map(row) });
@@ -4849,7 +4866,7 @@ function buildLineup(key, team, g){
     };
     var promoted = nfive.filter(function(r){ return (+r.starterPct || 0) < 0.5; }).length;
     out.status = 'Projected'; out.statusCls = 'soft';
-    out.sub = 'Who has started this season, with tonight’s injury list applied'
+    out.sub = 'Who has started this season \u00b7 ' + injAgeFacts(key, g, Date.now()).text
       + (promoted ? ' · ' + promoted + ' not a regular starter' : '') + ' · not a confirmed five';
     out.groups.push({ name:'Projected five', players:nfive.map(function(r){
       return { name:r.player, tag:r.position || '', flag:lab(r) }; }) });
@@ -30416,6 +30433,7 @@ window.LAB = {
   bkSlipProbe: function(){ return bkSlip(); },
   bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
+  injAgeProbe: function(key, g, now){ return injAgeFacts(key, g, now); },
   bkIceProbe: function(key, name, mkt){ return bkIceFacts(key, name, mkt); },
   bkAttemptProbe: function(key, x){ return bkAttempt(key, x); },
   /* Copy a section to the clipboard as tab-separated text. Says what happened, either way. */
