@@ -56,6 +56,23 @@ function ok(what, cond, extra) {
   const nf = n.LAB.bkFreshProbe('nfl', null, clockNow()).facts;
   ok('NFL names its season by a single year', nf.parts.some(p => p === n.S.data.meta.currentSeason + ' season'), nf.parts.join(' · '));
 
+  // 6 Dec 2026: the odds subscription lapsed. Game pages warned; the home page, the Crew and the
+  // Odds table showed day-old prices as if they were fresh.
+  let st = LAB.bkStaleProbe(['nba'], priced + 0.5 * H);
+  ok('6 Dec: fresh prices raise no site-wide warning', st.stale.length === 0 && st.text === '');
+  st = LAB.bkStaleProbe(['nba'], priced + 5.9 * H);
+  ok('6 Dec: 5.9 hours old is still quiet', st.stale.length === 0);
+  st = LAB.bkStaleProbe(['nba'], priced + 7 * H);
+  ok('6 Dec: 7 hours old with games inside a day is said, with the sport and the age',
+     st.stale.length === 1 && st.stale[0].hours === 7 && /^Prices for NBA were last checked 7 hours ago and may have moved\./.test(st.text), st.text);
+  ok('6 Dec: and it does not tell anyone what to do with a bet', !/\b(back|fade|avoid|don.t bet)\b/i.test(st.text));
+  st = LAB.bkStaleProbe(['nba'], priced + 30 * 24 * H);
+  ok('6 Dec: old prices with no game inside a day are not a warning', st.stale.length === 0);
+  st = LAB.bkStaleProbe(['nba', 'mlb', 'nope'], priced + 7 * H);
+  ok('6 Dec: a sport that has not loaded, or does not exist, is skipped', st.stale.length === 1 && st.stale[0].k === 'nba');
+  LAB.focus(null); LAB.tab('fixture');
+  ok('6 Dec: nothing is shown on the home page while prices are fresh', !/were last checked/.test(t.app().innerHTML));
+
   console.log(pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

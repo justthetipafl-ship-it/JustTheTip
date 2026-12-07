@@ -22860,6 +22860,37 @@ function bkFresh(key, g){
   return '<div class="mk-fresh' + (f.warn.length ? ' warn' : '') + '" role="status">' + esc(f.parts.join(' · '))
     + (f.warn.length ? '<b>Check before relying on this: ' + esc(f.warn.join('; ')) + '.</b>' : '') + '</div>';
 }
+/* STALE PRICES, SAID ON EVERY PAGE THAT SHOWS A PRICE (7 Dec 2026).
+   The odds subscription lapsed on 6 Dec and the feed stopped. A game page said so - bkFresh, above -
+   but the home page, the Degen Crew and the Odds table went on showing 20-hour-old prices beside
+   that night's games with nothing to tell them from fresh ones, and every Crew tile is drawn from
+   those prices. This is the same rule as the game page (older than 6 hours with a game inside a
+   day), asked once per sport and said in one line at the top.
+   { stale:[{k, hours}], text } - facts apart from markup so a test can read them.                */
+function bkStaleFacts(keys, now){
+  var out = [];
+  (keys || []).forEach(function(k){
+    var S = state.sports[k]; if (!S || S.status !== 'ready') return;
+    var od = S.data.oddsAll || S.data.odds || {}; if (!od.updated) return;
+    var v = String(od.updated), ou = Date.parse(/[Zz]|[+\-]\d\d:?\d\d$/.test(v) ? v : v + 'Z');
+    if (isNaN(ou)) return;
+    var age = (now - ou) / 3600000; if (age <= 6) return;
+    var games = []; try { games = crewGames(k) || []; } catch(e){}
+    var soon = games.some(function(x){ var t = (x.ms - now) / 3600000; return t > -4 && t <= 24; });
+    if (soon) out.push({ k:k, hours:Math.round(age) });
+  });
+  if (!out.length) return { stale:[], text:'' };
+  var names = out.map(function(x){ return SPORTS[x.k].name; });
+  var list = names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names[0];
+  var lo = Math.min.apply(null, out.map(function(x){ return x.hours; })), hi = Math.max.apply(null, out.map(function(x){ return x.hours; }));
+  var age = lo === hi ? lo + ' hours' : lo + ' to ' + hi + ' hours';
+  return { stale:out, text:'Prices for ' + list + ' were last checked ' + age + ' ago and may have moved. '
+    + 'Anything below that depends on a price is as of then; check the book before relying on it.' };
+}
+function bkStale(keys){
+  var f = bkStaleFacts(keys, Date.now());
+  return f.text ? '<div class="mk-fresh warn" role="status"><b style="margin:0">' + esc(f.text) + '</b></div>' : '';
+}
 function bkShell(key, g, head, ready){
   return '<div class="mk-shell">' + bkLeft(key, g)
     + '<div class="mk-main">' + head + bkFresh(key, g) + (ready ? bkView(key, g) : '') + '</div>'
@@ -22969,7 +23000,8 @@ function bkHome(){
     + '<div class="mk-dim">Every signal across today’s games, by tile, with each tile’s graded record.</div>'
     + '<button type="button" class="mk-go" onclick="LAB.tab(\'crew\')">Open the Degen Crew</button></div></div>'
     + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
-  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + watch + secs + '</div>' + right + '</div>';
+  var stale = bkStale(sp.live.filter(function(x){ return !only || x.k === only; }).map(function(x){ return x.k; }));
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + stale + watch + secs + '</div>' + right + '</div>';
 }
 /* The tab in view. The choice is remembered across games, so a tab one sport has and another
    does not (Points, on an NFL game) falls back to that sport's first market. */
@@ -23048,7 +23080,7 @@ function bkCrew(){
     + ' have settled; before that it says how many it has. A record is history, not a forecast.</div>'
     + '<button type="button" class="mk-go" onclick="LAB.tab(\'results\')">See the full results</button></div></div>'
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
-  return '<div class="mk-shell">' + left + '<div class="mk-main">' + main + '</div>' + right + '</div>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + bkStale(show) + main + '</div>' + right + '</div>';
 }
 /* ===== RESULTS, LIVE TIPS, ODDS AND STATS IN THE SAME SHELL (staging) ==========================
    Each of these pages keeps its own content. What moves is its main filter: on a desktop it
@@ -23133,7 +23165,7 @@ function bkOdds(){
     + '<div class="mk-main mk-odds"><div class="mk-chips">' + on.map(function(k){
         return '<button type="button" class="mk-tab' + (k === key ? ' on' : '') + '" onclick="LAB.bkOddsSport(\'' + k + '\')">'
           + esc(SPORTS[k].name) + '</button>'; }).join('') + '</div>'
-    + oddsPage(key) + '</div>' + right + '</div>';
+    + bkStale([key]) + oddsPage(key) + '</div>' + right + '</div>';
 }
 function bkStats(){
   var v = state.view, keys = Object.keys(SPORTS).filter(function(k){ return v.active[k]; });
@@ -30410,6 +30442,7 @@ window.LAB = {
   bkWatchReset: function(){ BK_WATCH = null; },
   bkMovesProbe: function(key, g){ return { ok:bkOpenOk(key), moves:bkMoves(key, g), html:bkMovesSection(key, g) }; },
   bkOpenLineProbe: function(key, name, mkt){ return bkOpenLine(key, name, mkt); },
+  bkStaleProbe: function(keys, now){ return bkStaleFacts(keys, now); },
   bkFreshProbe: function(key, g, now, health){ return { facts:bkFreshFacts(key, g, now, health), html:bkFresh(key, g) }; },
   bkEvProbe: function(key, name, mkt, line, side, price){ return { who:oddsPlayer(key, name), fair:bkFair(key, name, mkt, line), ex:bkExch(key, name, mkt, line), ev:bkEv(key, name, mkt, line, side, price) }; },
   routeProbe: function(){ return { now:routeNow(), last:ROUTE.last, pending:!!ROUTE.pending }; },
