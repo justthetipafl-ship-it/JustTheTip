@@ -1,0 +1,52 @@
+name: Injury reports (pre-game)
+# ESPN's injury report for NBA and NHL, every half hour, fetched only when a game is close.
+#
+# WHY: nobody publishes a starting five this site can read before a game - ESPN's game feed was
+# checked 21 minutes before an NBA tip on 7 Dec 2026 and carried none - so the injury report is
+# the late team news there is. It used to be refreshed only inside the big sport builds (NBA at
+# 12:00 and 21:00 UTC, NHL once a day), which left "tonight's injury list" up to eight hours old
+# at tip-off. This is one small request per sport and takes seconds.
+#
+# The clock presses this every other tick. The cron below is only a fallback for when the clock
+# is not running; GitHub's own schedule is too unreliable to be the main trigger.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23,53 * * * *"
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: injuries
+  cancel-in-progress: false
+
+jobs:
+  injuries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Selftest
+        run: python3 scripts/fetch_injuries.py --selftest
+      # A failed fetch keeps the previous file; one sport failing never stops the other.
+      - name: NBA
+        continue-on-error: true
+        run: python3 scripts/fetch_injuries.py NBA nba --near 8
+      - name: NHL
+        continue-on-error: true
+        run: python3 scripts/fetch_injuries.py NHL nhl --near 8
+      - name: Publish data
+        uses: ./.github/actions/data-out
+        with:
+          message: "Injury reports"
+          paths: >-
+            nba/data/injury.json
+            nba/data/injury_meta.json
+            nhl/data/injury.json
+            nhl/data/injury_meta.json
