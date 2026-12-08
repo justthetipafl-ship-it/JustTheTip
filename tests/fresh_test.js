@@ -36,9 +36,17 @@ function ok(what, cond, extra) {
   const late = LAB.bkFreshProbe('nba', far, built + 40 * H).facts;
   ok('stats not rebuilt for 40 hours: amber', late.warn.some(w => w === 'stats have not been rebuilt for 40 hours'), late.warn.join('; '));
 
-  f = at(0.2, { problems: [{ where: 'NBA', what: 'no game logs for the current season (2028)' }, { where: 'NFL', what: 'odds are 40 hours old' }, { where: 'Jobs', what: 'x' }] });
+  const probs = [{ where: 'NBA', what: 'no game logs for the current season (2028)' }, { where: 'NFL', what: 'odds are 40 hours old' }, { where: 'Jobs', what: 'x' }];
+  const looked = Math.max(priced, built) + 0.5 * H, iso = ms => new Date(ms).toISOString();
+  const withHealth = (nowMs, checkedMs) => LAB.bkFreshProbe('nba', far, nowMs, { checked: iso(checkedMs), problems: probs }).facts;
+  f = withHealth(looked + 0.2 * H, looked);
   ok('a problem the health job found for this sport is shown', f.warn.filter(w => /no game logs for the current season/.test(w)).length === 1, f.warn.join('; '));
   ok('another sport\'s problem is not', !f.warn.some(w => /40 hours/.test(w)));
+  // 8 Dec 2026: the feed came back and the page said "checked 2 min ago" and "37 hours old" at once
+  ok('8 Dec: a health finding from before the prices were refreshed is not repeated',
+     !withHealth(looked + 0.2 * H, priced - 9 * H).warn.some(w => /no game logs/.test(w)));
+  ok('8 Dec: nor one from a check more than six hours ago', !withHealth(looked + 7 * H, looked).warn.some(w => /no game logs/.test(w)));
+  ok('8 Dec: nor a file with no time on it', !LAB.bkFreshProbe('nba', far, looked + 0.2 * H, { problems: probs }).facts.warn.some(w => /no game logs/.test(w)));
 
   // the 1 December incident: the tool rebuilt on last season
   const was = meta.currentSeason; meta.currentSeason = String(+was - 1);
