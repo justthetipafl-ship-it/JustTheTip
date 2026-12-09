@@ -71,13 +71,18 @@ function ok(what, cond, extra) {
   st = LAB.bkStaleProbe(['nba'], priced + 5.9 * H);
   ok('6 Dec: 5.9 hours old is still quiet', st.stale.length === 0);
   st = LAB.bkStaleProbe(['nba'], priced + 7 * H);
-  ok('6 Dec: 7 hours old with games inside a day is said, with the sport and the age',
+  // on live data NBA can have a blank night (9 Dec 2026): then there is nothing to warn about, and
+  // the rule is checked the other way round
+  const fx = Array.isArray(t.S.data.fixture) ? t.S.data.fixture : [];
+  const gameNear = fx.some(g => { const d = (Date.parse(g.utc) - (priced + 7 * H)) / H; return d > -4 && d <= 24; });
+  if (gameNear) ok('6 Dec: 7 hours old with games inside a day is said, with the sport and the age',
      st.stale.length === 1 && st.stale[0].hours === 7 && /^Prices for NBA were last checked 7 hours ago and may have moved\./.test(st.text), st.text);
+  else ok('6 Dec: 7 hours old with no NBA game inside a day is not a warning', st.stale.length === 0, st.text);
   ok('6 Dec: and it does not tell anyone what to do with a bet', !/\b(back|fade|avoid|don.t bet)\b/i.test(st.text));
   st = LAB.bkStaleProbe(['nba'], priced + 30 * 24 * H);
   ok('6 Dec: old prices with no game inside a day are not a warning', st.stale.length === 0);
   st = LAB.bkStaleProbe(['nba', 'mlb', 'nope'], priced + 7 * H);
-  ok('6 Dec: a sport that has not loaded, or does not exist, is skipped', st.stale.length === 1 && st.stale[0].k === 'nba');
+  ok('6 Dec: a sport that has not loaded, or does not exist, is skipped', st.stale.length === (gameNear ? 1 : 0) && st.stale.every(x => x.k === 'nba'));
   LAB.focus(null); LAB.tab('fixture');
   ok('6 Dec: nothing is shown on the home page while prices are fresh', !/were last checked/.test(t.app().innerHTML));
 

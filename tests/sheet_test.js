@@ -32,6 +32,13 @@ const { boot, ok, done, now: clockNow } = require('./harness');
   const crewG = LAB.state.sports.nba && typeof LAB.csGamesProbe === 'function';
   ok('the crew window and the sheet window are different lists', crewG);
   const sheetGames = LAB.csGamesProbe('nba') || [];
+  /* A blank NBA night (9 Dec 2026) leaves the 24-hour sheet empty on live data. Everything below
+     describes a sheet with games on it, so there is nothing to check - say so and stop, rather
+     than fail and then crash. The frozen snapshot always has games, so the suite still tests it. */
+  if (!sheetGames.length && !require('./harness').FROZEN) {
+    console.log('  skip - no NBA game inside 24 hours on live data; the sheet is empty by design');
+    return done();
+  }
   ok('the sheet has games in its window (' + sheetGames.length + ')', sheetGames.length > 0);
   const now = clockNow();   // the page's clock: real with live data, the snapshot's when frozen
   const late = sheetGames.filter((x) => x.ms > now + 24 * 36e5 + 6e4);

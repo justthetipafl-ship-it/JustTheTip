@@ -41,6 +41,9 @@ const near = (a, b) => a != null && b != null && Math.abs(a - b) < 1e-9;
   ok('the rate is totals over totals, not an average of per-game rates', near(got.l10.shots60, want.l10.shots60) && (Math.abs(naive - want.l10.shots60) < 1e-9 || !near(got.l10.shots60, naive)), 'naive ' + naive.toFixed(2) + ' v ' + want.l10.shots60.toFixed(2));
   ok('only games he took the ice in are counted', got.games.every(x => +x.toiMin > 0) && got.games.length === Math.min(10, mine.length));
 
+  // start from no attempts file, whatever the data has: the daily live run does have one (since
+  // 7 Dec 2026) and the first checks below describe the page without it; a hand-made file follows
+  delete S.data.attempts; S.idx.bk = {};
   LAB.focus('nhl', S.data.fixture.indexOf(g)); LAB.bkTab(mkt); LAB.bkOpen(mkt + '|ou|' + r.name);
   ok('an NHL row offers the Ice time & rate tab', [...w.document.querySelectorAll('.mk-xt button')].some(b => b.textContent === 'Ice time & rate'));
   LAB.bkX('ice');
