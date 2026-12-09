@@ -2903,6 +2903,20 @@
   /* LEFT AS THEY ARE, on purpose: the blue in two-team bars is the second team's colour wherever
      two teams are compared, and the red "attack" label is the legend for the red shape on the
      attack v defence chart. Both are series colours, not states. */
+
+  /* ===== FIVE TABS (9 Dec 2026) - see bkXTabs ================================================== */
+  .mk-xr{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 12px;}
+  .mk-xr .sl-chip{font-size:12px;font-weight:700;text-transform:none;letter-spacing:0;padding:6px 12px;border-radius:999px;}
+  .mk-xh{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--text-3);margin:18px 0 8px;}
+  .mk-xl{display:flex;flex-wrap:wrap;gap:6px;}
+  .mk-lk{background:none;border:0;padding:0;margin-right:12px;color:var(--accent);font:inherit;font-weight:700;cursor:pointer;text-decoration:underline;text-underline-offset:3px;}
+  /* the calculator inside a row: the row is the market, so its market picker is left off */
+  .mk-calc .pc-wrap > .sl-bar:first-child{display:none;}
+  .mk-calc .pc-bars, .mk-calc .pf-vals{display:none;}   /* the chart above already shows these games */
+  .mk-calc .pc-wrap{border:1px solid var(--border);border-radius:12px;padding:12px;background:var(--surface);}
+  /* the calculator's own chart was a fourth miss colour (red) */
+  body.mk-on .pc-bars span{opacity:1;border-radius:3px 3px 0 0;}
+  body.mk-on .pc-bars span.miss{background:var(--miss);opacity:1;}
 </style>
 </head>
 <body class="auth-locked">
@@ -11600,7 +11614,11 @@ function ppCalc(key, name){
   if (!mkts.length) return '<div class="empty" style="padding:20px">No markets configured.</div>';
   var st = state.view.pc || {};
   if (st.name !== name){
-    st = { name:name, mkt:mkts[0][0], line:pcDefaultLine(key, name, mkts[0][0]), scope:'season', side:'over' };
+    // open on a market the books have priced him in, not simply the first on the list: a receiver's
+    // calculator used to open on Rush Yds 1+
+    var first = mkts[0][0];
+    if (bkOn()){ for (var mi = 0; mi < mkts.length; mi++){ var hasPx = false; try { hasPx = !!cmbPosted(key, name, mkts[mi][0]); } catch(e){} if (hasPx){ first = mkts[mi][0]; break; } } }
+    st = { name:name, mkt:first, line:pcDefaultLine(key, name, first), scope:'season', side:'over' };
     state.view.pc = st;
   }
   var opp = ppOpponent(key, name);
@@ -11752,11 +11770,13 @@ function ppLogs(key, name){
     + '<div class="dd-note">His last ' + logs.length + ' games as recorded. A dash means the stat was not '
     + 'reported for that game, which is not the same as a zero.</div></div>';
 }
-function ppDvp(key, name){
+function ppDvp(key, name, only){
   var S = state.sports[key], p = (S.idx.byName || {})[name];
   var opp = ppOpponent(key, name);
   if (!p) return '<div class="empty" style="padding:20px">No player record.</div>';
   var mkts = posMarkets(key, p).slice(0, 10);          // a QB has no receiving matchup
+  // `only`: one market (a row on Markets asks about its own); if he has no record in it, all of them
+  if (only && mkts.some(function(m){ return m[0] === only; })) mkts = mkts.filter(function(m){ return m[0] === only; });
   var rows = mkts.map(function(m){
     var lg = leagueAvg(key, m[0])[name];
     if (!lg) return null;
@@ -14935,7 +14955,27 @@ function playerPanel(){
   var keys = Object.keys(mkts);
   var team = (state.sports[key].idx.playerTeam || {})[name] || '';
   var tab = state.view.ppTab || 'form';
-  var body = tab === 'form' ? ppFormTab(key, name)
+  /* THE SAME FIVE AS A ROW ON MARKETS (9 Dec 2026): Form, Matchup, Role, Prices - and Game log,
+     which lives here and not in the row. The page had up to eleven tabs; the calculator now opens
+     Form, and Scoring/Usage, Ground, Air, Arm, Radar and Coverage are parts of Role. Old tab names
+     still open the right place. */
+  var ppParts = [['profile', key === 'nfl' ? 'Usage' : 'Scoring'], ['ground','Ground'], ['air','Air'], ['arm','Arm'], ['radar','Radar'], ['cover','Coverage']]
+    .filter(function(t){
+      if (t[0] === 'ground') return key === 'nfl' && !!groundRunner(key, name);
+      if (t[0] === 'air') return key === 'nfl' && !!groundReceiver(key, name);
+      if (t[0] === 'arm') return key === 'nfl' && !!groundPasser(key, name);
+      if (t[0] === 'profile') return key === 'nfl' || key === 'nba';
+      if (t[0] === 'radar') return key === 'nfl';
+      if (t[0] === 'cover') return key === 'nfl' && !!((state.sports[key].idx.byName || {})[name] || {}).cov;
+      return false;
+    });
+  var ppIsPart = function(id){ return ppParts.some(function(q){ return q[0] === id; }); };
+  if (tab === 'role') tab = ppIsPart(state.view.ppPart) ? state.view.ppPart : (ppParts[0] ? ppParts[0][0] : 'form');
+  if (ppIsPart(tab)) state.view.ppPart = tab;
+  var ppTop = ppIsPart(tab) ? 'role' : tab === 'calc' ? 'form' : tab;
+  var ppCalcBlock = '';
+  if (tab === 'form'){ try { ppCalcBlock = '<div class="mk-xh" style="margin-top:0">Any line</div>' + ppCalc(key, name) + '<div class="mk-xh">Each market</div>'; } catch(e){ ppCalcBlock = ''; } }
+  var body = tab === 'form' ? ppCalcBlock + ppFormTab(key, name)
     : tab === 'calc' ? ppCalc(key, name)
     : tab === 'profile' ? (nbaScoringProfile(key, name)
         || (nflUsageProfile(key, name, ppOpponent(key, name))
@@ -14977,29 +15017,17 @@ function playerPanel(){
     + '<span class="key">'+keys.length+' market'+(keys.length===1?'':'s')+'</span></div></div>'
     + '<button class="pp-x" onclick="LAB.player(null)">&times;</button></div>'
     + '<div class="pp-tabs">'
-      + [['form','Form'],['logs','Game log'],['calc','Calculator'],['dvp','Matchup'],['profile','Scoring'],
-         ['ground','Ground'],['air','Air'],['arm','Arm'],['radar','Radar'],['cover','Coverage'],
-         ['mkts','All markets']]
-        .filter(function(t){
-          // profile/radar/coverage only exist where the sport has the data behind them
-          // NBA has its own scoring profile - shooting line, zones, quarters, shot diet - so the
-          // tab is no longer NFL-only. Still hidden everywhere the data does not exist.
-          // Ground is NFL and only for a man who has actually carried the ball - it is built on
-          // ground.json, which no other sport has, and a receiver has nothing in it.
-          if (t[0] === 'ground') return key === 'nfl' && !!groundRunner(key, name);
-          // Air is the same deal for a man who is thrown at. A back who catches passes gets both,
-          // which is correct - that is two different jobs and they are scouted separately.
-          if (t[0] === 'air') return key === 'nfl' && !!groundReceiver(key, name);
-          if (t[0] === 'arm') return key === 'nfl' && !!groundPasser(key, name);
-          if (t[0] === 'profile') return key === 'nfl' || key === 'nba';
-          if (t[0] === 'radar') return key === 'nfl';
-          if (t[0] === 'cover') return key === 'nfl' && !!((state.sports[key].idx.byName || {})[name] || {}).cov;
-          return true;
-        })
+      + [['form','Form'], ['dvp','Matchup']]
+        .concat(ppParts.length ? [['role', ppParts.length > 1 ? 'Role' : ppParts[0][1]]] : [])
+        .concat([['mkts','Prices'], ['logs','Game log']])
         .map(function(t){
-          return '<button class="pp-tab'+(tab===t[0]?' on':'')+'" onclick="LAB.ppTab(\''+t[0]+'\')">'
+          return '<button class="pp-tab'+(ppTop===t[0]?' on':'')+'" onclick="LAB.ppTab(\''+t[0]+'\')">'
             + t[1]+'</button>'; }).join('')
     + '</div>'
+    + (ppTop === 'role' && ppParts.length > 1
+        ? '<div class="mk-xr" style="padding:10px 15px 0;margin:0">' + ppParts.map(function(q){
+            return '<button type="button" class="sl-chip' + (q[0] === tab ? ' on' : '') + '" onclick="LAB.ppTab(\'' + q[0] + '\')">' + q[1] + '</button>'; }).join('') + '</div>'
+        : '')
     + '<div class="pp-body">'+body+'</div></div>';
 }
 
@@ -19706,6 +19734,7 @@ var DRIVER_NAMES = {
   cba:'Centre bounces', tog:'Time on ground', contested:'Contested possessions',
   inside50s:'Inside 50s', minutes:'Minutes', toiMin:'Ice time', ppToi:'Power-play time',
   shots:'Shots', shotsOn:'Shots on target', fga:'Field-goal attempts', threesAtt:'Threes attempted',
+  fta:'Free-throw attempts', fgm:'Field goals made', ftm:'Free throws made',
   oreb:'Offensive rebounds', dreb:'Defensive rebounds', AB:'At bats', PA:'Plate appearances',
   pitches:'Pitches', IP:'Innings', kicks:'Kicks', handballs:'Handballs', marks:'Marks'
 };
@@ -19742,6 +19771,9 @@ function ddDrivers(key, mkt){
     var row = logs[si] || {};
     for (var f in row){
       if (seen[f] || f === mkt || skip[f] || markets[f]) continue;
+      // 9 Dec 2026: "made field goals drive points" is the stat described, not explained. Makes
+      // are left out on the new layout; attempts and minutes - the opportunity - stay.
+      if (bkOn() && /^(fgm|ftm|fg3m|fg2m|tpm|threesMade|twosMade)$/i.test(f)) continue;
       if (typeof row[f] !== 'number') continue;
       seen[f] = 1; fields.push(f);
     }
@@ -22421,15 +22453,6 @@ function bkLadder(key, g, mkt, sig, startShut){
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
    Form and Every Book is a section the Research page already draws, pointed at this one player -
    so there is one definition of each read, and a change to it shows in both places. */
-var BK_XTABS = {
-  points:  [['form','Form'], ['pts','Scoring'], ['shoots','Where he shoots'], ['q','Quarters'], ['wo','Without'], ['books','Every book']],
-  assists: [['form','Form'], ['play','Playmaking'], ['q','Quarters'], ['wo','Without'], ['books','Every book']],
-  rebounds:[['form','Form'], ['glass','Rebounding'], ['q','Quarters'], ['wo','Without'], ['books','Every book']],
-  threes:  [['form','Form'], ['deep','From deep'], ['shoots','Where he shoots'], ['q','Quarters'], ['wo','Without'], ['books','Every book']],
-  steals:  [['form','Form'], ['stk','Steals & blocks'], ['wo','Without'], ['books','Every book']],
-  blocks:  [['form','Form'], ['stk','Steals & blocks'], ['wo','Without'], ['books','Every book']]
-};
-var BK_XCOMBO = [['form','Form'], ['pts','Scoring'], ['dd','Doubles'], ['wo','Without'], ['books','Every book']];
 function bkXForm(key, mkt, r){
   var logs = bkLogs(key, r.name).filter(function(x){ return bkVal(key, x, mkt) != null; }).slice(0, 10).reverse();   // oldest first
   if (!logs.length) return '<div class="mk-dim">The game logs do not record this stat for him.</div>';
@@ -22504,9 +22527,35 @@ function bkXBooks(key, mkt, r){
    A tab is listed only when the cheap test for it passes; one that turns out empty says so. */
 var BK_NFL_LEAD = { recYds:'air', receptions:'air', longRec:'air', rushYds:'ground', rushAtt:'ground', longRush:'ground',
                     rushRecYds:'ground', passYds:'arm', passTds:'arm', passAtt:'arm', passInt:'arm', longComp:'arm' };
-function bkXTabs(key, mkt, r){
-  var out = [['form','Form']];
-  if (key === 'nba') out = (BK_XTABS[mkt] || BK_XCOMBO).filter(function(t){ return t[0] !== 'books'; });
+/* FIVE TABS, NOT TWELVE (9 Dec 2026). An audit of every player tool found a row opening on up to
+   twelve tabs (ten on NBA), several of them 1,500px tall, and most of them drawn a second time on
+   the player page. A row now opens on at most five, and each has one question:
+
+     Form      how has he gone against this number?   last ten, the line calculator
+     Matchup   what is he up against tonight?         both teams, and this market against them
+     Role      why are his numbers what they are?     the sport's own read, in parts (below)
+     Without   who is out, and what changes?          NBA only
+     Prices    what does each book pay?               every book, opening prices, the ladder
+
+   Role holds what used to be separate tabs - Scoring, Where he shoots and Quarters for NBA points;
+   Usage, Air, Ground, Arm, Coverage and Radar for NFL; Ice time for NHL - as parts inside one tab,
+   with "What drives it" last. Nothing was removed from the page; the game log is one tap away on
+   the full profile, where a twelve-hundred-pixel table belongs.
+
+   An old tab name still works wherever it is asked for (a link, the address bar): it opens Role
+   on that part. */
+var BK_ROLE_NBA = {
+  points:  [['pts','Scoring'], ['shoots','Where he shoots'], ['q','Quarters']],
+  assists: [['play','Playmaking'], ['q','Quarters']],
+  rebounds:[['glass','Rebounding'], ['q','Quarters']],
+  threes:  [['deep','From deep'], ['shoots','Where he shoots'], ['q','Quarters']],
+  steals:  [['stk','Steals & blocks']],
+  blocks:  [['stk','Steals & blocks']]
+};
+var BK_ROLE_COMBO = [['pts','Scoring'], ['dd','Doubles']];
+function bkXRoleParts(key, mkt, r){
+  var out = [];
+  if (key === 'nba') out = (BK_ROLE_NBA[mkt] || BK_ROLE_COMBO).slice();
   if (key === 'nfl'){
     var has = { ground:!!groundRunner(key, r.name), air:!!groundReceiver(key, r.name), arm:!!groundPasser(key, r.name) };
     var names = { ground:'Ground', air:'Air', arm:'Arm' }, lead = BK_NFL_LEAD[mkt];
@@ -22516,11 +22565,46 @@ function bkXTabs(key, mkt, r){
     if (((state.sports[key].idx.byName || {})[r.name] || {}).cov) out.push(['cover', 'Coverage']);
     out.push(['radar', 'Radar']);
   }
-  // NHL: how much he is on the ice, and what he does per minute of it - the two things a
-  // shots, points or goals line is made of, shown apart
+  // NHL: how much he is on the ice, and what he does per minute of it
   if (key === 'nhl') out.push(['ice', 'Ice time & rate']);
-  out.push(['why', 'What drives it'], ['match', 'Matchup'], ['log', 'Game log'], ['books', 'Every book']);
+  out.push(['why', 'What drives it']);
   return out;
+}
+function bkXTabs(key, mkt, r){
+  var parts = bkXRoleParts(key, mkt, r);
+  // the tab is named for what is in it: NBA's own section, "Ice time & rate" on NHL; NFL has too
+  // many parts for one name
+  var out = [['form','Form'], ['match','Matchup'], ['role', key === 'nfl' ? 'Role' : parts[0][1]]];
+  if (key === 'nba') out.push(['wo','Without']);
+  out.push(['books','Prices']);
+  return out;
+}
+/* The ladder for one player in one market, for the Prices tab: every rung posted, best price and
+   its book. A rung opens every book's price at that line, as it does on the full profile. */
+function bkXLadder(key, mkt, r){
+  var Ns = Object.keys(r.rung || {}).map(Number).filter(function(N){ return r.rung[N] && r.rung[N].price > 1; }).sort(function(a, b){ return a - b; });
+  if (!Ns.length) return '';
+  return '<div class="mk-xh">The ladder</div><div class="mk-xl">' + Ns.map(function(N){
+      var od = r.rung[N];
+      return '<span class="alt-rung" role="button" tabindex="0" onclick="LAB.books(\'' + key + '\',\'' + jsq(r.name) + '\',\'' + esc(mkt) + '\',' + (N - 0.5) + ')">'
+        + '<b>' + N + '+</b>' + (+od.price).toFixed(2) + '<i>' + esc(od.book || '') + '</i></span>';
+    }).join('') + '</div>';
+}
+/* The line calculator under the Form chart, opened on this row's market and line. It is the same
+   calculator as the full profile's, with its market picker left off: the row is the market. */
+function bkXCalc(key, mkt, r){
+  var p = (state.sports[key].idx.byName || {})[r.name];
+  if (!p) return '';
+  var mkts = posMarkets(key, p).slice(0, 10);
+  if (!mkts.some(function(m){ return m[0] === mkt; })) return '';
+  var st = state.view.pc || {};
+  if (st.name !== r.name || st.row !== mkt){
+    var ln = r.ln && r.ln.line != null ? Math.ceil(+r.ln.line) : pcDefaultLine(key, r.name, mkt);
+    state.view.pc = { name:r.name, mkt:mkt, line:ln, scope:'season', side:'over', row:mkt };
+  }
+  var h = '';
+  try { h = ppCalc(key, r.name); } catch(e){ h = ''; }
+  return h ? '<div class="mk-xh">Any line</div><div class="mk-calc">' + h + '</div>' : '';
 }
 /* ===== NHL: ICE TIME AND RATE (staging) =======================================================
    A skater's line is his ice time multiplied by what he does with it. The game logs carry both
@@ -22612,9 +22696,14 @@ function bkXIce(key, mkt, r){
              : 'Shots are shots on goal, the thing the books price; blocked and missed attempts are not in the game logs and are not estimated here.</div>');
 }
 function bkExpand(key, g, mkt, r){
-  var tabs = bkXTabs(key, mkt, r);
-  var tab = state.view.bkX || 'form';
-  if (!tabs.some(function(t){ return t[0] === tab; })) tab = 'form';
+  var tabs = bkXTabs(key, mkt, r), parts = bkXRoleParts(key, mkt, r);
+  var want = state.view.bkX || 'form', part = null;
+  var isPart = function(id){ return parts.some(function(q){ return q[0] === id; }); };
+  // an old tab name (a part) opens Role on that part; Role itself reopens on the part last looked at
+  if (isPart(want)){ part = want; want = 'role'; state.view.bkXR = part; }
+  else if (want === 'role') part = isPart(state.view.bkXR) ? state.view.bkXR : parts[0][0];
+  if (!tabs.some(function(t){ return t[0] === want; })) want = 'form';
+  var tab = want === 'role' ? part : want;
   var body = '';
   var strip = function(h){
     return String(h || '').replace(/<select class="mb-fixsel gg-sel" onchange="LAB\.[A-Za-z]+\(this\.value\)">[\s\S]*?<\/select>/, '');
@@ -22622,8 +22711,10 @@ function bkExpand(key, g, mkt, r){
   var was = CTX_PANE; CTX_PANE = true;
   try {
     state.view.ptName = state.view.ddName = state.view.skName = r.name;
-    if (tab === 'form') body = bkXForm(key, mkt, r);
-    else if (tab === 'books') body = bkXBooks(key, mkt, r);
+    if (tab === 'form') body = bkXForm(key, mkt, r) + bkXCalc(key, mkt, r)
+      + '<div class="mk-dim" style="margin-top:10px"><button type="button" class="mk-lk" onclick="LAB.player(\'' + key + '\',\'' + jsq(r.name) + '\');LAB.ppTab(\'logs\')">Game log</button>'
+      + bkCopyBtn("'log','" + key + "','" + mkt + "','" + jsq(r.name) + "'", 'Copy his ' + bkLabel(key, mkt) + ' log') + '</div>';
+    else if (tab === 'books') body = bkXBooks(key, mkt, r) + bkXLadder(key, mkt, r);
     else if (tab === 'ice') body = bkXIce(key, mkt, r);
     else if (tab === 'pts') body = strip(nbaScoreSection(key, g));
     else if (tab === 'play') body = strip(nbaPlaySection(key, g));
@@ -22642,9 +22733,8 @@ function bkExpand(key, g, mkt, r){
       else if (tab === 'arm') body = qbTab(key, r.name);
       else if (tab === 'radar') body = ppRadar(key, r.name);
       else if (tab === 'cover') body = ppCoverage(key, r.name);
-      else if (tab === 'log') body = ppLogs(key, r.name)
-        + '<div class="mk-dim" style="margin-top:8px">' + bkCopyBtn("'log','" + key + "','" + mkt + "','" + jsq(r.name) + "'", 'Copy his ' + bkLabel(key, mkt) + ' log') + '</div>';
-      else if (tab === 'match') body = (ddTeamSection(key, r.team, r.opp, mkt) || '') + (ppDvp(key, r.name) || '') + (ddScript(key, r.team, r.opp) || '');
+      // this market against tonight's opponent, not all ten: the rest are on the full profile
+      else if (tab === 'match') body = (ddTeamSection(key, r.team, r.opp, mkt) || '') + (ppDvp(key, r.name, mkt) || '') + (ddScript(key, r.team, r.opp) || '');
       else if (tab === 'why') body = (ddDriverSection(key, r.name, mkt, r.opp) || '') + (ddNgsSection(key, P, mkt) || '')
         + (ddFirstRead(key, P, mkt) || '') + (ddNhlScoring(key, P, r.opp, mkt) || '') + (ddNblScoring(key, P, r.opp, mkt) || '')
         + (ddMlbSection(key, P, r.opp, mkt) || '');
@@ -22652,11 +22742,15 @@ function bkExpand(key, g, mkt, r){
   } catch(e){ body = ''; }
   finally { CTX_PANE = was; }
   if (!body) body = '<div class="mk-dim">Nothing on file for him here yet.</div>';
+  var chips = want === 'role' && parts.length > 1
+    ? '<div class="mk-xr" role="tablist" aria-label="Parts of this tab">' + parts.map(function(q){
+        return '<button type="button" role="tab" class="sl-chip' + (q[0] === part ? ' on' : '') + '" onclick="LAB.bkX(\'' + q[0] + '\')">' + q[1] + '</button>';
+      }).join('') + '</div>' : '';
   return '<div class="mk-x"><div class="mk-xt" role="tablist">' + tabs.map(function(t){
-      return '<button type="button" role="tab" class="' + (t[0] === tab ? 'on' : '') + '" onclick="LAB.bkX(\'' + t[0] + '\')">' + t[1] + '</button>';
+      return '<button type="button" role="tab" class="' + (t[0] === want ? 'on' : '') + '" onclick="LAB.bkX(\'' + t[0] + '\')">' + t[1] + '</button>';
     }).join('')
     + '<button type="button" class="out" onclick="LAB.player(\'' + key + '\',\'' + jsq(r.name) + '\')">Full profile <i class="ti ti-arrow-up-right"></i></button>'
-    + '</div>' + body + '</div>';
+    + '</div>' + chips + body + '</div>';
 }
 /* ===== THE RAILS (desktop) ===================================================================
    Left: tonight's games in this sport, and the other sports. Right: the slip and this game's

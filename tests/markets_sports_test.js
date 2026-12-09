@@ -79,12 +79,29 @@ const WANT = {
     const xid = W.mkt + (r.ln ? '|ou|' : '|lad|') + r.name;
     LAB.bkOpen(xid); await t.wait(250);
     const open = t.app().innerHTML;
-    ok('a row opens on Form and Every book', /mk-bars/.test(open) && /Every book/.test(open));
+    ok('a row opens on Form, with Prices offered', /mk-bars/.test(open) && />Prices</.test(open));
     /* THE SPORT'S OWN RESEARCH, under the row. Every tab offered has to draw something: a tab that
        opens on nothing is worse than no tab. */
-    const xt = [...open.matchAll(/onclick="LAB\.bkX\('([a-z]+)'\)">([^<]+)</g)].map(m => [m[1], m[2]]);
-    ok('with the tabs every sport gets', ['why', 'match', 'log', 'books'].every(k => xt.some(z => z[0] === k)), '(' + xt.map(z => z[1]).join(' · ') + ')');
-    if (sport === 'nfl') ok('and NFL’s own: Air for a receiver, and Usage', xt.some(z => z[0] === 'air') && xt.some(z => z[0] === 'usage'));
+    /* FIVE TABS, NOT TWELVE (9 Dec 2026). A row opened on up to twelve; it opens on at most five,
+       and the sport's own reads are parts inside Role. Nothing may be lost in the move: every old
+       tab name still has to open something. */
+    const tabsOf = h => [...((/<div class="mk-xt"[^>]*>([\s\S]*?)<\/div>/.exec(h) || [])[1] || '').matchAll(/onclick="LAB\.bkX\('([a-z]+)'\)">([^<]+)</g)].map(m => [m[1], m[2]]);
+    const top = tabsOf(open);
+    ok('a row opens on at most five tabs: Form, Matchup, Role, Prices' + (sport === 'nba' ? ', Without' : ''),
+       top.length <= 5 && ['form', 'match', 'role', 'books'].every(k => top.some(z => z[0] === k)), '(' + top.map(z => z[1]).join(' · ') + ')');
+    ok('Form carries the line calculator, opened on this market', /class="mk-calc"/.test(open) && /class="pc-line"/.test(open) || !/pc-wrap/.test(open) && !LAB.state.sports[sport].idx.byName);
+    ok('the game log is a link to the full profile, not a tab', !top.some(z => z[0] === 'log') && /LAB\.ppTab\(&#39;logs&#39;\)|LAB\.ppTab\('logs'\)/.test(open));
+    LAB.bkX('role'); await t.wait(150);
+    const roleHtml = t.app().innerHTML;
+    const parts = [...((/<div class="mk-xr"[^>]*>([\s\S]*?)<\/div>/.exec(roleHtml) || [])[1] || '').matchAll(/onclick="LAB\.bkX\('([a-z]+)'\)">([^<]+)</g)].map(m => [m[1], m[2]]);
+    ok('What drives it is still there, inside Role', parts.some(z => z[0] === 'why') || /WHAT MOVES THIS MARKET|drives it/i.test(roleHtml), '(' + parts.map(z => z[1]).join(' · ') + ')');
+    if (sport === 'nfl') ok('and NFL’s own are parts of Role: Air for a receiver, and Usage', parts.some(z => z[0] === 'air') && parts.some(z => z[0] === 'usage'));
+    if (parts.length) {
+      LAB.bkX(parts[parts.length - 1][0]); await t.wait(150);
+      const h2 = t.app().innerHTML, on = tabsOf(h2);
+      ok('an old tab name opens Role on that part', /<button[^>]*class="on"[^>]*onclick="LAB\.bkX\('role'\)"/.test(h2) && new RegExp('class="sl-chip on" onclick="LAB\\.bkX\\(\'' + parts[parts.length - 1][0] + '\'\\)"').test(h2));
+    }
+    const xt = top.concat(parts);
     let empty = [];
     for (const z of xt) {
       LAB.bkX(z[0]); await t.wait(150);
