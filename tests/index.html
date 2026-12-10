@@ -22567,6 +22567,8 @@ function bkXRoleParts(key, mkt, r){
   }
   // NHL: how much he is on the ice, and what he does per minute of it
   if (key === 'nhl') out.push(['ice', 'Ice time & rate']);
+  // NBL: how long he is on the floor, and what he does per minute of it (bkXMin)
+  if (key === 'nbl') out.push(['min', 'Minutes & rate']);
   out.push(['why', 'What drives it']);
   return out;
 }
@@ -22695,6 +22697,67 @@ function bkXIce(key, mkt, r){
                + 'a small game count beside an attempts figure means the play-by-play covers only that many of the games in the window.</div>'
              : 'Shots are shots on goal, the thing the books price; blocked and missed attempts are not in the game logs and are not estimated here.</div>');
 }
+/* ===== NBL: MINUTES AND RATE (staging, 10 Dec 2026) ===========================================
+   The audit of the player tools found NBL bare: Form, Matchup, What drives it, Prices - against
+   NBA's Scoring, shot zones, quarters and on/off, none of which the NBL feed carries. What its
+   box scores DO carry is minutes, whether he started, and shot attempts - and in a 40-minute game
+   with ten-man rotations, minutes move a prop more than anything else on the page.
+
+   Same shape as NHL's ice time: three windows and his last ten games, each with the minutes, the
+   stat, and the stat per 40 minutes (total stat over total minutes, times forty - not an average
+   of per-game rates, which a two-minute cameo would wreck). Games he did not play are left out.
+   It describes; it does not project tonight's minutes.                                         */
+function bkMinFacts(key, name, mkt){
+  var cs = curSeason(key);
+  var all = bkLogs(key, name).filter(function(x){ return (+x.minutes || 0) > 0; });      // newest first
+  var season = all.filter(function(x){ return +(x.Year || x.year) === cs; });
+  var win = function(rows){
+    if (!rows.length) return null;
+    var min = 0, fga = 0, val = 0, hasVal = true, st = 0, hasSt = true;
+    rows.forEach(function(x){
+      min += +x.minutes || 0; fga += +x.fga || 0;
+      var v = bkVal(key, x, mkt); if (v == null) hasVal = false; else val += v;
+      if (x.starter == null) hasSt = false; else if (x.starter === true || x.starter === 1 || x.starter === '1') st++;
+    });
+    return { n:rows.length, min:min / rows.length, fga:fga / rows.length, starts:hasSt ? st : null,
+             val:hasVal ? val / rows.length : null, val40:hasVal && min ? val / min * 40 : null };
+  };
+  return { season:win(season), l10:win(all.slice(0, 10)), l5:win(all.slice(0, 5)), games:all.slice(0, 10), nSeason:season.length };
+}
+function bkXMin(key, mkt, r){
+  var f = bkMinFacts(key, r.name, mkt);
+  if (!f.l5) return '<div class="mk-dim">No games with minutes on file for him.</div>';
+  var lab = bkLabel(key, mkt), LAB_U = esc(lab.toUpperCase());
+  var n1 = function(v){ return v == null ? '—' : v.toFixed(1); };
+  var row = function(name, w, full){
+    if (!w) return '';
+    return '<div class="mk-ice"><span>' + name + (w.n === full ? '' : ' <small>' + w.n + ' game' + (w.n === 1 ? '' : 's') + '</small>') + '</span><span>' + n1(w.min) + '</span>'
+      + '<span>' + (w.starts == null ? '—' : w.starts + '/' + w.n) + '</span><span>' + n1(w.fga) + '</span><span>' + n1(w.val) + '</span><span>' + n1(w.val40) + '</span></div>';
+  };
+  var head = '<div class="mk-ice hd"><span>WINDOW</span><span>MIN</span><span>STARTS</span><span>SHOTS</span><span>' + LAB_U + '</span><span>' + LAB_U + ' / 40</span></div>';
+  var s = f.season, l5 = f.l5, say = [];
+  if (s && s.n >= 6){
+    var dT = l5.min - s.min, dR = (l5.val40 != null && s.val40) ? (l5.val40 - s.val40) / s.val40 * 100 : null;
+    say.push('Over his last ' + l5.n + ' he has played <b>' + n1(l5.min) + ' minutes</b> a game, '
+      + (Math.abs(dT) < 0.05 ? 'the same as' : '<b>' + Math.abs(dT).toFixed(1) + (dT > 0 ? ' more' : ' fewer') + '</b> than') + ' his season ' + n1(s.min) + '.');
+    if (dR != null) say.push('His ' + esc(lab.toLowerCase()) + ' per 40 minutes are <b>' + n1(l5.val40) + '</b> against ' + n1(s.val40) + ' for the season'
+      + (Math.abs(dR) < 8 ? ', about level.' : ', <b>' + Math.abs(dR).toFixed(0) + '% ' + (dR > 0 ? 'higher' : 'lower') + '</b>.'));
+    if (l5.starts != null && s.starts != null){
+      var was = s.starts / s.n, now = l5.starts / l5.n;
+      if (Math.abs(now - was) >= 0.4) say.push('He has started <b>' + l5.starts + ' of his last ' + l5.n + '</b>, against ' + s.starts + ' of ' + s.n + ' this season: his role has changed.');
+    }
+  } else say.push('He has ' + (s ? s.n : 0) + ' game' + (s && s.n === 1 ? '' : 's') + ' this season, too few to compare a five-game run against.');
+  var games = '<div class="mk-ice g hd"><span>GAME</span><span>MIN</span><span>START</span><span>SHOTS</span><span>' + LAB_U + '</span><span>' + LAB_U + ' / 40</span></div>'
+    + f.games.map(function(x){
+        var m = +x.minutes || 0, v = bkVal(key, x, mkt), st = x.starter == null ? '—' : (x.starter === true || x.starter === 1 || x.starter === '1' ? 'Yes' : 'Bench');
+        return '<div class="mk-ice g"><span>' + esc(String(x.Date || x.date || '').slice(5, 10)) + ' <small>' + (x.home ? 'v ' : '@ ') + esc(String(x.Opp || x.opp || '')) + '</small></span><span>' + n1(m) + '</span>'
+          + '<span>' + st + '</span><span>' + (+x.fga || 0) + '</span><span>' + (v == null ? '—' : v) + '</span><span>' + (v == null || !m ? '—' : (v / m * 40).toFixed(1)) + '</span></div>';
+      }).join('');
+  return '<div class="mk-dim">' + say.join(' ') + '</div>' + head + row('Last 5', f.l5, 5) + row('Last 10', f.l10, 10) + row('This season', f.season, -1)
+    + '<div class="pa-sub" style="margin-top:14px">His last ' + f.games.length + ', newest first</div>' + games
+    + '<div class="mk-dim" style="margin-top:8px">Per-40 figures are his total ' + esc(lab.toLowerCase()) + ' over his total minutes, times forty (an NBL game is 40 minutes). '
+    + 'Shots are field-goal attempts. Games he did not play are left out, and nothing here projects tonight’s minutes.</div>';
+}
 function bkExpand(key, g, mkt, r){
   var tabs = bkXTabs(key, mkt, r), parts = bkXRoleParts(key, mkt, r);
   var want = state.view.bkX || 'form', part = null;
@@ -22716,6 +22779,7 @@ function bkExpand(key, g, mkt, r){
       + bkCopyBtn("'log','" + key + "','" + mkt + "','" + jsq(r.name) + "'", 'Copy his ' + bkLabel(key, mkt) + ' log') + '</div>';
     else if (tab === 'books') body = bkXBooks(key, mkt, r) + bkXLadder(key, mkt, r);
     else if (tab === 'ice') body = bkXIce(key, mkt, r);
+    else if (tab === 'min') body = bkXMin(key, mkt, r);
     else if (tab === 'pts') body = strip(nbaScoreSection(key, g));
     else if (tab === 'play') body = strip(nbaPlaySection(key, g));
     else if (tab === 'glass') body = strip(nbaGlassSection(key, g));
@@ -30662,6 +30726,7 @@ window.LAB = {
   bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
   injAgeProbe: function(key, g, now){ return injAgeFacts(key, g, now); },
+  bkMinProbe: function(key, name, mkt){ return bkMinFacts(key, name, mkt); },
   bkIceProbe: function(key, name, mkt){ return bkIceFacts(key, name, mkt); },
   bkAttemptProbe: function(key, x){ return bkAttempt(key, x); },
   /* Copy a section to the clipboard as tab-separated text. Says what happened, either way. */
