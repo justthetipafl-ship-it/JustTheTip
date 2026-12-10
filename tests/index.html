@@ -2917,6 +2917,27 @@
   /* the calculator's own chart was a fourth miss colour (red) */
   body.mk-on .pc-bars span{opacity:1;border-radius:3px 3px 0 0;}
   body.mk-on .pc-bars span.miss{background:var(--miss);opacity:1;}
+
+  /* ===== PANEL HEADLINE (10 Dec 2026) - see bkLead ============================================= */
+  .mk-ld-say{font-size:15px;line-height:1.5;color:var(--text);margin:2px 0 14px;max-width:62ch;}
+  .mk-ld-say b{font-weight:800;}
+  .mk-ld-t{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;}
+  .mk-lt{background:var(--surface);border:1px solid var(--border);border-top:3px solid var(--surface-3);border-radius:12px;padding:12px 12px 11px;min-width:0;}
+  .mk-lt b{display:block;font-family:var(--font-mono);font-size:26px;font-weight:800;line-height:1;letter-spacing:-.02em;color:var(--text);}
+  .mk-lt span{display:block;font-size:12px;font-weight:700;color:var(--text);margin-top:8px;line-height:1.25;}
+  .mk-lt small{display:block;font-size:11px;color:var(--text-3);margin-top:3px;font-variant-numeric:tabular-nums;line-height:1.35;}
+  .mk-lt.up{border-top-color:var(--accent);} .mk-lt.up b{color:var(--accent);}
+  .mk-lt.down{border-top-color:var(--bad);} .mk-lt.down b{color:var(--bad);}
+  .mk-lt.opp{background:var(--surface-2);}
+  .mk-ld-key{font-size:11px;color:var(--text-3);margin:9px 0 0;line-height:1.5;}
+  .mk-ld-key i{display:inline-block;width:9px;height:9px;border-radius:2px;margin:0 5px 0 8px;vertical-align:-1px;background:var(--surface-3);}
+  .mk-ld-key i.up{background:var(--accent);} .mk-ld-key i.down{background:var(--bad);}
+  .mk-more-b{display:flex;align-items:center;gap:8px;margin:14px 0 0;padding:9px 14px;min-height:38px;background:transparent;border:1px solid var(--border);border-radius:999px;
+    color:var(--text-2);font:inherit;font-size:12px;font-weight:700;cursor:pointer;}
+  .mk-more-b:hover{color:var(--text);border-color:var(--text-3);} .mk-more-b i{font-style:normal;font-size:10px;}
+  .mk-more{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
+  .mk-more[hidden]{display:none;}
+  @media (max-width:720px){ .mk-ld-t{grid-template-columns:repeat(2,minmax(0,1fr));} .mk-lt.opp{grid-column:1 / -1;} .mk-lt b{font-size:24px;} }
 </style>
 </head>
 <body class="auth-locked">
@@ -22758,6 +22779,75 @@ function bkXMin(key, mkt, r){
     + '<div class="mk-dim" style="margin-top:8px">Per-40 figures are his total ' + esc(lab.toLowerCase()) + ' over his total minutes, times forty (an NBL game is 40 minutes). '
     + 'Shots are field-goal attempts. Games he did not play are left out, and nothing here projects tonight’s minutes.</div>';
 }
+/* ===== THE HEADLINE OF A RESEARCH PANEL (staging, 10 Dec 2026) ================================
+   An audit of all 80 research panels found them strong on data and hard to read: 250-400 words
+   and 60-100 numbers at one size, the actual read tucked into a small chip, 1,600px of rows with
+   nothing folded. This puts the same thing at the top of a panel every time:
+
+     one sentence      what the panel found, in plain words
+     four tiles        the numbers that set this market's line - his last five, big, with his
+                       season beside it. Green: up on his own season by 7% or more. Orange: down
+                       by as much. Grey: level, or too few games to say.
+     one opponent tile where tonight's opponent ranks at giving this up. Green: the softest third.
+                       Orange: the toughest third.
+
+   and folds everything that was there before under "More detail". Nothing is removed.
+
+   WHY HIS OWN SEASON AND NOT THE LEAGUE: a line is set around what HE usually does. That a man is
+   in the 97th percentile for targets is already in his number; that his targets are up a fifth on
+   his own season may not be. It says what has changed, not what to do about it.
+
+   The first two panels, as the pattern: NBA Scoring and NFL Air. BK_LEADS is the whole of what a
+   panel needs to join them - a list of game-log columns and the market to rank the opponent on. */
+var BK_LEADS = {
+  'nba:pts': { tiles:[['Points','points'], ['Shots','fga'], ['Free-throw attempts','fta'], ['Minutes','minutes']], dvp:'points', gives:'points' },
+  'nfl:air': { tiles:[['Targets','targets'], ['Target share','tgtShare','%'], ['Air yards','airYds'], ['Snap share','snapPct','%']], dvp:'recYds', gives:'receiving yards' }
+};
+var BK_LEAD_MOVE = 0.07, BK_LEAD_MIN = 6;
+function bkLeadFacts(key, mkt, r, part){
+  var spec = BK_LEADS[key + ':' + part]; if (!spec) return null;
+  var cs = curSeason(key);
+  // games he played: a row with nothing in any of the panel's columns is a game he sat out
+  var played = bkLogs(key, r.name).filter(function(x){                                    // newest first
+    return spec.tiles.some(function(t){ return (+x[t[1]] || 0) > 0; }); });
+  var season = played.filter(function(x){ return +(x.Year || x.year) === cs; });
+  if (!season.length) return null;
+  var avg = function(rows, f){ var n = 0, sum = 0; rows.forEach(function(x){ var v = +x[f]; if (isFinite(v)){ n++; sum += v; } }); return n ? sum / n : null; };
+  var l5 = season.slice(0, 5);
+  var tiles = spec.tiles.map(function(t){
+    var a = avg(season, t[1]), b = avg(l5, t[1]);
+    var move = (a && b != null && season.length >= BK_LEAD_MIN) ? (b - a) / a : null;
+    return { label:t[0], unit:t[2] || '', season:a, l5:b, move:move,
+             tone:move == null ? '' : move >= BK_LEAD_MOVE ? 'up' : move <= -BK_LEAD_MOVE ? 'down' : '' };
+  }).filter(function(t){ return t.l5 != null; });
+  var P = (state.sports[key].idx.byName || {})[r.name] || {}, pos = P.position || P.pos || '';
+  var dv = null; try { dv = r.opp ? dvpRankFor(key, r.opp, pos, spec.dvp) : null; } catch(e){}
+  var opp = dv && dv.rank ? { rank:dv.rank, total:dv.total, allowed:dv.allowed, pos:pos, gives:spec.gives,
+      tone:dv.rank <= dv.total / 3 ? 'up' : dv.rank > dv.total * 2 / 3 ? 'down' : '' } : null;
+  return { n:season.length, l5n:l5.length, tiles:tiles, opp:opp, team:r.opp };
+}
+function bkLead(key, mkt, r, part){
+  var f = bkLeadFacts(key, mkt, r, part); if (!f || !f.tiles.length) return '';
+  var num = function(v, u){ return v == null ? '—' : (u === '%' ? Math.round(v) + '%' : (Math.abs(v) >= 100 ? Math.round(v) : v.toFixed(1))); };
+  var ord = function(n){ var x = n % 100; return n + (x >= 11 && x <= 13 ? 'th' : ['th','st','nd','rd','th','th','th','th','th','th'][n % 10]); };
+  var moved = f.tiles.filter(function(t){ return t.tone; }).sort(function(a, b){ return Math.abs(b.move) - Math.abs(a.move); });
+  var say;
+  if (f.n < BK_LEAD_MIN) say = 'He has ' + f.n + ' game' + (f.n === 1 ? '' : 's') + ' this season, too few to say what has changed.';
+  else if (!moved.length) say = 'Over his last ' + f.l5n + ' games nothing here has moved more than ' + Math.round(BK_LEAD_MOVE * 100) + '% from his season.';
+  else say = 'Over his last ' + f.l5n + ' games his ' + moved.slice(0, 2).map(function(t){
+      return '<b>' + esc(t.label.toLowerCase()) + (/s$/.test(t.label) ? ' are ' : ' is ') + (t.move > 0 ? 'up ' : 'down ') + Math.abs(Math.round(t.move * 100)) + '%</b>'; }).join(' and ')
+    + ' on his season' + (moved.length < f.tiles.length ? '; the rest is level.' : '.');
+  if (f.opp) say += ' ' + esc(abbrOf(key, f.team)) + ' give up the <b>' + ord(f.opp.rank) + '-most ' + esc(f.opp.gives) + '</b>'
+    + (f.opp.pos ? ' to his position' : '') + ' of ' + f.opp.total + ' teams.';
+  var tile = function(t){
+    return '<div class="mk-lt' + (t.tone ? ' ' + t.tone : '') + '"><b>' + num(t.l5, t.unit) + '</b><span>' + esc(t.label) + '</span>'
+      + '<small>season ' + num(t.season, t.unit) + (t.move == null ? '' : ' · ' + (t.move > 0 ? '+' : t.move < 0 ? '\u2212' : '') + Math.abs(Math.round(t.move * 100)) + '%') + '</small></div>';
+  };
+  var opp = f.opp ? '<div class="mk-lt opp' + (f.opp.tone ? ' ' + f.opp.tone : '') + '"><b>' + ord(f.opp.rank) + '</b><span>' + esc(abbrOf(key, f.team)) + ' · ' + esc(f.opp.gives) + ' allowed</span>'
+      + '<small>' + ord(f.opp.rank) + '-most of ' + f.opp.total + (f.opp.allowed != null ? ' · ' + num(+f.opp.allowed) + ' a game' + (f.opp.pos ? ' to his position' : '') : '') + '</small></div>' : '';
+  return '<div class="mk-ld"><p class="mk-ld-say">' + say + '</p><div class="mk-ld-t">' + f.tiles.map(tile).join('') + opp + '</div>'
+    + '<div class="mk-ld-key">Big figure: his last ' + f.l5n + ' games. <i class="up"></i>up 7% or more on his own season, or a soft opponent. <i class="down"></i>down as much, or a tough one.</div></div>';
+}
 function bkExpand(key, g, mkt, r){
   var tabs = bkXTabs(key, mkt, r), parts = bkXRoleParts(key, mkt, r);
   var want = state.view.bkX || 'form', part = null;
@@ -22806,6 +22896,14 @@ function bkExpand(key, g, mkt, r){
   } catch(e){ body = ''; }
   finally { CTX_PANE = was; }
   if (!body) body = '<div class="mk-dim">Nothing on file for him here yet.</div>';
+  // a panel with a headline folds the rest under "More detail" (kept in the page, so a search
+  // or a test still finds it); which panels are open is remembered while the page is
+  var lead = ''; try { lead = want === 'role' ? bkLead(key, mkt, r, part) : ''; } catch(e){ lead = ''; }
+  if (lead){
+    var open = !!(state.view.bkMore || {})[part];
+    body = lead + '<button type="button" class="mk-more-b" aria-expanded="' + open + '" onclick="LAB.bkMore(\'' + part + '\')">' + (open ? 'Less detail' : 'More detail') + '<i>' + (open ? '\u25b4' : '\u25be') + '</i></button>'
+      + '<div class="mk-more"' + (open ? '' : ' hidden') + '>' + body + '</div>';
+  }
   var chips = want === 'role' && parts.length > 1
     ? '<div class="mk-xr" role="tablist" aria-label="Parts of this tab">' + parts.map(function(q){
         return '<button type="button" role="tab" class="sl-chip' + (q[0] === part ? ' on' : '') + '" onclick="LAB.bkX(\'' + q[0] + '\')">' + q[1] + '</button>';
@@ -30726,6 +30824,8 @@ window.LAB = {
   bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
   injAgeProbe: function(key, g, now){ return injAgeFacts(key, g, now); },
+  bkLeadProbe: function(key, mkt, r, part){ return bkLeadFacts(key, mkt, r, part); },
+  bkMore: function(part){ var m = state.view.bkMore = state.view.bkMore || {}; m[part] = !m[part]; render(); },
   bkMinProbe: function(key, name, mkt){ return bkMinFacts(key, name, mkt); },
   bkIceProbe: function(key, name, mkt){ return bkIceFacts(key, name, mkt); },
   bkAttemptProbe: function(key, x){ return bkAttempt(key, x); },
