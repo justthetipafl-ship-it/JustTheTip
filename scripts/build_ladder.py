@@ -64,6 +64,17 @@ def rnum(name):
     return int(m.group(1)) if m else 0
 
 
+def _gkey(r):
+    """Order and identity of one game row. Dated sports (NBA, NHL, NBL, MLB) have no round number,
+    so keying on (year, round) made every game of a season the SAME game: the dedupe below kept one
+    row per season and nobody ever had the six games a leg needs. That is why only NFL could offer
+    a rung. A date, where the row has one, is the game."""
+    d = str(r.get('Date') or r.get('date') or '')
+    if d:
+        return (d, str(r.get('MatchId') or ''))
+    return ('%04d-%03d' % (int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week'))), '')
+
+
 def build_index(gl):
     byp = {}
     for r in gl:
@@ -71,17 +82,17 @@ def build_index(gl):
         if not nm:
             continue
         rec = byp.setdefault(nm, {'team': r.get('Team'), 'games': []})
-        rec['team'] = r.get('Team')
         rec['games'].append(r)
     for nm in byp:
-        byp[nm]['games'].sort(key=lambda r: (int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week'))))
+        byp[nm]['games'].sort(key=_gkey)                              # stable: the fresh row stays first
         seen, ded = set(), []
-        for r in byp[nm]['games']:                                    # stable sort keeps the fresh row first
-            k = (int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week')))
+        for r in byp[nm]['games']:
+            k = _gkey(r)
             if k in seen:
                 continue
             seen.add(k); ded.append(r)
         byp[nm]['games'] = ded
+        byp[nm]['team'] = ded[-1].get('Team') if ded else byp[nm]['team']   # his latest team
     return byp
 
 
@@ -590,8 +601,15 @@ def main():
         print('usage: build_ladder.py <data_dir> [fallback_stat]')
         print('       build_ladder.py --mixed <out_dir> <data_dir> [<data_dir> ...]')
         return
+    if sys.argv[1] == '--selftest':
+        return selftest()
     if sys.argv[1] == '--mixed':
-        return main_mixed(sys.argv[2], sys.argv[3:])
+        args, strike = sys.argv[3:], None
+        if '--strike' in args:                       # AEST hours, e.g. --strike 6-11
+            k = args.index('--strike')
+            lo, hi = args[k + 1].split('-')
+            strike = (int(lo), int(hi)); args = args[:k] + args[k + 2:]
+        return main_mixed(sys.argv[2], args, strike)
     base = sys.argv[1]
     book = sys.argv[2] if len(sys.argv) > 2 else LADDER_BOOK
     if not os.path.isdir(base):
@@ -738,113 +756,484 @@ def main():
            (tail.get('pick') or '-')[:60], tail.get('odds')))
 
 
-def main_mixed(out_dir, bases):
-    """One challenge whose day can come from ANY sport - the best build on the board that day.
+# =================================================================================================
+# THE MIXED LADDER, AS REBUILT 10 DEC 2026
+#
+# What was wrong. The ladder showed rung 1 from 29 September for ten weeks. Three faults, stacked:
+#   1. ladder.json carried "bank": null, and the first line that rounded it raised TypeError. The
+#      workflow ran the script with "|| true", so every daily run crashed and was marked a success.
+#   2. Only NFL could ever offer a rung (the index fault fixed in _gkey above).
+#   3. It was locked to one bookmaker, and built same-game multis priced as the product of their
+#      legs - a price no bookmaker pays on an SGM, so the bank it reported was not a real bank.
+#
+# How legs are chosen now. Measured on 5,257 settled overs in the ladder's price range from the
+# signal record (5 Oct - 10 Dec 2026), each rebuilt as it stood before its game:
+#     the old rule (recent hit rate 50%+)       3,271 legs   won 72.6%, price needed 77.1%
+#     legs under $1.22 with a strong record       597 legs   won 79.7%, needed 85.8%
+#     combined stats (PRA, P+A, R+A ...)          304 legs   won 76.6%, needed 81.9%
+#     the rule below                              286 legs   won 83.6%, needed 78.5%
+# and the rule below held in both halves of the period (+6.6 and +3.5 points). The short version:
+# a strong record is not enough, because the price already knows about it - the leg also has to be
+# PAID better than his long-run rate, and the very short prices never are.
+#
+# That sample is legs a signal had already flagged, not every leg on the board, and 286 is not a
+# large number. It is evidence for the rule, not a promise about the ladder.
+# =================================================================================================
+SIMPLE = {'points', 'rebounds', 'assists', 'threes', 'steals', 'blocks', 'shots', 'goals', 'saves',
+          'receptions', 'recYds', 'rushYds', 'passYds', 'tackles'}
+MKT.update({'steals': 'steals', 'blocks': 'blocks', 'tackles': 'tackles'})
+MIX_LEG_LO = 1.20        # under this the price is never paid for (see the table above)
+MIX_LEG_HI = 1.75
+MIX_RECENT = 0.70        # cautious (Wilson) hit rate over his last 12
+MIX_VALUE = 0.05         # his last-40 hit rate has to beat the price's own break-even by this much
+MIX_CUSHION = 0.8        # last-10 average sits this many standard deviations above the line
+MIX_LONG = 40
+MIX_WITHIN_H = 24        # a rung is struck on games starting in the next 24 hours, nothing later
+MIX_LEAD_MIN = 20        # and not on one about to start
+LOCAL_OFFSET_H = {'nbl': 10, 'AFL': 10}     # hours from UTC to the date the gamelog files a game under
+LISTED_OK = ('probable', 'available', 'active')
 
-    Each day records which sport it came from, so grading loads that sport's gamelogs and nothing
-    else. Same $10 start, same compounding, same bust rule as a single-sport ladder.
+
+def _sport_of(base):
+    return str(base).replace('\\', '/').strip('/').split('/')[-2]
+
+
+def _utc(g):
+    for k in ('utc', 'gameTimeUTC', 'commence_time', 'commence', 'start'):
+        v = g.get(k)
+        if v:
+            try:
+                return datetime.datetime.fromisoformat(str(v).replace('Z', '').replace('+00:00', ''))
+            except ValueError:
+                pass
+    return None
+
+
+def _local_date(sport, st):
+    return (st + datetime.timedelta(hours=LOCAL_OFFSET_H.get(sport, -6))).date().isoformat()
+
+
+def _now():
+    return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+
+
+def _aest_today(now=None):
+    return ((now or _now()) + datetime.timedelta(hours=10)).date()
+
+
+def leg_facts(rec, field, line, price, sport):
+    """Everything the rule needs about one leg, or None when it fails. Pure: no files, no clock."""
+    if price is None or line is None or price < MIX_LEG_LO or price > MIX_LEG_HI:
+        return None
+    vals = [float(g[field]) for g in rec['games'] if g.get(field) is not None]
+    if len(vals) < MIN_GAMES:
+        return None
+    w12 = vals[-HIT_WINDOW:]
+    recent = _wilson_lower(sum(1 for v in w12 if v >= line), len(w12))
+    if recent < MIX_RECENT:
+        return None
+    long_ = vals[-MIX_LONG:]
+    hits = sum(1 for v in long_ if v >= line)
+    rate = hits / float(len(long_))
+    if rate - 1.0 / price < MIX_VALUE:
+        return None
+    last10, last20 = vals[-10:], vals[-20:]
+    mean20 = sum(last20) / len(last20)
+    sd = math.sqrt(sum((v - mean20) ** 2 for v in last20) / len(last20)) or 0.01
+    if (sum(last10) / len(last10) - line) / sd < MIX_CUSHION:
+        return None
+    # the chance used to rank tickets: his long-run rate pulled a little toward 75%, so 6 from 6
+    # does not outrank 36 from 40
+    p = (hits + 7.5) / (len(long_) + 10.0)
+    return {'hr': p, 'hits': hits, 'of': len(long_), 'rate': rate}
+
+
+def _listed(base):
+    """Players on the injury list who are not marked fit. A leg on one of them is a void waiting
+    to happen, and a hit rate cannot see it: his record only holds games he played."""
+    out = set()
+    inj = load(os.path.join(base, 'injury.json'))
+    for r in (inj if isinstance(inj, list) else []):
+        st = str(r.get('Status') or '').lower()
+        if r.get('Player') and not any(st.startswith(ok) for ok in LISTED_OK):
+            out.add(r['Player'])
+    return out
+
+
+def sport_legs(base, now=None):
+    """Every leg that passes the rule for one sport's games in the next 24 hours.
+    Returns {book: {(sport, game index): [legs]}} and says why when it has nothing."""
+    now = now or _now()
+    sport = _sport_of(base)
+    od = load(os.path.join(base, 'odds.json')) or {}
+    fx = load(os.path.join(base, 'fixture.json')) or []
+    rows = list(od.get('lines') or []) + list(od.get('alt') or [])
+    games = []
+    for g in (fx if isinstance(fx, list) else []):
+        st = _utc(g)
+        if not st or not g.get('home') or not g.get('away'):
+            continue
+        mins = (st - now).total_seconds() / 60.0
+        if MIX_LEAD_MIN <= mins <= MIX_WITHIN_H * 60:
+            games.append((g, st))
+    if not games or not rows:
+        print('  mixed: %-4s nothing to offer (%d game(s) in the next %dh, %d priced rows)'
+              % (sport, len(games), MIX_WITHIN_H, len(rows)))
+        return {}
+    fresh = load(os.path.join(base, 'ladder_gamelogs.json'))
+    byp = build_index((fresh if isinstance(fresh, list) else []) + load_gamelogs(base))
+    team_game = {}
+    for gi, (g, st) in enumerate(games):
+        team_game[g['home']] = gi; team_game[g['away']] = gi
+    listed = _listed(base)
+    out, seen, n_leg = {}, set(), 0
+    why = {'not in a game': 0, 'injury list': 0, 'role': 0, 'rule': 0}
+    for l in rows:
+        nm, mk, bk = l.get('player'), l.get('market'), l.get('book')
+        if not nm or not bk or mk not in SIMPLE or mk not in MKT or l.get('over') is None:
+            continue
+        key = (bk, nm, mk, l.get('line'))
+        if key in seen:
+            continue
+        seen.add(key)
+        rec = byp.get(nm)
+        if not rec:
+            continue
+        gi = team_game.get(rec.get('team'))
+        if gi is None:
+            why['not in a game'] += 1; continue
+        if nm in listed:
+            why['injury list'] += 1; continue
+        if not role_ok(rec, base):
+            why['role'] += 1; continue
+        f = leg_facts(rec, MKT[mk], l.get('line'), float(l['over']), sport)
+        if not f:
+            why['rule'] += 1; continue
+        g, st = games[gi]
+        tm = rec.get('team')
+        leg = {'name': nm, 'market': mk, 'line': l.get('line'), 'over': float(l['over']),
+               'hr': f['hr'], 'hits': f['hits'], 'of': f['of'], 'sport': sport, 'team': tm,
+               'opp': g['away'] if tm == g['home'] else g['home'],
+               'game_utc': st.strftime('%Y-%m-%dT%H:%MZ'), 'game_date': _local_date(sport, st),
+               'year': int(g.get('season') or g.get('year') or 0) or None,
+               'round': (rnum(g.get('week') if g.get('week') is not None else g.get('round'))
+                         if (g.get('week') is not None or g.get('round') is not None) else None)}
+        out.setdefault(bk, {}).setdefault((sport, gi), []).append(leg)
+        n_leg += 1
+    print('  mixed: %-4s %d game(s), %d leg(s) pass at %d book(s)  [turned away - %s]'
+          % (sport, len(games), n_leg, len(out), ', '.join('%s %d' % kv for kv in why.items())))
+    return out
+
+
+def best_ticket(pools):
+    """The ticket most likely to land at about $2: 2-4 legs, ONE PER GAME, all at one book.
+
+    One per game because legs in the same game move together, and a same-game multi is not paid
+    at the product of its legs. Legs in different games are independent, so the product of the
+    prices is the price a book actually pays on the multi and the product of the chances is the
+    chance. `pools` is {book: {game key: [legs]}}.
+    """
+    best = None
+    for book in sorted(pools):
+        games = {}
+        for gk, legs in pools[book].items():
+            byname = {}
+            for lg in legs:                                  # one leg a player: his likeliest
+                if lg['name'] not in byname or lg['hr'] > byname[lg['name']]['hr']:
+                    byname[lg['name']] = lg
+            games[gk] = sorted(byname.values(), key=lambda x: (-x['hr'], -x['over']))[:4]
+        gks = sorted(games, key=lambda gk: (-games[gk][0]['hr'], str(gk)))[:8]
+        for size in (2, 3, 4):
+            if len(gks) < size:
+                break
+            for gset in combinations(gks, size):
+                for pick in product(*[games[gk] for gk in gset]):
+                    price, hrp = 1.0, 1.0
+                    for lg in pick:
+                        price *= lg['over']; hrp *= lg['hr']
+                    if ODDS_LO <= price <= ODDS_HI and (best is None or
+                                                        (hrp, price) > (best['hrp'], best['price'])):
+                        best = {'legs': list(pick), 'hrp': hrp, 'price': price, 'book': book}
+    return best
+
+
+def mixed_ticket(bases, now=None):
+    pools = {}
+    for base in bases:
+        if not os.path.isdir(base):
+            continue
+        try:
+            got = sport_legs(base, now)
+        except Exception as e:                               # one sport's bad file is not the day's
+            print('  mixed: %s failed (%s)' % (base, e))
+            continue
+        for bk, by_game in got.items():
+            pools.setdefault(bk, {}).update(by_game)
+    t = best_ticket(pools)
+    if not t:
+        print('  mixed: no ticket of 2-4 legs in different games lands between $%.2f and $%.2f at '
+              'any one book - no rung today' % (ODDS_LO, ODDS_HI))
+    return t
+
+
+def grade_mixed_leg(byp, lg, newest, team_rounds):
+    """True / False / DNP / None (not played yet) for a leg struck by the rebuilt ladder.
+
+    Dated sports: the row for THAT game - his row on the game's own local date, against that
+    opponent. Not "his first game after the bet", which graded the wrong game whenever the logs
+    were a day behind. NFL: the row for that season and week exactly.
+    """
+    rec = byp.get(lg.get('pick_name') or lg.get('name'))
+    fld = MKT.get(lg.get('market'), lg.get('market'))
+    gd, opp = lg.get('game_date'), lg.get('opp')
+    dated = bool(newest)
+    if dated and gd:
+        for r in (rec['games'] if rec else []):
+            if str(r.get('Date') or r.get('date') or '') == gd and (not opp or not r.get('Opp') or r.get('Opp') == opp):
+                return (float(r[fld]) >= lg['line']) if r.get(fld) is not None else DNP
+        # no row: once the logs hold a LATER day, that game has been filed and he was not in it
+        return DNP if newest > gd else None
+    yr, rd = lg.get('year'), lg.get('round')
+    if yr and rd is not None:
+        for r in (rec['games'] if rec else []):
+            if (int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week'))) == (int(yr), int(rd)):
+                return (float(r[fld]) >= lg['line']) if r.get(fld) is not None else DNP
+        return DNP if (int(yr), int(rd), lg.get('team')) in team_rounds else None
+    return None
+
+
+def repair_bank(lad):
+    """The bank is whatever the last settled day left it at. Never trust a stored null."""
+    for d in reversed(lad.get('days') or []):
+        if d.get('result') == 'win' and d.get('bank_after') is not None:
+            return float(d['bank_after'])
+        if d.get('result') == 'void' and d.get('bank_before') is not None:
+            return float(d['bank_before'])
+        if d.get('result') == 'loss':
+            return START
+        if d.get('result') in (None, 'pending') and d.get('bank_before') is not None:
+            return float(d['bank_before'])
+    return START
+
+
+def main_mixed(out_dir, bases, strike=None, now=None):
+    """One challenge across every sport: $10, the whole bank on one ~$2 multi, until it busts or
+    reaches the target. Settles what is pending on every run; strikes a new rung only inside the
+    `strike` window (AEST hours, e.g. (6, 11)) so the rung is drawn from the whole day's games.
     """
     if not bases:
         print('mixed: no sport dirs given')
         return
+    now = now or _now()
     lpath = os.path.join(out_dir, 'ladder.json')
-    lad = load(lpath) or {'bank': START, 'start': START, 'target': TARGET,
-                          'attempt': 1, 'peak': START, 'days': [], 'mixed': True}
+    lad = load(lpath) or {'start': START, 'target': TARGET, 'attempt': 1, 'peak': START, 'days': []}
     lad['mixed'] = True
-    if float(lad.get('start') or 0) != START:
-        lad['start'] = START; lad['target'] = TARGET
+    lad['start'], lad['target'] = START, TARGET
+    lad.setdefault('days', []); lad.setdefault('past', [])
+    if lad.get('bank') is None:
+        lad['bank'] = repair_bank(lad)
+        print('  mixed: the stored bank was empty - rebuilt from the last settled day as $%s' % lad['bank'])
+    lad['peak'] = max(float(lad.get('peak') or START), float(lad['bank']))
 
-    idx_cache = {}
-    def index_for(sport):
-        if sport in idx_cache:
-            return idx_cache[sport]
-        base = next((b for b in bases if str(b).replace('\\', '/').strip('/').split('/')[-2] == sport), None)
-        gl = []
-        if base and os.path.isdir(base):
-            fresh = load(os.path.join(base, 'ladder_gamelogs.json'))
-            gl = (fresh if isinstance(fresh, list) else []) + load_gamelogs(base)
-        idx_cache[sport] = build_index(gl)
-        idx_cache['_gl_' + sport] = gl
-        return idx_cache[sport]
+    cache = {}
+    def sport_data(sport):
+        if sport not in cache:
+            base = next((b for b in bases if _sport_of(b) == sport), None)
+            gl = []
+            if base and os.path.isdir(base):
+                fresh = load(os.path.join(base, 'ladder_gamelogs.json'))
+                gl = (fresh if isinstance(fresh, list) else []) + load_gamelogs(base)
+            newest = max((str(r.get('Date') or r.get('date') or '') for r in gl), default='')
+            rounds = set()
+            if not newest:
+                for r in gl:
+                    try:
+                        rounds.add((int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week')), r.get('Team')))
+                    except (TypeError, ValueError):
+                        pass
+            cache[sport] = (build_index(gl), newest, rounds)
+        return cache[sport]
 
-    # 1) grade any pending day, against the sport that day came from
+    # 1) settle what is pending, each leg against its own league's logs
     for d in lad['days']:
         if d.get('result') not in (None, 'pending'):
             continue
         outcomes = []
         for lg in (d.get('legs') or []):
-            # A cross-sport ticket has no single sport: each leg is settled against ITS OWN
-            # league's gamelogs and its own round, which is the whole reason the legs are
-            # independent in the first place.
-            sp = lg.get('sport') or d.get('sport') or ''
-            byp = index_for(sp)
-            fld = MKT.get(lg.get('market'), lg.get('market'))
-            gl2 = (idx_cache.get('_gl_' + sp) or [])
-            dated2 = any(str(r.get('Date') or r.get('date') or '') for r in gl2[:50])
-            newest2 = max((str(r.get('Date') or r.get('date') or '') for r in gl2), default='')
-            ref = str(d.get('game_date') or d.get('date') or '')[:10]
-            stale2 = 1 if (dated2 and ref and newest2 > ref) else 0
-            outcomes.append(grade_leg(byp, lg.get('pick_name') or lg.get('name'), fld,
-                                      lg.get('line'),
-                                      lg.get('year', d.get('year', 0)) or 0,
-                                      lg.get('round', d.get('round', 0)) or 0,
-                                      stale2, dated2 and ref))
+            byp, newest, rounds = sport_data(lg.get('sport') or d.get('sport') or '')
+            outcomes.append(grade_mixed_leg(byp, lg, newest, rounds))
+        ref = str(d.get('game_date') or d.get('date') or '')[:10]
         try:
-            age2 = (datetime.date.today() - datetime.date.fromisoformat(str(d.get('date'))[:10])).days
+            age = (_aest_today(now) - datetime.date.fromisoformat(ref)).days
         except (TypeError, ValueError):
-            age2 = 0
-        if age2 > STALE_DAYS and (not outcomes or any(o is None for o in outcomes)):
-            print('  mixed: %s voided - still ungraded after %s days' % (d.get('date'), age2))
-            d['result'] = 'void'
-            d['bank_after'] = d.get('bank_before', lad['bank'])
+            age = 0
+        before = d.get('bank_before', lad['bank'])
+        legs = d.get('legs') or []
+        for lg, o in zip(legs, outcomes):
+            lg['result'] = 'win' if o is True else 'loss' if o is False else 'dnp' if o == DNP else None
+        if DNP in outcomes:
+            # A string is truthy: all() used to read a leg that never played as a leg that won.
+            print('  mixed: %s void - %s did not play' % (d.get('date'),
+                  ', '.join(lg.get('name') for lg, o in zip(legs, outcomes) if o == DNP)))
+            d['result'] = 'void'; d['bank_after'] = before
+            continue
+        if any(o is False for o in outcomes):                # one miss settles it, whatever is unplayed
+            d['result'] = 'loss'; d['bank_after'] = 0.0; lad['bank'] = 0.0
             continue
         if not outcomes or any(o is None for o in outcomes):
+            if age > STALE_DAYS:
+                print('  mixed: %s void - still not settled %s days after its games' % (d.get('date'), age))
+                d['result'] = 'void'; d['bank_after'] = before
             continue
-        before = d.get('bank_before', lad['bank'])
-        if all(outcomes):
-            d['result'] = 'win'; d['bank_after'] = round(before * d['odds'], 2)
-            lad['bank'] = d['bank_after']; lad['peak'] = max(lad.get('peak', START), lad['bank'])
-            if lad['bank'] >= lad.get('target', TARGET):
-                d['complete'] = True
-        else:
-            d['result'] = 'loss'; d['bank_after'] = 0.0
+        d['result'] = 'win'; d['bank_after'] = round(before * d['odds'], 2)
+        lad['bank'] = d['bank_after']; lad['peak'] = max(lad.get('peak', START), lad['bank'])
+        if lad['bank'] >= lad.get('target', TARGET):
+            d['complete'] = True
 
-    # 2) add today's rung once the last one is graded
+    # 2) strike the next rung once the last one is settled
     last = lad['days'][-1] if lad['days'] else None
-    if last is None or last.get('result') not in (None, 'pending'):
+    hour = (now + datetime.timedelta(hours=10)).hour
+    open_now = strike is None or (strike[0] <= hour < strike[1])
+    if last is not None and last.get('result') in (None, 'pending'):
+        print('  mixed: rung %s is still to be settled - nothing new struck' % last.get('rung'))
+    elif not open_now:
+        print('  mixed: %02d:00 AEST is outside the %02d-%02d window for striking a rung - settled only'
+              % (hour, strike[0], strike[1]))
+    else:
         if last is None:
-            bank, rung = lad.get('bank', START), 1
+            bank, rung = float(lad['bank']), 1
         elif last.get('result') == 'void':
-            bank, rung = last.get('bank_after', lad['bank']), last.get('rung', 1)   # same rung, same bank
-            lad['days'] = [x for x in lad['days'] if x is not last]
+            bank, rung = float(last.get('bank_after', lad['bank'])), last.get('rung', 1)   # same rung, same bank
         elif last.get('result') == 'win' and not last.get('complete'):
-            bank, rung = lad['bank'], last.get('rung', 1) + 1
+            bank, rung = float(lad['bank']), last.get('rung', 1) + 1
         else:
-            bank, rung = START, 1
-            lad['attempt'] = lad.get('attempt', 1) + 1
-            lad['days'] = []
-        lad['bank'] = bank
-        pick = mixed_pick(bases)
-        if pick:
+            bank, rung = None, 1                                 # bust or topped out: a new attempt
+        pick = mixed_ticket(bases, now)
+        if pick:                                                 # the old rung is only replaced by a new one
+            if last is not None and last.get('result') == 'void':
+                lad['days'] = [x for x in lad['days'] if x is not last]
+            if bank is None:
+                lad['past'].append({'attempt': lad.get('attempt', 1), 'rungs': len([x for x in lad['days'] if x.get('result') == 'win']),
+                                    'peak': lad.get('peak', START), 'ended': last.get('date'),
+                                    'how': 'reached the target' if last.get('complete') else 'bust'})
+                lad['past'] = lad['past'][-20:]
+                bank = START
+                lad['attempt'] = lad.get('attempt', 1) + 1
+                lad['days'] = []; lad['peak'] = START
+            lad['bank'] = bank
             legs = [{'name': lg['name'], 'pick_name': lg['name'], 'market': lg['market'],
-                     'line': lg['line'], 'odds': lg['over'], 'team': lg.get('team'),
-                     'opp': lg.get('opp')} for lg in pick['legs']]
-            desc = ' + '.join('%s %s+ %s' % (lg['name'].split(' ')[-1], lg['line'], lg['market'])
-                              for lg in pick['legs'])
-            lad['days'].append({'date': datetime.date.today().isoformat(), 'rung': rung,
-                                'sport': pick.get('sport'), 'legs': legs, 'pick': desc,
-                                'odds': pick['price'], 'book': pick['book'], 'type': pick.get('type'),
-                                'bank_before': round(bank, 2), 'bank_after': None,
-                                'result': 'pending', 'year': pick['year'], 'round': pick['round']})
+                     'line': lg['line'], 'odds': lg['over'], 'team': lg.get('team'), 'opp': lg.get('opp'),
+                     'sport': lg['sport'], 'year': lg.get('year'), 'round': lg.get('round'),
+                     'game_utc': lg['game_utc'], 'game_date': lg['game_date'],
+                     'hits': lg['hits'], 'of': lg['of'], 'p': round(lg['hr'], 3)} for lg in pick['legs']]
+            sports = sorted(set(lg['sport'] for lg in legs))
+            lad['days'].append({
+                'date': _aest_today(now).isoformat(), 'rung': rung,
+                # one sport names itself; a ticket across sports names none, and each leg carries its own
+                'sport': sports[0] if len(sports) == 1 else None, 'legs': legs,
+                'pick': ' + '.join('%s %s+ %s' % (lg['name'].split(' ')[-1], lg['line'], lg['market']) for lg in legs),
+                'odds': round(pick['price'], 2), 'book': pick['book'], 'type': 'multi',
+                'lands': round(pick['hrp'], 3), 'rule': 2,
+                'bank_before': round(bank, 2), 'bank_after': None, 'result': 'pending',
+                'game_date': max(lg['game_date'] for lg in legs),
+                'year': legs[0].get('year') or 0, 'round': legs[0].get('round') or 0})
 
     lad['days'] = lad['days'][-MAX_RUNGS:]
+    lad['checked'] = now.strftime('%Y-%m-%dT%H:%MZ')
     os.makedirs(out_dir, exist_ok=True)
     with open(lpath, 'w') as fh:
         json.dump(lad, fh, indent=2)
     tail = lad['days'][-1] if lad['days'] else {}
-    print('ladder MIXED: attempt %s, rung %s, bank $%s, from %s, latest: %s @ $%s' %
-          (lad.get('attempt', 1), tail.get('rung', 0), lad['bank'], tail.get('sport', '-'),
-           (tail.get('pick') or '-')[:50], tail.get('odds')))
+    print('ladder MIXED: attempt %s, rung %s (%s), bank $%s, latest: %s @ $%s at %s' %
+          (lad.get('attempt', 1), tail.get('rung', 0), tail.get('result') or '-', lad['bank'],
+           (tail.get('pick') or '-')[:70], tail.get('odds'), tail.get('book')))
+    return lad
+
+
+def selftest():
+    """python scripts/build_ladder.py --selftest  - no files, no network, no clock."""
+    import tempfile
+    bad = []
+    def ok(what, cond):
+        print(('  ok   ' if cond else '  FAIL ') + what)
+        if not cond:
+            bad.append(what)
+    # --- the index keeps every game of a dated sport
+    rows = [{'Player': 'A', 'Team': 'X', 'Opp': 'Y', 'Year': '2027', 'Date': '2026-11-%02d' % d, 'points': 20 + d % 3}
+            for d in range(1, 21)]
+    byp = build_index(rows)
+    ok('a dated sport keeps all 20 games (it used to keep one a season)', len(byp['A']['games']) == 20)
+    nfl = [{'Player': 'B', 'Team': 'X', 'Year': '2026', 'Week': w, 'recYds': 50} for w in (1, 2, 2, 3)]
+    ok('a round sport still drops the repeated week', len(build_index(nfl)['B']['games']) == 3)
+    # --- the leg rule
+    rec = {'games': [{'points': v} for v in [22, 25, 21, 24, 23, 26, 22, 25, 24, 23] * 4]}
+    ok('a leg paid better than his record passes', leg_facts(rec, 'points', 19.5, 1.30, 'nba') is not None)
+    ok('the same leg under $1.20 is turned away', leg_facts(rec, 'points', 19.5, 1.15, 'nba') is None)
+    weak = {'games': [{'points': v} for v in [22, 14, 21, 12, 23, 26, 15, 25, 24, 13] * 4]}
+    ok('a 60% record is turned away', leg_facts(weak, 'points', 19.5, 1.60, 'nba') is None)
+    thin = {'games': [{'points': 25}] * 4}
+    ok('four games is not a record', leg_facts(thin, 'points', 19.5, 1.30, 'nba') is None)
+    f = leg_facts({'games': [{'points': 25 + i % 2} for i in range(6)]}, 'points', 19.5, 1.40, 'nba')
+    ok('6 from 6 is ranked below a long record, not at 100%', f is not None and f['hr'] < 0.9)
+    # --- the ticket: one leg a game, one book, about $2
+    def L(n, g, price, hr):
+        return {'name': n, 'over': price, 'hr': hr, 'sport': 'nba', 'market': 'points', 'line': 9.5}
+    pools = {'BookA': {('nba', 0): [L('a', 0, 1.40, .85), L('b', 0, 1.45, .80)],
+                       ('nba', 1): [L('c', 1, 1.42, .84)]},
+             'BookB': {('nba', 0): [L('a', 0, 1.50, .85)]}}
+    t = best_ticket(pools)
+    ok('a ticket is built at one book from different games',
+       t is not None and t['book'] == 'BookA' and sorted(l['name'] for l in t['legs']) == ['a', 'c'])
+    ok('and it is priced inside the window', t is not None and ODDS_LO <= t['price'] <= ODDS_HI)
+    ok('two legs in the same game are never a ticket',
+       best_ticket({'BookA': {('nba', 0): [L('a', 0, 1.40, .85), L('b', 0, 1.45, .80)]}}) is None)
+    # --- settling
+    g = build_index([{'Player': 'A', 'Team': 'X', 'Opp': 'Y', 'Date': '2026-12-09', 'points': 30},
+                     {'Player': 'A', 'Team': 'X', 'Opp': 'Z', 'Date': '2026-12-11', 'points': 5}])
+    leg = {'name': 'A', 'market': 'points', 'line': 19.5, 'game_date': '2026-12-11', 'opp': 'Z'}
+    ok('a leg is settled on its own game, not the one before', grade_mixed_leg(g, leg, '2026-12-11', set()) is False)
+    leg2 = dict(leg, game_date='2026-12-10', opp='Q')
+    ok('no row and the logs have moved on: he did not play', grade_mixed_leg(g, leg2, '2026-12-11', set()) == DNP)
+    ok('no row and the logs have not got there: not settled yet', grade_mixed_leg(g, dict(leg, game_date='2026-12-12'), '2026-12-11', set()) is None)
+    # --- the whole run, on a file like the one that broke it
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'data'); os.makedirs(out)
+        json.dump({'bank': None, 'start': 10, 'target': 10000, 'attempt': 1, 'peak': 19, 'mixed': True,
+                   'days': [{'date': '2026-09-29', 'rung': 1, 'legs': [], 'odds': 1.9, 'result': 'win',
+                             'bank_before': 10, 'bank_after': 19}]}, open(os.path.join(out, 'ladder.json'), 'w'))
+        base = os.path.join(tmp, 'nba', 'data'); os.makedirs(base)
+        now = datetime.datetime(2026, 12, 10, 21, 0)
+        fx, gl, lines = [], [], []
+        for gi in range(3):
+            h, a = 'H%d' % gi, 'A%d' % gi
+            fx.append({'home': h, 'away': a, 'utc': '2026-12-11T0%d:00Z' % gi})
+            for d in range(1, 31):
+                gl.append({'Player': 'P%d' % gi, 'Team': h, 'Opp': a, 'Year': '2027', 'Date': '2026-11-%02d' % d,
+                           'points': 24 + d % 4, 'minutes': 32})
+            lines.append({'player': 'P%d' % gi, 'market': 'points', 'line': 19.5, 'over': 1.42, 'book': 'BookA'})
+        gl.append({'Player': 'Hurt', 'Team': 'H0', 'Opp': 'A0', 'Year': '2027', 'Date': '2026-11-30', 'points': 30, 'minutes': 30})
+        json.dump(fx, open(os.path.join(base, 'fixture.json'), 'w'))
+        json.dump(gl, open(os.path.join(base, 'gamelogs_2027.json'), 'w'))
+        json.dump({'lines': lines}, open(os.path.join(base, 'odds.json'), 'w'))
+        json.dump([{'Player': 'P2', 'Status': 'Out'}], open(os.path.join(base, 'injury.json'), 'w'))
+        lad = main_mixed(out, [base], (6, 11), now)                 # 07:00 AEST
+        d = lad['days'][-1]
+        ok('a null bank no longer stops the run, and is rebuilt as $19', lad['bank'] == 19.0)
+        ok('the next rung is rung 2 on the $19', d['rung'] == 2 and d['bank_before'] == 19.0 and d['result'] == 'pending')
+        ok('the injured player is not on the ticket', all(l['name'] != 'P2' for l in d['legs']) and len(d['legs']) == 2)
+        ok('every leg carries its own sport, game and record', all(l.get('sport') == 'nba' and l.get('game_date') and l.get('of') for l in d['legs']))
+        # the games are played: one leg lands, the other never takes the floor
+        for l in d['legs'][:1]:
+            gl.append({'Player': l['name'], 'Team': l['team'], 'Opp': l['opp'], 'Year': '2027', 'Date': l['game_date'], 'points': 30, 'minutes': 33})
+        gl.append({'Player': 'Other', 'Team': 'H9', 'Opp': 'A9', 'Year': '2027', 'Date': '2026-12-12', 'points': 1})
+        json.dump(gl, open(os.path.join(base, 'gamelogs_2027.json'), 'w'))
+        lad = main_mixed(out, [base], (6, 11), datetime.datetime(2026, 12, 12, 3, 0))    # 13:00 AEST: settle only
+        d = lad['days'][-1]
+        ok('a leg that never played voids the day - it is not read as a win', d['result'] == 'void' and lad['bank'] == 19.0)
+        ok('outside the strike window nothing new is struck', len(lad['days']) == 2)
+    print('%d failed' % len(bad))
+    if bad:
+        sys.exit(1)
 
 
 if __name__ == '__main__':

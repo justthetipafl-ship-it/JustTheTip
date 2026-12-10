@@ -7,6 +7,11 @@ on:
     # Actions crons run late under load, so treat this as "about 7am", not exactly.
     - cron: '1 21 * * *'
   workflow_dispatch:
+    inputs:
+      strike:
+        description: "Strike a rung now, whatever the hour (normally only 6-11am AEST)"
+        required: false
+        default: "false"
 concurrency:
   group: jtt-ladders
   cancel-in-progress: false
@@ -19,14 +24,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      # A day is only added when a sport has real odds that yield a ~$2 multi
-      # (cross-game when 2+ games are on, SGM when a single game is on).
+      # This runs every hour (pressed by the JTT clock). Every run settles what is pending; a NEW
+      # rung is only struck between 6 and 11am AEST, when the whole day's games are still ahead.
+      # A rung is 2-4 legs in different games at one bookmaker, priced about $2.
+      #
+      # There is deliberately no "|| true" here. There was, and it hid a crash on every daily run
+      # from 30 September to 10 December: the job went green and the ladder never moved.
+      - name: Self-test
+        run: python scripts/build_ladder.py --selftest
       - name: Build the mixed ladder
+        env:
+          STRIKE_NOW: ${{ github.event.inputs.strike }}
         run: |
-          # One ladder, best build of the day across every sport. The per-sport ladders were six
-          # separate $10 challenges that mostly sat pending on whichever sport was out of season.
-          python scripts/build_ladder.py --mixed data \
-            AFL/data nfl/data EPL/data mlb/data nbl/data nhl/data nba/data || true
+          WINDOW="--strike 6-11"
+          if [ "${STRIKE_NOW:-false}" = "true" ]; then WINDOW=""; fi
+          python scripts/build_ladder.py --mixed data $WINDOW \
+            AFL/data nfl/data EPL/data mlb/data nbl/data nhl/data nba/data
 
       - name: Publish data
         id: publish

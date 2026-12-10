@@ -458,6 +458,12 @@
   .l5-none{font-size:11px;color:var(--text-3);padding:6px 0;}
   .sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:7px;}
   .deg-pick{justify-content:center;margin:10px 0 0;}
+  .lad-quiet{margin:6px 0 2px;padding:6px 8px;border-radius:8px;font-size:12px;color:var(--price);background:rgba(245,196,81,.09);}
+  .lad-ok{color:var(--good);margin-right:6px;} .lad-no{color:var(--bad);margin-right:6px;}
+  .lad-dnp{font-size:10px;color:var(--text-3);margin-right:6px;}
+  .lad-climb{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0 2px;}
+  .lad-step{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--border);color:var(--text-2);}
+  .lad-step.win{color:var(--good);} .lad-step.loss{color:var(--bad);}
   .sl-chip{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:4px 9px;
     border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);cursor:pointer;}
   .sl-chip.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
@@ -16816,32 +16822,57 @@ function degPyramid(sc, book){
 function degLadderCard(k){
   return ladderCardFrom(state.sports[k].data.ladder, SPORTS[k].name, k);
 }
-function ladderCardFrom(L, label, k){
-  if (!L || !L.days || !L.days.length) return '';
+function ladderFacts(L, now){
+  /* What the card says, as data, so a test can read it. The ladder sat on one rung for ten weeks
+     and the card gave no sign of it: a date in small print was the only clue. A rung that is not
+     pending and is more than three days old now says so in words. */
+  if (!L || !L.days || !L.days.length) return null;
+  var d = L.days[L.days.length - 1];
+  var st = d.result === 'win' ? 'won' : d.result === 'loss' ? 'lost' : d.result === 'void' ? 'void' : 'pending';
+  var t = Date.parse((d.game_date || d.date || '') + 'T00:00:00Z');
+  var age = isNaN(t) ? null : Math.floor(((now || Date.now()) - t) / 864e5);
+  return { d:d, st:st, age:age, quiet: st !== 'pending' && age != null && age > 3,
+           past:(L.past || []).length,
+           climb:L.days.map(function(x){ return { rung:x.rung, date:x.date, odds:x.odds, result:x.result || 'pending', after:x.bank_after }; }) };
+}
+function ladderCardFrom(L, label, k, now){
+  var F = ladderFacts(L, now); if (!F) return '';
   var start = +L.start || 10, target = +L.target || 10000, bank = L.bank != null ? +L.bank : start;
   var prog = Math.max(0, Math.min(1, Math.log(Math.max(bank, start) / start) / Math.log(target / start)));
-  var d = L.days[L.days.length - 1];
-  var st = d.result === 'win' ? 'won' : d.result === 'loss' ? 'lost' : 'pending';
-  var mk = k || d.sport || null;                  // a mixed day names its own sport
+  var d = F.d, st = F.st;
   // A surname and a market is not a bet you can place. Show who, against whom, at what line and
   // what price - the same detail the other Degenerates builds carry.
   var legs = (d.legs || []).map(function(l){
+    var mk = k || l.sport || d.sport || null;     // a ticket across sports: each leg names its own
+    if (mk && !SPORTS[mk]) mk = null;
     var nm = l.name || l.pick_name || '';
     var bet = (l.line != null ? Math.ceil(l.line) + '+ ' : '') + esc(mk ? mktLabel(mk, l.market) : l.market);
-    var vs = l.opp ? ' \u00b7 v ' + esc(mk ? abbrOf(mk, l.opp) : l.opp) : '';
+    var vs = l.opp ? ' · v ' + esc(mk ? abbrOf(mk, l.opp) : l.opp) : '';
+    var rec = l.of ? ' · cleared ' + l.hits + ' of his last ' + l.of : '';
     var px = l.odds ? '<span class="lad-leg-p">$' + (+l.odds).toFixed(2) + '</span>' : '';
+    var mark = l.result === 'win' ? '<i class="ti ti-check lad-ok"></i>' : l.result === 'loss' ? '<i class="ti ti-x lad-no"></i>'
+             : l.result === 'dnp' ? '<span class="lad-dnp">did not play</span>' : '';
     return '<div class="lad-leg">'
       + (mk ? playerImgP(mk, nm, 22) : '')
-      + '<div class="lad-leg-m"><b>' + esc(nm) + '</b><span>' + bet + vs + '</span></div>'
-      + px + '</div>';
+      + '<div class="lad-leg-m"><b>' + esc(nm) + '</b><span>' + bet + vs + rec + '</span></div>'
+      + mark + px + '</div>';
   }).join('');
-  return '<div class="deg-lad"><div class="deg-lad-h"><b>'+esc(label)+(d.sport && !k ? ' \u00b7 '+esc(String(d.sport).toUpperCase()) : '')+'</b><span>$'+start+' \u2192 $'+(target >= 1000 ? (target/1000)+'k' : target)
+  var sports = {}; (d.legs || []).forEach(function(l){ var s = l.sport || d.sport; if (s) sports[s] = 1; });
+  var sp = Object.keys(sports).map(function(s){ return SPORTS[s] ? SPORTS[s].name : String(s).toUpperCase(); }).join(' + ');
+  var climb = F.climb.length > 1 ? '<div class="lad-climb">' + F.climb.map(function(c){
+      return '<span class="lad-step ' + esc(c.result) + '">Rung ' + (c.rung || '?') + ' · $' + (+c.odds || 0).toFixed(2) + ' · '
+        + (c.result === 'win' ? 'won' : c.result === 'loss' ? 'lost' : c.result === 'void' ? 'void' : 'pending') + '</span>'; }).join('') + '</div>' : '';
+  return '<div class="deg-lad"><div class="deg-lad-h"><b>'+esc(label)+(sp && !k ? ' · '+esc(sp) : '')+'</b><span>$'+start+' → $'+(target >= 1000 ? (target/1000)+'k' : target)
     + '</span><span class="deg-lad-bank">$'+bank.toFixed(2)+'</span></div>'
     + '<div class="lad-bar"><div class="lad-bar-fill" style="width:'+(prog*100).toFixed(1)+'%"></div></div>'
-    + '<div class="deg-lad-sub">Rung '+(d.rung || '?')+(L.attempt ? ' \u00b7 attempt #'+L.attempt : '')+' \u00b7 '+esc(d.date || '')+' \u00b7 '
-    + (d.type === 'sgm' ? 'SGM' : 'multi')+(d.odds ? ' @ $'+(+d.odds).toFixed(2) : '')+' \u00b7 <b>'+st+'</b></div>'
+    + '<div class="deg-lad-sub">Rung '+(d.rung || '?')+(L.attempt ? ' · attempt #'+L.attempt : '')+' · '+esc(d.date || '')+' · '
+    + (d.type === 'sgm' ? 'SGM' : 'multi')+(d.odds ? ' @ $'+(+d.odds).toFixed(2) : '')+' · <b>'+st+'</b></div>'
+    + (F.quiet ? '<div class="lad-quiet"><i class="ti ti-alert-triangle"></i> No rung has been struck for ' + F.age + ' days. This is the last one.</div>' : '')
     + (legs ? '<div class="deg-lad-legs">'+legs+'</div>' : '')
-    + (d.book ? '<div class="deg-note" style="padding:4px 2px 0">All legs at '+esc(d.book)+'.</div>' : '')
+    + climb
+    + (d.book ? '<div class="deg-note" style="padding:4px 2px 0">All legs at '+esc(d.book)+'.'
+        + (d.rule >= 2 ? ' One leg a game, so the price is the one a multi pays. Each leg has cleared its line in at least 11 of his last 12 games and is priced better than his longer record.' : '')
+        + (F.past ? ' ' + F.past + ' earlier attempt' + (F.past === 1 ? '' : 's') + '.' : '') + '</div>' : '')
     + '</div>';
 }
 // the mixed challenge lives at /data/ladder.json, outside any sport's folder
@@ -16858,7 +16889,8 @@ function degLadder(sc){
   // One challenge, not six. The per-sport ladders were six separate $10 runs, most of them sitting
   // pending on whichever sport was between seasons; the mixed one takes the best build of the day
   // from whatever is playing.
-  var mixed = state.mixedLadder ? ladderCardFrom(state.mixedLadder, 'Mixed', null) : '';
+  // one challenge across every sport, so it is the same card whichever sport pill is on - say so
+  var mixed = state.mixedLadder ? ladderCardFrom(state.mixedLadder, 'One ladder, every sport', null) : '';
   return degSec('The Ladder', 'ti-stairs-up', '', mixed
     || '<div class="sig-empty">The ladder challenge has not picked a rung yet today.</div>');
 }
@@ -31410,6 +31442,7 @@ window.LAB = {
     else { TR_SORT.col = c; TR_SORT.dir = (c === 'name' ? 1 : -1); } render(); },
   trMkt: function(key, m){ state.view.trMkt = state.view.trMkt || {}; state.view.trMkt[key] = m; render(); },
   mbPanelProbe: function(){ return mbPanel(); },
+  ladderProbe: function(L, now){ var F = ladderFacts(L, now); return F && { st:F.st, age:F.age, quiet:F.quiet, past:F.past, climb:F.climb, html:ladderCardFrom(L, 'One ladder, every sport', null, now) }; },
   mbScopeProbe: function(){ return { only: mbScope(), sports: mbFixtures().map(function(f){ return f.key; }), ms: mbFixtures().map(function(f){ return f.ms; }) }; },
   mbListProbe: function(){ var f = mbFixtures()[state.view.mbFix || 0];
     return f ? mbCandidates(f.key, f.g, 'all') : []; },
