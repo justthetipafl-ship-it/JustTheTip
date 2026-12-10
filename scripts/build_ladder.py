@@ -609,7 +609,9 @@ def main():
             k = args.index('--strike')
             lo, hi = args[k + 1].split('-')
             strike = (int(lo), int(hi)); args = args[:k] + args[k + 2:]
-        return main_mixed(sys.argv[2], args, strike)
+        restart = '--restart' in args
+        args = [x for x in args if x != '--restart']
+        return main_mixed(sys.argv[2], args, strike, None, restart)
     base = sys.argv[1]
     book = sys.argv[2] if len(sys.argv) > 2 else LADDER_BOOK
     if not os.path.isdir(base):
@@ -1016,7 +1018,7 @@ def repair_bank(lad):
     return START
 
 
-def main_mixed(out_dir, bases, strike=None, now=None):
+def main_mixed(out_dir, bases, strike=None, now=None, restart=False):
     """One challenge across every sport: $10, the whole bank on one ~$2 multi, until it busts or
     reaches the target. Settles what is pending on every run; strikes a new rung only inside the
     `strike` window (AEST hours, e.g. (6, 11)) so the rung is drawn from the whole day's games.
@@ -1034,6 +1036,16 @@ def main_mixed(out_dir, bases, strike=None, now=None):
         lad['bank'] = repair_bank(lad)
         print('  mixed: the stored bank was empty - rebuilt from the last settled day as $%s' % lad['bank'])
     lad['peak'] = max(float(lad.get('peak') or START), float(lad['bank']))
+    if restart and lad['days']:
+        # A clean start asked for by hand: the attempt so far goes on the record as it stood, and
+        # the next rung is rung 1 on the starting bank. Nothing about the old attempt is rewritten.
+        lad['past'].append({'attempt': lad.get('attempt', 1),
+                            'rungs': len([x for x in lad['days'] if x.get('result') == 'win']),
+                            'peak': lad.get('peak', START), 'ended': _aest_today(now).isoformat(),
+                            'how': 'restarted by hand'})
+        lad['attempt'] = lad.get('attempt', 1) + 1
+        lad['days'] = []; lad['bank'] = START; lad['peak'] = START
+        print('  mixed: restarted - attempt %s begins at $%s' % (lad['attempt'], START))
 
     cache = {}
     def sport_data(sport):
@@ -1231,6 +1243,10 @@ def selftest():
         d = lad['days'][-1]
         ok('a leg that never played voids the day - it is not read as a win', d['result'] == 'void' and lad['bank'] == 19.0)
         ok('outside the strike window nothing new is struck', len(lad['days']) == 2)
+        lad = main_mixed(out, [base], None, datetime.datetime(2026, 12, 12, 3, 0), True)
+        ok('a restart files the old attempt and begins attempt 2 at $10',
+           lad['attempt'] == 2 and lad['bank'] == START and lad['past'][-1]['attempt'] == 1
+           and lad['past'][-1]['rungs'] == 1 and all(x.get('bank_before') == START for x in lad['days']))
     print('%d failed' % len(bad))
     if bad:
         sys.exit(1)
