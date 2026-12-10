@@ -5532,7 +5532,25 @@ function firstLastSection(key, g){
    STREAKERS: consecutive games clearing the POSTED line. Production derives a
    synthetic line (realisticLine2) because AFL odds were patchy; the lab has odds
    in tier 2, so a streak is only shown against a line you can actually bet.       */
-var STREAK_MIN = 4, STREAK_PIPS = 8, SIG_MAX_ROWS = 8;
+/* THE SHORTEST RUN WORTH LISTING: 8, UP FROM 4 (staging, 10 Dec 2026).
+   Ant: "4 is too low". The record agrees. 5,152 settled Streakers had their run length rebuilt from
+   the game logs (the game itself left out):
+
+       run at the time   settled   cleared again   the price needed
+       4                     970        58%              64%
+       5                     724        62%              69%
+       6                     499        64%              71%
+       7                     526        70%              77%
+       8-9                   675        75%              79%
+       10-14               1,003        81%              83%
+       15+                   755        82%              85%
+
+   A run of four to seven goes again about six times in ten and falls six or seven points short of
+   its price; from eight it is three in four or better and within three or four points. Eight also
+   halves the list (2,433 of the 5,152), which on a full slate ran to 99 rows.
+   Streakers is a take-note tile - people pick legs from it - so this is about how often a leg
+   lands, not about backing every row. */
+var STREAK_MIN = 8, STREAK_PIPS = 8, SIG_MAX_ROWS = 8;
 // A null is not always a gap. API-Football omits a counting stat rather than writing 0, so an
 // EPL row that HAS coverage (passes is recorded for anyone who played) but no shots means the
 // player took none - a real zero. A row with no coverage at all is genuinely unverifiable.
@@ -5975,6 +5993,19 @@ function streakRow(key, r){
    that it only considers the two teams in front of you, and it quotes the first rung
    that pays the signal floor rather than whatever the main line happens to be.       */
 var ELITE_TOP_N = 10, ELITE_DVP_GATE = 5, ELITE_MIN_GAMES = 4;
+/* "THE LEAGUE'S BEST AGAINST THE SOFTEST DEFENCES" IN A TEN-TEAM LEAGUE (staging, 10 Dec 2026).
+   The two gates were written for thirty teams: the top 10 players at a stat, against a bottom-5
+   defence. In the NBL that is the top 10 of about a hundred rotation players, against HALF the
+   league - so most nights most starters qualified, and the tile was neither elite nor a matchup.
+   Its NBL record: 36% won against 52% needed, over 138, in every market alike.
+   Both gates now scale with the size of the league - a sixth of the defences, a third as many
+   players as there are teams - which leaves the NBA exactly where it was (5 and 10) and makes the
+   NBL the softest 2 defences and the top 3 players. */
+function eliteGates(key){
+  var n = 0; try { n = (asArray(state.sports[key].data.teams) || []).length; } catch(e){}
+  if (!(n >= 6)) return { top:ELITE_TOP_N, dvp:ELITE_DVP_GATE };
+  return { top:Math.min(ELITE_TOP_N, Math.max(3, Math.round(n / 3))), dvp:Math.min(ELITE_DVP_GATE, Math.max(2, Math.round(n / 6))) };
+}
 // players.json is per-game in AFL, NFL and EPL but SEASON TOTALS in MLB (45 HR, not 45/gm),
 // so ranking or labelling straight off it mixes two different units. Everything here is
 // computed from gamelogs instead - one source, one unit, every sport.
@@ -6049,13 +6080,13 @@ function eliteMatchups(key, g){
         return e && e.games >= ELITE_MIN_GAMES && e.avg > 0;
       })
       .sort(function(a,b){ return lg[b.name].avg - lg[a.name].avg; })
-      .slice(0, ELITE_TOP_N).forEach(function(p, i){
+      .slice(0, eliteGates(key).top).forEach(function(p, i){
         var home = normTeam(p.team) === normTeam(g.home), away = normTeam(p.team) === normTeam(g.away);
         if (!home && !away) return;                        // league-wide ranking, this fixture's players only
         var team = home ? g.home : g.away, opp = home ? g.away : g.home;
         if (!isPlayingP(key, p.name, team)) return;
         var dr = dvpRankFor(key, opp, p.position || p.pos, k);
-        if (!dr || dr.rank > ELITE_DVP_GATE) return;       // must be a bottom-5 defence for this stat
+        if (!dr || dr.rank > eliteGates(key).dvp) return;  // must be one of the softest defences for this stat
         var key2 = p.name + '|' + k;
         if (seen[key2]) return;
         seen[key2] = 1;
@@ -6438,7 +6469,24 @@ function vacatedNote(key, team){
         than a 6.2 at $1.62, and score alone can't see that.
      3. where a two-way market exists the vig is stripped from the pair, giving the
         book's own fair probability to price the model against.                     */
-var GL_SCORE = 5.5, DR_SCORE = -3.5, GL_MIN_GAMES = 3, GL_RUNGS = 6;
+/* TWO GATES TIGHTENED FROM THE SETTLED RECORD (staging, 10 Dec 2026). 1,264 graded rows.
+
+   GAMES. Three games was production's floor. Rows on under six games lost on both tiles (Death
+   Riders 44% won against 54% needed, on 32; Green Lights 38% against 35%, on 8). Six it is.
+
+   HOW FAR THE MODEL HAS TO DISAGREE WITH THE BOOK. `edge` is the model's chance less the book's
+   own no-margin chance. Death Riders by edge:
+        under 15 points     432 rows    52% won, 56% needed
+        15 to 25            195         54%      53%
+        25 and over         234         62%      51%
+   The tile earns its keep only where the model disagrees a lot, so an under now needs 15 points.
+   Green Lights has too few rows with an edge recorded (139) to draw a line that fine; its weakest
+   band is the one under 5 points (46% won, 48% needed), so an over needs 5.
+   Where the book posts no two-way line there is no edge to test, and the row stands on its score.
+
+   WHAT THIS DOES NOT FIX: Green Lights on NBA is 47% won against 52% needed over 259, across every
+   market. That is the model's calibration on overs, not a gate, and it is still open. */
+var GL_SCORE = 5.5, DR_SCORE = -3.5, GL_MIN_GAMES = 6, GL_RUNGS = 6, GL_EDGE_MIN = 0.05, DR_EDGE_MIN = 0.15;
 /* Markets the trust gate held back on this render, per sport, so the band can say so once. */
 var GL_QUIET = {};
 // Platt scaling fitted by walk-forward backtest (tools/calibrate.js, 20 Sep 2026). The model is
@@ -6717,6 +6765,7 @@ function ouSignals(key, g, kind){
           // Where the model can't separate winners from losers, EV is noise dressed as maths -
           // so it neither filters nor ranks; the score does, and EV shows as information.
           if (evTrusted(key) && row.ev <= 0) return;     // the model likes it but the price doesn't pay
+          if (row.edge != null && row.edge < (over ? GL_EDGE_MIN : DR_EDGE_MIN)) return;   // see GL_EDGE_MIN
           if (!best || row.ev > best.ev) best = row;
         });
         if (best) out.push(best);
@@ -10964,7 +11013,7 @@ function signalsSection(key, g){
     ? SPORTS[key].name+' config.js lists no elite or DVP stats, so there is nothing to rank on.'
     : (!(asArray(S.data.dvp)||[]).length
         ? 'dvp.json returned nothing for '+SPORTS[key].name+', so no defence can be graded.'
-        : 'No league top-'+ELITE_TOP_N+' player in this fixture draws a bottom-'+ELITE_DVP_GATE
+        : 'No league top-'+eliteGates(key).top+' player in this fixture draws a bottom-'+eliteGates(key).dvp
           + ' defence for their stat at a priced line.');
   // Two bands: things with a price attached, and things that only tell you something.
   SIG_QUIET = [];
@@ -30873,6 +30922,8 @@ window.LAB = {
   bkMinutesProbe: function(key, team){ return { facts:bkMinutesFacts(key, team), html:bkMinutesSide(key, team) }; },
   bkLineupProbe: function(key, g){ return lineupSection(key, g); },
   injAgeProbe: function(key, g, now){ return injAgeFacts(key, g, now); },
+  eliteGatesProbe: function(key){ return eliteGates(key); },
+  sigGatesProbe: function(){ return { streakMin:STREAK_MIN, glGames:GL_MIN_GAMES, glEdge:GL_EDGE_MIN, drEdge:DR_EDGE_MIN }; },
   bkLeadProbe: function(key, mkt, r, part){ return bkLeadFacts(key, mkt, r, part); },
   bkMore: function(part){ var m = state.view.bkMore = state.view.bkMore || {}; m[part] = !m[part]; render(); },
   bkMinProbe: function(key, name, mkt){ return bkMinFacts(key, name, mkt); },
