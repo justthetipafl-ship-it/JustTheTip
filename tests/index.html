@@ -457,6 +457,7 @@
   .l5-foot b{font-family:var(--font-display);font-weight:800;font-size:11px;color:var(--text-2);margin-left:3px;}
   .l5-none{font-size:11px;color:var(--text-3);padding:6px 0;}
   .sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:7px;}
+  .deg-pick{justify-content:center;margin:10px 0 0;}
   .sl-chip{font-size:10px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;padding:4px 9px;
     border-radius:999px;border:1px solid var(--border);background:var(--surface-2);color:var(--text-3);cursor:pointer;}
   .sl-chip.on{border-color:var(--accent);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);}
@@ -13382,17 +13383,28 @@ var MB_MODES = [['signals','Signals'],['safe','100%er'],['form','Form'],['value'
 // having, Longshot is the priced-up end where it has to be a big one.
 var MB_VALUE_MAX = 2.50, MB_LOTTO_MIN = 4.00;
 var MB_MIN_GAMES = 4, MB_MAX_CARDS = 14;
+function mbScope(){
+  /* On the Degen Crew page the sport pills above the builder are its sport filter too. Without
+     this the picker listed every active sport's games whichever pill was on. Anywhere else (a
+     fixture page opening the builder on its own game) the list stays every sport. */
+  var v = state.view, f = v.crewSport;
+  return (v.tab === 'crew' && f && f !== 'all' && SPORTS[f] && v.active[f]) ? f : null;
+}
 function mbFixtures(){
-  var out = [];
+  var out = [], only = mbScope();
   Object.keys(SPORTS).forEach(function(key){
     if (!state.view.active[key]) return;
+    if (only && key !== only) return;
     var hz = fixtureHorizon(key);
     (asArray(state.sports[key].data.fixture) || []).forEach(function(g, i){
       if (gameStart(g).ms && gameStart(g).ms < Date.now() - 3*36e5) return;   // done and dusted
       if (!inFixtureWindow(key, g, hz)) return;
-      out.push({ key:key, i:i, g:g });
+      out.push({ key:key, i:i, g:g, ms:gameStart(g).ms || 0 });
     });
   });
+  // soonest first across sports, THEN the cap: cutting at 40 in sport order meant one sport with a
+  // long fixture list filled every slot and the others never reached the picker
+  out.sort(function(a, b){ return (a.ms || Infinity) - (b.ms || Infinity); });
   return out.slice(0, 40);
 }
 function mbBookName(){ var b = mbBook(); return b || null; }
@@ -16426,13 +16438,14 @@ function crewPage(){
       + '<option value="">Best single book'+(auto ? ' (' + esc(auto) + ')' : '')+'</option>'
       + books.map(function(b){ return '<option value="'+esc(b)+'"'+(b === chosen ? ' selected' : '')+'>'+esc(b)+'</option>'; }).join('')+'</select>'
       + '<span class="deg-note">'+(book ? 'Every leg priced at '+esc(book)+' \u2014 one ticket you can actually place.'
-          : 'No book prices every sport in view.')
+          : 'No single book prices every sport here, so each leg shows its best price.')
       + (auto ? ' Picked automatically as the book covering the most of this round.' : '')
       + (sc.sc === 'mixed' && books.length ? ' Books listed price every sport in view.' : '')+'</span></div>';
     var body = which === 'build' ? degSec('Multi Builder', 'ti-layers-subtract', '', mbPanel())
              : which === 'train' ? degTrain(sc, book) : which === 'pyr' ? degPyramid(sc, book)
              : which === 'yank' ? degYankee(sc, book) : degLadder(sc);
-    return crewHead(f, active) + back + bar + body;
+    // the builder carries its own book picker; a second one above it only disagreed with it
+    return crewHead(f, active) + back + (which === 'build' ? '' : bar) + body;
   }
 
   var waiting = [], caps = {};
@@ -16729,7 +16742,15 @@ function degPyramidLegs(sc, book){
   return (cache && cache.sc === sc.sc && cache.book === (book || '') && cache.stat === state.view.degStat) ? cache.legs : null;
 }
 function degPyramid(sc, book){
-  if (sc.sc === 'mixed') return degSec('The Pyramid', 'ti-triangle', '', '<div class="sig-empty">A pyramid is one stat - pick a sport above to build one.</div>');
+  if (sc.sc === 'mixed'){
+    // one stat means one sport: offer the sports that have games, rather than a dead end
+    var can = sc.active.filter(function(a){ return state.sports[a].t3 !== 'ready' || crewGames(a).length; });
+    var go = state.view.tab === 'crew' ? 'crewSport' : 'degSport';
+    return degSec('The Pyramid', 'ti-triangle', '', '<div class="sig-empty">A pyramid is built from one stat, so it needs one sport.'
+      + (can.length ? ' Build it for:<div class="sl-bar deg-pick">' + can.map(function(a){
+          return '<button class="sl-chip" onclick="LAB.'+go+'(\''+a+'\')">'+esc(SPORTS[a].name)+'</button>'; }).join('') + '</div>'
+        : ' None of the sports switched on has a game coming up.') + '</div>');
+  }
   var k = sc.sc, mk = (state.sports[k].config || {}).oddsMkts || [];
   var dflt = DEG_PYR_DEFAULT[k] && mk.some(function(m){ return m[0] === DEG_PYR_DEFAULT[k]; }) ? DEG_PYR_DEFAULT[k] : ((mk[0] || [])[0]);
   var stat = state.view.degStat && mk.some(function(m){ return m[0] === state.view.degStat; }) ? state.view.degStat : dflt;
@@ -29762,7 +29783,11 @@ window.LAB = {
     /* Changing sport while the Cheat Sheet is open should change the sheet, not throw you back
        to the grid - the chips ARE its sport selector. Every other tile is scoped to the sport
        it was opened from, so those still close. */
-    if (state.view.crewTile !== 'sheet') state.view.crewTile = null;
+    var open = state.view.crewTile || '';
+    // the Degenerates tools follow the pills as well (All = mixed, a sport = that sport), so they
+    // stay open too; the builder's game picker starts again at the first game of the new sport
+    if (open !== 'sheet' && open.indexOf('deg:') !== 0) state.view.crewTile = null;
+    state.view.mbFix = 0;
     render();
   },
   resSport: function(k){ state.view.resSport = k; render(); },
@@ -31385,6 +31410,7 @@ window.LAB = {
     else { TR_SORT.col = c; TR_SORT.dir = (c === 'name' ? 1 : -1); } render(); },
   trMkt: function(key, m){ state.view.trMkt = state.view.trMkt || {}; state.view.trMkt[key] = m; render(); },
   mbPanelProbe: function(){ return mbPanel(); },
+  mbScopeProbe: function(){ return { only: mbScope(), sports: mbFixtures().map(function(f){ return f.key; }), ms: mbFixtures().map(function(f){ return f.ms; }) }; },
   mbListProbe: function(){ var f = mbFixtures()[state.view.mbFix || 0];
     return f ? mbCandidates(f.key, f.g, 'all') : []; },
   mbPinProbe: function(key, i){ var g = (state.sports[key].data.fixture || [])[i];
