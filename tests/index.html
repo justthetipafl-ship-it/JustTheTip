@@ -2938,6 +2938,9 @@
   .mk-more{margin-top:14px;padding-top:14px;border-top:1px solid var(--border);}
   .mk-more[hidden]{display:none;}
   @media (max-width:720px){ .mk-ld-t{grid-template-columns:repeat(2,minmax(0,1fr));} .mk-lt.opp{grid-column:1 / -1;} .mk-lt b{font-size:24px;} }
+  /* the radar's axis labels were cut off at the edge of the drawing */
+  body.mk-on .rdr-wrap svg{overflow:visible;}
+  .mk-ld-t:has(.mk-lt:nth-child(4):last-child){grid-template-columns:repeat(4,minmax(0,1fr));}
 </style>
 </head>
 <body class="auth-locked">
@@ -8296,6 +8299,9 @@ function radarMarkets(key, p, opp){
     var lg = leagueAvg(key, m[0])[p.name];
     if (!lg || !(lg.avg > 0)) return;
     var od = bestPriceFor(key, p.name, m[0]);
+    // 10 Dec 2026: a receiver's radar listed Rush Yds 0.8 a game and Rush Att 0.2. A market he is
+    // neither priced in nor averages one of is not his market.
+    if (bkOn(key) && !od && !(lg.avg >= 1)) return;
     var dr = dvpRankFor(key, opp, p.position, m[0]);
     rows.push({ label:m[1], avg:lg.avg, od:od, dvp:dr });
   });
@@ -14982,10 +14988,11 @@ function playerPanel(){
      still open the right place. */
   var ppParts = [['profile', key === 'nfl' ? 'Usage' : 'Scoring'], ['ground','Ground'], ['air','Air'], ['arm','Arm'], ['radar','Radar'], ['cover','Coverage']]
     .filter(function(t){
-      if (t[0] === 'ground') return key === 'nfl' && !!groundRunner(key, name);
-      if (t[0] === 'air') return key === 'nfl' && !!groundReceiver(key, name);
-      if (t[0] === 'arm') return key === 'nfl' && !!groundPasser(key, name);
-      if (t[0] === 'profile') return key === 'nfl' || key === 'nba';
+      var vol = key === 'nfl' ? bkNflVolume(key, name) : {};
+      if (t[0] === 'ground') return key === 'nfl' && !!groundRunner(key, name) && vol.ground;
+      if (t[0] === 'air') return key === 'nfl' && !!groundReceiver(key, name) && vol.air;
+      if (t[0] === 'arm') return key === 'nfl' && !!groundPasser(key, name) && vol.arm;
+      if (t[0] === 'profile') return (key === 'nfl' && !vol.qb) || key === 'nba';
       if (t[0] === 'radar') return key === 'nfl';
       if (t[0] === 'cover') return key === 'nfl' && !!((state.sports[key].idx.byName || {})[name] || {}).cov;
       return false;
@@ -19794,7 +19801,9 @@ function ddDrivers(key, mkt){
       if (seen[f] || f === mkt || skip[f] || markets[f]) continue;
       // 9 Dec 2026: "made field goals drive points" is the stat described, not explained. Makes
       // are left out on the new layout; attempts and minutes - the opportunity - stay.
-      if (bkOn() && /^(fgm|ftm|fg3m|fg2m|tpm|threesMade|twosMade)$/i.test(f)) continue;
+      // (10 Dec: this was written bkOn() with no sport, which is always false, so it never ran.)
+      // The same goes for a longest catch or an explosive play: they are the yards, counted again.
+      if (bkOn(key) && /^(fgm|ftm|fg3m|fg2m|tpm|threesMade|twosMade|longRec|longRush|longComp|expRec|expRush|expPass)$/i.test(f)) continue;
       if (typeof row[f] !== 'number') continue;
       seen[f] = 1; fields.push(f);
     }
@@ -22578,10 +22587,16 @@ function bkXRoleParts(key, mkt, r){
   var out = [];
   if (key === 'nba') out = (BK_ROLE_NBA[mkt] || BK_ROLE_COMBO).slice();
   if (key === 'nfl'){
-    var has = { ground:!!groundRunner(key, r.name), air:!!groundReceiver(key, r.name), arm:!!groundPasser(key, r.name) };
+    var vol = bkNflVolume(key, r.name);
+    var has = { ground:!!groundRunner(key, r.name) && vol.ground, air:!!groundReceiver(key, r.name) && vol.air, arm:!!groundPasser(key, r.name) && vol.arm };
     var names = { ground:'Ground', air:'Air', arm:'Arm' }, lead = BK_NFL_LEAD[mkt];
+    // the market's own panel is always offered if there is one: a receiver priced for rushing yards
+    // is asking about his carries, however few
+    if (lead && !has[lead] && ({ ground:groundRunner, air:groundReceiver, arm:groundPasser })[lead](key, r.name)) has[lead] = true;
     if (lead && has[lead]) out.push([lead, names[lead]]);
-    out.push(['usage', 'Usage']);
+    // Usage is the skill-position panel (carry share, target share, red-zone touches). A
+    // quarterback's own version of it is Arm.
+    if (!vol.qb) out.push(['usage', 'Usage']);
     ['air', 'ground', 'arm'].forEach(function(k){ if (k !== lead && has[k]) out.push([k, names[k]]); });
     if (((state.sports[key].idx.byName || {})[r.name] || {}).cov) out.push(['cover', 'Coverage']);
     out.push(['radar', 'Radar']);
@@ -22779,6 +22794,20 @@ function bkXMin(key, mkt, r){
     + '<div class="mk-dim" style="margin-top:8px">Per-40 figures are his total ' + esc(lab.toLowerCase()) + ' over his total minutes, times forty (an NBL game is 40 minutes). '
     + 'Shots are field-goal attempts. Games he did not play are left out, and nothing here projects tonight’s minutes.</div>';
 }
+/* DOES HE DO ENOUGH OF IT TO HAVE A PANEL ABOUT IT (10 Dec 2026). The audit found Amon-Ra St. Brown,
+   a receiver, with a "Ground" panel built on two carries - nine rows, most of them dashes - and
+   Jared Goff with the skill-position Usage panel reading "Target share 0%". A panel was offered
+   to anyone with one play of the kind. It now takes a real share of the work this season:
+   20 carries for Ground, 15 targets for Air, 50 passes for Arm. */
+function bkNflVolume(key, name){
+  var cs = curSeason(key), car = 0, tgt = 0, att = 0;
+  bkLogs(key, name).forEach(function(x){
+    if (+(x.Year || x.year) !== cs) return;
+    car += +x.rushAtt || 0; tgt += +x.targets || 0; att += +x.passAtt || 0;
+  });
+  var P = (state.sports[key].idx.byName || {})[name] || {};
+  return { ground:car >= 20, air:tgt >= 15, arm:att >= 50, qb:String(P.position || P.pos || '').toUpperCase() === 'QB' || att >= 50, carries:car, targets:tgt, passes:att };
+}
 /* ===== THE HEADLINE OF A RESEARCH PANEL (staging, 10 Dec 2026) ================================
    An audit of all 80 research panels found them strong on data and hard to read: 250-400 words
    and 60-100 numbers at one size, the actual read tucked into a small chip, 1,600px of rows with
@@ -22800,29 +22829,48 @@ function bkXMin(key, mkt, r){
    The first two panels, as the pattern: NBA Scoring and NFL Air. BK_LEADS is the whole of what a
    panel needs to join them - a list of game-log columns and the market to rank the opponent on. */
 var BK_LEADS = {
-  'nba:pts': { tiles:[['Points','points'], ['Shots','fga'], ['Free-throw attempts','fta'], ['Minutes','minutes']], dvp:'points', gives:'points' },
-  'nfl:air': { tiles:[['Targets','targets'], ['Target share','tgtShare','%'], ['Air yards','airYds'], ['Snap share','snapPct','%']], dvp:'recYds', gives:'receiving yards' }
+  'nba:pts':    { tiles:[['Points','points'], ['Shots','fga'], ['Free-throw attempts','fta'], ['Minutes','minutes']], dvp:'points', gives:'points' },
+  'nba:play':   { tiles:[['Assists','assists'], ['Minutes','minutes'], ['Turnovers','turnovers','','n'], ['Shots','fga']], dvp:'assists', gives:'assists' },
+  'nba:glass':  { tiles:[['Rebounds','rebounds'], ['Offensive rebounds','oreb'], ['Defensive rebounds','dreb'], ['Minutes','minutes']], dvp:'rebounds', gives:'rebounds' },
+  'nba:deep':   { tiles:[['Threes made','threes'], ['Threes attempted','threesAtt'], ['Shots','fga'], ['Minutes','minutes']], dvp:'threes', gives:'threes' },
+  'nba:stk':    { tiles:[['Steals','steals'], ['Blocks','blocks'], ['Minutes','minutes'], ['Fouls','fouls','','n']], dvp:'$mkt', gives:'$mkt' },
+  'nba:dd':     { tiles:[['Points','points'], ['Rebounds','rebounds'], ['Assists','assists'], ['Minutes','minutes']], dvp:'$mkt', gives:'$mkt' },
+  'nfl:air':    { tiles:[['Targets','targets'], ['Target share','tgtShare','%'], ['Air yards','airYds'], ['Snap share','snapPct','%']], dvp:'recYds', gives:'receiving yards' },
+  'nfl:ground': { tiles:[['Carries','rushAtt'], ['Rushing yards','rushYds'], ['Snap share','snapPct','%'], ['Targets','targets']], dvp:'rushYds', gives:'rushing yards' },
+  'nfl:arm':    { tiles:[['Pass attempts','passAtt'], ['Completions','passComp'], ['Passing yards','passYds'], ['Sacks taken','sacks','','n']], dvp:'passYds', gives:'passing yards' },
+  'nfl:usage':  { tiles:[['Snap share','snapPct','%'], ['Targets','targets'], ['Carries','rushAtt'], ['Target share','tgtShare','%']], dvp:'$mkt', gives:'$mkt' },
+  'nhl:ice':    { tiles:[['$mkt','$mkt'], ['Ice time','toiMin'], ['Shots','shots'], ['Power-play time','ppToi']], dvp:'$mkt', gives:'$mkt' },
+  'nbl:min':    { tiles:[['$mkt','$mkt'], ['Minutes','minutes'], ['Shots','fga'], ['Free-throw attempts','fta']], dvp:'$mkt', gives:'$mkt' }
 };
-var BK_LEAD_MOVE = 0.07, BK_LEAD_MIN = 6;
+/* WHEN A TILE IS COLOURED. Up or down 7% on his season - but only where a five-game swing can be
+   read at all: he has six games, and he averages at least two of the thing. A man who averages
+   0.2 blocks and has one in his last five is "up 110%", which is one block. Those tiles stay grey.
+   So do the ones where less is not worse (turnovers, fouls, sacks taken): the figure is shown,
+   the page does not rule on it. */
+var BK_LEAD_MOVE = 0.07, BK_LEAD_MIN = 6, BK_LEAD_BASE = 2;
 function bkLeadFacts(key, mkt, r, part){
   var spec = BK_LEADS[key + ':' + part]; if (!spec) return null;
   var cs = curSeason(key);
   // games he played: a row with nothing in any of the panel's columns is a game he sat out
+  var get = function(x, f){ if (f === '$mkt'){ var v = bkVal(key, x, mkt); return v == null ? NaN : +v; } return +x[f]; };
   var played = bkLogs(key, r.name).filter(function(x){                                    // newest first
-    return spec.tiles.some(function(t){ return (+x[t[1]] || 0) > 0; }); });
+    return spec.tiles.some(function(t){ return t[1] !== '$mkt' && (+x[t[1]] || 0) > 0; }); });
   var season = played.filter(function(x){ return +(x.Year || x.year) === cs; });
   if (!season.length) return null;
-  var avg = function(rows, f){ var n = 0, sum = 0; rows.forEach(function(x){ var v = +x[f]; if (isFinite(v)){ n++; sum += v; } }); return n ? sum / n : null; };
+  var avg = function(rows, f){ var n = 0, sum = 0; rows.forEach(function(x){ var v = get(x, f); if (isFinite(v)){ n++; sum += v; } }); return n ? sum / n : null; };
   var l5 = season.slice(0, 5);
   var tiles = spec.tiles.map(function(t){
     var a = avg(season, t[1]), b = avg(l5, t[1]);
-    var move = (a && b != null && season.length >= BK_LEAD_MIN) ? (b - a) / a : null;
-    return { label:t[0], unit:t[2] || '', season:a, l5:b, move:move,
-             tone:move == null ? '' : move >= BK_LEAD_MOVE ? 'up' : move <= -BK_LEAD_MOVE ? 'down' : '' };
-  }).filter(function(t){ return t.l5 != null; });
+    var move = (a > 0 && b != null && season.length >= BK_LEAD_MIN) ? (b - a) / a : null;
+    var readable = move != null && a >= BK_LEAD_BASE && b >= 0 && t[3] !== 'n';
+    return { label:t[0] === '$mkt' ? String(bkLabel(key, mkt) || mkt) : t[0], unit:t[2] || '', season:a, l5:b, move:move,
+             tone:!readable ? '' : move >= BK_LEAD_MOVE ? 'up' : move <= -BK_LEAD_MOVE ? 'down' : '' };
+  }).filter(function(t){ return t.l5 != null && t.season != null && (t.season > 0 || t.l5 > 0); });
   var P = (state.sports[key].idx.byName || {})[r.name] || {}, pos = P.position || P.pos || '';
-  var dv = null; try { dv = r.opp ? dvpRankFor(key, r.opp, pos, spec.dvp) : null; } catch(e){}
-  var opp = dv && dv.rank ? { rank:dv.rank, total:dv.total, allowed:dv.allowed, pos:pos, gives:spec.gives,
+  // '$mkt': rank the opponent on the market the row is in, and name it as the page names it
+  var dvMkt = spec.dvp === '$mkt' ? mkt : spec.dvp, gives = spec.gives === '$mkt' ? (/td/i.test(mkt) ? 'touchdowns' : String(bkLabel(key, mkt) || mkt).toLowerCase()) : spec.gives;
+  var dv = null; try { dv = r.opp ? dvpRankFor(key, r.opp, pos, dvMkt) : null; } catch(e){}
+  var opp = dv && dv.rank ? { rank:dv.rank, total:dv.total, allowed:dv.allowed, pos:pos, gives:gives,
       tone:dv.rank <= dv.total / 3 ? 'up' : dv.rank > dv.total * 2 / 3 ? 'down' : '' } : null;
   return { n:season.length, l5n:l5.length, tiles:tiles, opp:opp, team:r.opp };
 }
@@ -22833,10 +22881,11 @@ function bkLead(key, mkt, r, part){
   var moved = f.tiles.filter(function(t){ return t.tone; }).sort(function(a, b){ return Math.abs(b.move) - Math.abs(a.move); });
   var say;
   if (f.n < BK_LEAD_MIN) say = 'He has ' + f.n + ' game' + (f.n === 1 ? '' : 's') + ' this season, too few to say what has changed.';
-  else if (!moved.length) say = 'Over his last ' + f.l5n + ' games nothing here has moved more than ' + Math.round(BK_LEAD_MOVE * 100) + '% from his season.';
+  else if (!moved.length) say = 'Over his last ' + f.l5n + ' games nothing here has clearly moved from his season.';
   else say = 'Over his last ' + f.l5n + ' games his ' + moved.slice(0, 2).map(function(t){
-      return '<b>' + esc(t.label.toLowerCase()) + (/s$/.test(t.label) ? ' are ' : ' is ') + (t.move > 0 ? 'up ' : 'down ') + Math.abs(Math.round(t.move * 100)) + '%</b>'; }).join(' and ')
-    + ' on his season' + (moved.length < f.tiles.length ? '; the rest is level.' : '.');
+      return '<b>' + esc(t.label.toLowerCase()) + (/(share|time|taken)$/i.test(t.label) ? ' is ' : ' are ') + (t.move > 0 ? 'up ' : 'down ') + Math.abs(Math.round(t.move * 100)) + '%</b>'; }).join(' and ')
+    // "the rest is level" only when it is: with three or more moved, the tiles say so themselves
+    + ' on his season' + (moved.length <= 2 && moved.length < f.tiles.length ? '; the rest is level.' : '.');
   if (f.opp) say += ' ' + esc(abbrOf(key, f.team)) + ' give up the <b>' + ord(f.opp.rank) + '-most ' + esc(f.opp.gives) + '</b>'
     + (f.opp.pos ? ' to his position' : '') + ' of ' + f.opp.total + ' teams.';
   var tile = function(t){

@@ -38,7 +38,8 @@ async function one(sport, tab, part, cols, played, mkt) {
   cols.forEach((c, i) => {
     const T = f.tiles[i], a = avg(mine, c), b = avg(mine.slice(0, 5), c);
     if (!near(T.season, a) || !near(T.l5, b) || !near(T.move, (b - a) / a)) bad.push(c + ': page ' + T.season + '/' + T.l5 + ' hand ' + a + '/' + b);
-    const want = (b - a) / a >= 0.07 ? 'up' : (b - a) / a <= -0.07 ? 'down' : '';
+    // coloured only where a five-game swing can be read: he averages at least two of the thing
+    const want = a < 2 || b < 0 ? '' : (b - a) / a >= 0.07 ? 'up' : (b - a) / a <= -0.07 ? 'down' : '';
     if (T.tone !== want) bad.push(c + ' tone ' + T.tone + ' want ' + want);
   });
   ok('each tile is his last 5 and his season from the raw logs, and its colour follows the 7% rule', bad.length === 0, bad.join('; '));
@@ -64,7 +65,35 @@ async function one(sport, tab, part, cols, played, mkt) {
   ok('a panel that has no headline yet is not folded', !/class="mk-more"/.test(html) && !/class="mk-ld"/.test(html));
   LAB.bkX('form'); LAB.bkOpen(id);
 }
+async function rules() {
+  console.log('WHAT GETS A PANEL, AND WHAT GETS A COLOUR');
+  const t = await boot('nfl'); await t.focus(0);
+  const LAB = t.LAB, S = t.S; LAB.bkForce(true);
+  const logs = Array.isArray(S.data.gamelogs) ? S.data.gamelogs : [], cs = Math.max(...logs.map(r => +r.Year || 0));
+  const tot = {}; logs.forEach(r => { if (+r.Year !== cs) return; const x = tot[r.Player] = tot[r.Player] || { car: 0, tgt: 0, att: 0 }; x.car += +r.rushAtt || 0; x.tgt += +r.targets || 0; x.att += +r.passAtt || 0; });
+  const fx = S.data.fixture || [];
+  let seen = { wr: 0, qb: 0 }, bad = [];
+  for (let i = 0; i < fx.length && (seen.wr < 3 || seen.qb < 1); i++) {
+    for (const [mkt, tab] of [['recYds', 'receiving'], ['passYds', 'passing']]) {
+      const rows = LAB.bkProbe('nfl', fx[i], mkt).rows || []; if (!rows.length) continue;
+      LAB.focus('nfl', i); LAB.bkMode('markets'); LAB.bkTab(tab); await t.wait(150);
+      for (const r of rows.slice(0, 4)) {
+        const id = [...t.app().innerHTML.matchAll(/LAB\.bkOpen\('([^']+)'\)/g)].map(m => m[1].replace(/&#39;/g, "'").replace(/\\'/g, "'")).find(x => x.endsWith('|' + r.name));
+        if (!id || !tot[r.name]) continue;
+        LAB.bkX('role'); LAB.bkOpen(id); await t.wait(150);
+        const h = t.app().innerHTML, parts = [...((/<div class="mk-xr"[^>]*>([\s\S]*?)<\/div>/.exec(h) || [])[1] || '').matchAll(/bkX\('([a-z]+)'\)/g)].map(m => m[1]);
+        const T = tot[r.name];
+        if (mkt === 'recYds') { seen.wr++; if (parts.includes('ground') && T.car < 20) bad.push(r.name + ' has Ground on ' + T.car + ' carries'); }
+        if (mkt === 'passYds') { seen.qb++; if (parts.includes('usage')) bad.push(r.name + ' (QB) has the skill-position Usage panel'); if (!parts.includes('arm') && T.att >= 50) bad.push(r.name + ' has no Arm'); }
+        LAB.bkOpen(id);
+      }
+    }
+  }
+  if (seen.wr + seen.qb === 0) { console.log('  skip - no priced NFL receivers or quarterbacks on the next games'); return; }
+  ok('10 Dec: a receiver gets no Ground panel on a handful of carries, and a quarterback no skill-position Usage (' + seen.wr + ' receivers, ' + seen.qb + ' QBs)', bad.length === 0, bad.join('; '));
+}
 (async () => {
+  await rules();
   await one('nba', 'points', 'pts', ['points', 'fga', 'fta', 'minutes'], z => +z.minutes > 0 || +z.points > 0 || +z.fga > 0);
   await one('nfl', 'receiving', 'air', ['targets', 'tgtShare', 'airYds', 'snapPct'], z => +z.targets > 0 || +z.tgtShare > 0 || +z.airYds > 0 || +z.snapPct > 0, 'recYds');
   console.log(pass + ' passed, ' + fail + ' failed');
