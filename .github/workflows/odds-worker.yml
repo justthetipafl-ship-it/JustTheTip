@@ -122,7 +122,15 @@ jobs:
             if [ "$MODE" = "sweep" ]; then
               python3 scripts/fetch_odds.py "$ID" "$PATH_" --force || { echo "  ($ID sweep failed - continuing)"; echo "$ID" >> /tmp/odds_failed; }
             else
-              # the slow tier first: if it pulls, the file is fresh and the fast gate below skips;
+              # KEEP-FRESH, before anything else (10 Dec 2026). The three daily sweeps hang on GitHub's
+              # own cron, which drops runs: the 12:05 sweep did not fire on 10 Dec and NBA and NFL
+              # prices sat nine hours old the evening before their games - the health check failed
+              # twice and the page warned of stale prices. This asks the question directly: a game
+              # inside a day and prices more than five hours old means pull, whoever started the run.
+              # If it pulls, the gates below see a fresh file and skip.
+              python3 scripts/fetch_odds.py "$ID" "$PATH_" --within 24 --every 300 \
+                || { echo "  ($ID keep-fresh failed - continuing)"; echo "$ID" >> /tmp/odds_failed; }
+              # the slow tier next: if it pulls, the file is fresh and the fast gate below skips;
               # if it skips, the fast gate decides exactly as it always has
               if [ "${EARLY:-0}" != "0" ]; then
                 python3 scripts/fetch_odds.py "$ID" "$PATH_" --within "$EARLY" --every "$EARLYEVERY" \

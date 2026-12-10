@@ -28,19 +28,28 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   const row = (o, u, ol, ul) => ({ player: who, market: 'points', line: r.ln.line, book: 'Novig', over: o, under: u, overLiq: ol, underLiq: ul });
 
   console.log('THE ARITHMETIC');
+  /* 9 Dec 2026: the exchange figure is a floor, and is the yardstick only when it clears +2%.
+     These checks used the book's own price, which on live data usually does not clear it - so
+     they asked for "E" and were handed the local average. They now use prices that do clear it
+     (PO for an over, PU for an under), and the fall-back is tested in its own right below. */
+  const PO = 2.10, PU = 2.40;
   set([row(1.80, 2.17, 300, 420)]);
-  let e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', b).ev;
-  ok('an over is measured against the exchange\'s under', e && e.src === 'E' && near(e.p, 1 - 1 / 2.17) && near(e.fair, 1 / (1 - 1 / 2.17)) && near(e.ev, b * (1 - 1 / 2.17) - 1), 'fair ' + (e ? e.fair.toFixed(3) : '-') + ', ' + (e ? (e.ev * 100).toFixed(1) : '-') + '% at ' + b);
+  let e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', PO).ev;
+  ok('an over is measured against the exchange\'s under', e && e.src === 'E' && near(e.p, 1 - 1 / 2.17) && near(e.fair, 1 / (1 - 1 / 2.17)) && near(e.ev, PO * (1 - 1 / 2.17) - 1), 'fair ' + (e ? e.fair.toFixed(3) : '-') + ', ' + (e ? (e.ev * 100).toFixed(1) : '-') + '% at ' + b);
   ok('with the money resting on that under as its depth', e && e.depth === 420 && e.by === 'Novig');
-  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'under', bu).ev;
-  ok('an under is measured against the exchange\'s over, and its depth', e && e.src === 'E' && near(e.ev, bu * (1 - 1 / 1.80) - 1) && e.depth === 300);
-  ok('a price exactly at the exchange-implied fair price is worth nothing', Math.abs(LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', 1 / (1 - 1 / 2.17)).ev.ev) < 1e-9);
+  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'under', PU).ev;
+  ok('an under is measured against the exchange\'s over, and its depth', e && e.src === 'E' && near(e.ev, PU * (1 - 1 / 1.80) - 1) && e.depth === 300);
+  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', 1 / (1 - 1 / 2.17)).ev;
+  ok('a price exactly at the exchange-implied fair price is not marked up by the exchange', !e || e.src !== 'E' || Math.abs(e.ev) < 1e-9, e ? e.src + ' ' + (e.ev * 100).toFixed(1) + '%' : 'no yardstick');
+  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', 1.20).ev;
+  ok('9 Dec: a floor far below zero is never shown as the value; the local average is used if there is one, else the floor stands alone',
+     !e || (e.src === 'M' && e.ex && e.ex.src === 'E' && e.ex.ev < 0) || (e.src === 'E' && e.ev < 0), e ? e.src + ' ' + (e.ev * 100).toFixed(1) + '%' : 'no yardstick');
 
   console.log('DEPTH');
   set([row(1.80, 2.17, 300, 99)]);
   e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'over', b).ev;
   ok('under $100 resting the exchange is not used at all', !e || e.src !== 'E', e ? 'falls back to ' + e.src : 'no yardstick');
-  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'under', bu).ev;
+  e = LAB.bkEvProbe('nba', r.name, 'points', r.ln.line, 'under', PU).ev;
   ok('each side is judged on its own depth', e && e.src === 'E' && e.depth === 300);
 
   console.log('ORDER OF YARDSTICKS');

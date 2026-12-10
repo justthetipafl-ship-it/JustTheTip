@@ -139,7 +139,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     if (!html) { console.log('  skip - nothing on the next games is above its fair price right now'); continue; }
     const btns = html.match(/<button type="button" class="mk-p[^"]*"[\s\S]*?<\/button>/g) || [];
     const greens = btns.filter(b => /class="mk-p ev[12]"/.test(b));
-    ok('a green price carries its figure and its yardstick in words, not colour alone', greens.length > 0 && greens.every(b => /<span class="mk-ev">\+\d+\.\d% [PEM]<\/span>/.test(b) && /fair price \d+\.\d\d \((Pinnacle, margin removed|average of \d+ books, margin removed)\)/.test(b)), greens.length + ' green');
+    ok('a green price carries its figure and its yardstick in words, not colour alone', greens.length > 0 && greens.every(b => /<span class="mk-ev">\+\d+\.\d% [PEM]<\/span>/.test(b) && /fair price \d+\.\d\d \((Pinnacle, margin removed|average of \d+ books, margin removed|the other side on [A-Za-z]+, \$\d+ resting)\)/.test(b)), greens.length + ' green');
     ok('a price that is not green carries no figure', btns.filter(b => !/ ev[12]"/.test(b)).every(b => !/mk-ev/.test(b)));
     ok('green starts at +2% and solid green at +5%', greens.every(b => { const v = +/\+(\d+\.\d)%/.exec(b)[1]; return /ev2"/.test(b) ? v >= 5 : v < 5.05 && v >= 2; }));
     ok('the reference book is never named on a price', btns.every(b => !/<em>\s*Pinnacle/i.test(b)));
