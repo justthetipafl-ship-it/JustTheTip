@@ -109,11 +109,25 @@ function ok(what, cond, extra) {
   if (flagged.length) {
     const who = flagged.find(n => rows.some(x => x.name === n));
     const tile = who && sig.by[who][0].replace(/&/g, '&amp;');
-    ok('a flagged player carries his tile on his row', !who || new RegExp('<span class="mk-dg" title="[^"]*">' + tile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html), '(' + (who || 'none priced') + ')');
+    ok('a flagged player carries his tile on his row', !who || new RegExp('<button type="button" class="mk-dg"[^>]*>' + tile.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).test(html), '(' + (who || 'none priced') + ')');
     // the badge carries the tile's graded record, or says plainly that there is none yet
-    const badges = html.match(/<span class="mk-dg" title="[^"]*">[\s\S]*?<\/span>/g) || [];
-    ok('every badge says what the tile\'s record is', badges.length > 0 && badges.every(b => /title="[^"]+: (\d+% of \d+ graded|record building · \d+|no graded record yet)"/.test(b)), badges[0]);
+    const badges = html.match(/<button type="button" class="mk-dg"[^>]*>[\s\S]*?<\/button>/g) || [];
+    ok('every badge says what the tile\'s record is', badges.length > 0 && badges.every(b => /aria-label="[^"]+: (\d+% of \d+ graded|record building · \d+|no graded record yet)\. Show the signal"/.test(b)), badges[0]);
     ok('a percentage on a badge is the one in its record', badges.every(b => { const m = /: (\d+)% of/.exec(b), u = /<u>(\d+)%<\/u>/.exec(b); return m ? (u && u[1] === m[1]) : !u; }));
+    // the badge opens a panel: what the tile is, what it found for him, and its record
+    const d = t.w.document, btn = d.querySelector('button.mk-dg'), dg = JSON.parse(btn.getAttribute('data-dg'));
+    const fx = LAB.dgTipProbe(dg[0], dg[1], dg[2]);
+    ok('the panel says what the tile looks for', fx.desc.length > 8, fx.desc);
+    ok('the panel carries what the signal found for him', fx.bets.length > 0 && fx.bets.every(b => sig.list.some(x => x.name === dg[2] && x.title === dg[1] && x.bet === b)), JSON.stringify(fx.bets));
+    btn.click();
+    const pop = d.getElementById('dg-pop');
+    ok('tapping a badge opens the panel', !!pop && pop.textContent.indexOf(dg[1]) === 0, pop && pop.textContent.slice(0, 80));
+    ok('the panel names the player and has a way to the signal', !!pop && pop.textContent.includes(dg[2]) && /See the signal/.test(pop.textContent));
+    btn.click();
+    ok('tapping it again closes the panel', !d.getElementById('dg-pop'));
+    btn.click(); d.querySelector('.dg-pop-go').click(); await t.wait(200);
+    ok('See the signal lands on the Degen tab with the tile there', !d.getElementById('dg-pop') && [].some.call(d.querySelectorAll('.sig-ttl'), n => n.textContent === dg[1]));
+    LAB.bkTab('points'); await t.wait(200);
     ok('the Degen tab counts them', new RegExp('Degen · ' + sig.n).test(html));
   }
   LAB.bkTab('degen'); await t.wait(200);

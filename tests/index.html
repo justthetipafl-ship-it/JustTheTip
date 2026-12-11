@@ -3099,6 +3099,17 @@
   /* a Degen tag on a row is a label, not a result */
   body.mk-on .mk-dg{background:transparent;color:var(--paper);border:1px solid var(--paper-line);padding:1px 6px;}
   body.mk-on .mk-dg u{border-left-color:var(--paper-line);}
+  button.mk-dg{font-family:inherit;cursor:pointer;line-height:inherit;}
+  body.mk-on button.mk-dg:hover{background:var(--paper-dim);}
+  .dg-pop{position:absolute;z-index:400;background:var(--surface-3);border:1px solid var(--paper-line);border-radius:10px;padding:14px 16px;
+    box-shadow:0 18px 40px -12px rgba(0,0,0,.8);font-family:var(--font-body);font-size:13px;line-height:1.45;color:var(--text-2);}
+  .dg-pop-t{display:block;font-family:var(--font-head);font-size:22px;font-weight:800;line-height:1;color:var(--text);margin-bottom:6px;}
+  .dg-pop p{margin:0 0 10px;}
+  .dg-pop-b,.dg-pop-r{border-top:1px solid var(--border);padding:9px 0;}
+  .dg-pop-b span,.dg-pop-r span{display:block;font-size:12px;color:var(--text-3);}
+  .dg-pop-b b,.dg-pop-r b{display:block;color:var(--text);font-weight:700;}
+  .dg-pop-go{display:block;width:100%;margin-top:4px;padding:9px 12px;border:0;border-radius:8px;cursor:pointer;background:var(--paper);color:var(--ink);
+    font-family:var(--font-head);font-size:16px;font-weight:800;letter-spacing:.03em;text-transform:uppercase;}
   /* THE SLIP IS A TICKET. The one place the paper is used as an object: the header is a stub of
      slip stock with a torn lower edge once there is a leg on it. Empty, it is an outline - it was
      the brightest thing on every page while holding nothing. */
@@ -23252,11 +23263,12 @@ function bkSignals(key, g){
   S.idx.bk = S.idx.bk || {};
   var ck = normTeam(g.home) + '@' + normTeam(g.away) + '|sig';
   if (S.idx.bk[ck]) return S.idx.bk[ck];
-  var wasC = SIG_CAPTURE, wasP = SIG_PHASE, got = [], by = {}, n = 0, list = [];
+  var wasC = SIG_CAPTURE, wasP = SIG_PHASE, got = [], by = {}, n = 0, list = [], descs = {};
   SIG_CAPTURE = []; SIG_PHASE = 'u';
   try { signalsSection(key, g); got = SIG_CAPTURE || []; } catch(e){}
   finally { SIG_CAPTURE = wasC; SIG_PHASE = wasP; }
   got.forEach(function(t){
+    descs[t.title] = t.desc || '';
     (t.rows || []).forEach(function(h){
       var m = /LAB\.player\('[^']*','((?:[^'\\]|\\.)*)'\)/.exec(String(h)); if (!m) return;
       var nm = m[1].replace(/\\'/g, "'").replace(/&#39;/g, "'").replace(/&amp;/g, '&');
@@ -23277,17 +23289,75 @@ function bkSignals(key, g){
       list.push({ title:t.title, name:nm, bet:txt });
     });
   });
-  return (S.idx.bk[ck] = { by:by, n:n, list:list });
+  return (S.idx.bk[ck] = { by:by, n:n, list:list, descs:descs });
 }
 /* How a position is written in a sentence: "VAN allow 9th-most to left wings", not "to Ls". */
 var BK_POS = { nhl:{ C:'centres', L:'left wings', R:'right wings', D:'defencemen', G:'goalies' },
                nbl:{ G:'guards', F:'forwards', C:'centres' }, nba:{ G:'guards', F:'forwards', C:'centres' } };
+/* THE BADGE EXPLAINS ITSELF. A Degen badge on a market row used to be a name and a percentage,
+   with the rest in a hover title no phone can show. dgTipFacts gathers what the popover says:
+   what the tile looks for, what it found for this player on this game, and the tile's record. */
+function dgTipFacts(key, title, name){
+  var f = state.view.focus, g = f && f.sport === key ? f.g : null;
+  var sig = g ? bkSignals(key, g) : { list:[], descs:{} };
+  var rec = bkRecFor([key], title);
+  return { title:title, name:name, desc:(sig.descs || {})[title] || '',
+    bets:(sig.list || []).filter(function(x){ return x.title === title && x.name === name && x.bet; }).map(function(x){ return x.bet; })
+      .filter(function(b, i, a){ return a.indexOf(b) === i; }),
+    note:isTakeNote(title), rec:rec, recTxt:rec ? bkRecTxt(rec, title) : '' };
+}
+var DG_OUT = null;
+function dgTipClose(){ clearTimeout(DG_OUT); var p = document.getElementById('dg-pop'); if (p) p.parentNode.removeChild(p); }
+function dgTipOpen(el, pinned){
+  var d; try { d = JSON.parse(el.getAttribute('data-dg')); } catch(e){ return; }
+  var was = document.getElementById('dg-pop');
+  if (was && was._for === el){ if (pinned && was._pin){ dgTipClose(); return; } if (pinned) was._pin = true; clearTimeout(DG_OUT); return; }
+  dgTipClose();
+  var x = dgTipFacts(d[0], d[1], d[2]), p = document.createElement('div');
+  p.id = 'dg-pop'; p.className = 'dg-pop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', x.title + ' signal');
+  p._for = el; p._pin = !!pinned;
+  p.innerHTML = '<b class="dg-pop-t">' + esc(x.title) + '</b>'
+    + (x.desc ? '<p>' + esc(x.desc) + '</p>' : '')
+    + (x.bets.length ? '<div class="dg-pop-b"><span>What it found for ' + esc(x.name) + '</span>' + x.bets.map(function(b){ return '<b>' + esc(b) + '</b>'; }).join('') + '</div>' : '')
+    + '<div class="dg-pop-r"><span>' + (x.note ? 'This tile is a take-note, not a pick' : 'How this tile has gone') + '</span>'
+      + (x.rec ? (x.rec.hit != null ? '<b>' + esc(x.recTxt.replace(/^take note · /, '').replace(/^./, function(c){ return c.toUpperCase(); })) + '</b>' : '<b>Record still building, ' + x.rec.n + ' graded so far</b>') : '<b>No graded record yet</b>') + '</div>'
+    + '<button type="button" class="dg-pop-go" onclick="LAB.dgGo(\'' + jsq(x.title) + '\')">See the signal</button>';
+  p.onclick = function(e){ e.stopPropagation(); };
+  p.onmouseenter = function(){ clearTimeout(DG_OUT); };
+  p.onmouseleave = function(){ dgTipOut(); };
+  document.body.appendChild(p);
+  var r = el.getBoundingClientRect(), w = Math.min(300, window.innerWidth - 16);
+  p.style.width = w + 'px';
+  p.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + window.pageXOffset + 'px';
+  var top = r.bottom + 6;
+  if (top + p.offsetHeight > window.innerHeight - 8 && r.top - p.offsetHeight - 6 > 8) top = r.top - p.offsetHeight - 6;
+  p.style.top = top + window.pageYOffset + 'px';
+}
+function dgTipOut(){ clearTimeout(DG_OUT); DG_OUT = setTimeout(function(){ var p = document.getElementById('dg-pop'); if (p && !p._pin) dgTipClose(); }, 160); }
+function dgGo(title){
+  dgTipClose();
+  state.view.bkMode = 'markets'; state.view.bkTab = 'degen'; state.view.bkOpen = null; render();
+  setTimeout(function(){
+    var hit = null;
+    [].forEach.call(document.querySelectorAll('.sig-ttl'), function(n){ if (!hit && n.textContent === title) hit = n; });
+    var tile = hit && hit.closest ? hit.closest('details') : null;
+    if (tile){ tile.open = true; if (tile.scrollIntoView) tile.scrollIntoView({ block:'start' }); }
+  }, 0);
+}
+if (typeof document !== 'undefined'){
+  document.addEventListener('click', function(){ dgTipClose(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') dgTipClose(); });
+}
 function bkWho(key, r, sig, line, xid){
   // each tile's graded record rides on its badge, so the signal carries its proof with it
   var tags = (sig.by[r.name] || []).map(function(t){
     var rec = bkRecFor([key], t), has = rec && rec.hit != null;
-    return '<span class="mk-dg" title="' + esc(t + (rec ? ': ' + bkRecTxt(rec) + (has ? ' graded' : '') : ': no graded record yet')) + '">'
-      + esc(t) + (has ? '<u>' + Math.round(rec.hit * 100) + '%</u>' : '') + '</span>'; }).join('');
+    // a button: tap it (or rest the pointer on it) and it says what the signal is, what it found
+    // for this player and how the tile has gone, with a way through to the signal itself
+    return '<button type="button" class="mk-dg" aria-haspopup="dialog" data-dg="' + esc(JSON.stringify([key, t, r.name])) + '" '
+      + 'onclick="event.stopPropagation();LAB.dgTip(this,true)" onmouseenter="LAB.dgTip(this)" onmouseleave="LAB.dgTipOut()" '
+      + 'aria-label="' + esc(t + (rec ? ': ' + bkRecTxt(rec) + (has ? ' graded' : '') : ': no graded record yet') + '. Show the signal') + '">'
+      + esc(t) + (has ? '<u>' + Math.round(rec.hit * 100) + '%</u>' : '') + '</button>'; }).join('');
   var chips = r.l5.map(function(v, i){
     return '<span class="mk-c' + (line != null && v > line ? ' hit' : '') + (i === r.l5.length - 1 ? ' now' : '') + '">' + v + '</span>';
   }).join('');
@@ -30872,6 +30942,7 @@ var TABS = [['fixture','ti-calendar','Fixture'],['crew','ti-flame','Degen Crew']
 
 function render(){
   routeTick();
+  try { dgTipClose(); } catch(e){}
   var loading = Object.keys(SPORTS).filter(function(k){ return state.sports[k].status==='loading'; });
   (function(){
     var f = state.view.focus;
@@ -32212,6 +32283,9 @@ window.LAB = {
              html: ddNbaQuarters(key, { name:name }, 'points') };
   },
   bkTab: function(t){ state.view.bkTab = t; state.view.bkOpen = null; render(); },
+  dgTip: function(el, pinned){ if (!pinned && !(window.matchMedia && window.matchMedia('(hover:hover)').matches)) return; dgTipOpen(el, pinned); },
+  dgTipOut: dgTipOut, dgGo: dgGo,
+  dgTipProbe: function(key, title, name){ return dgTipFacts(key, title, name); },
   bkOpen: function(id){ state.view.bkOpen = state.view.bkOpen === id ? null : id; render(); },
   bkX: function(t){ state.view.bkX = t; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
