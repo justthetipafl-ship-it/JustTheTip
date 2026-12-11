@@ -609,9 +609,9 @@ def main():
             k = args.index('--strike')
             lo, hi = args[k + 1].split('-')
             strike = (int(lo), int(hi)); args = args[:k] + args[k + 2:]
-        restart = '--restart' in args
-        args = [x for x in args if x != '--restart']
-        return main_mixed(sys.argv[2], args, strike, None, restart)
+        restart, regrade = '--restart' in args, '--regrade' in args
+        args = [x for x in args if x not in ('--restart', '--regrade')]
+        return main_mixed(sys.argv[2], args, strike, None, restart, regrade)
     base = sys.argv[1]
     book = sys.argv[2] if len(sys.argv) > 2 else LADDER_BOOK
     if not os.path.isdir(base):
@@ -978,23 +978,41 @@ def mixed_ticket(bases, now=None):
     return t
 
 
-def grade_mixed_leg(byp, lg, newest, team_rounds):
+def _next_day(d):
+    try:
+        return (datetime.date.fromisoformat(d) + datetime.timedelta(days=1)).isoformat()
+    except (TypeError, ValueError):
+        return None
+
+
+def grade_mixed_leg(byp, lg, team_days, team_rounds):
     """True / False / DNP / None (not played yet) for a leg struck by the rebuilt ladder.
 
     Dated sports: the row for THAT game - his row on the game's own local date, against that
     opponent. Not "his first game after the bet", which graded the wrong game whenever the logs
     were a day behind. NFL: the row for that season and week exactly.
+
+    "Did not play" needs proof: his TEAM'S rows for that game are on file and his is not. The
+    first version took "the logs hold a later date" as proof, and on its first night voided a
+    rung both legs of which had landed - the newest rows were filed a day ahead (UTC, not the US
+    date), so no row matched the game's date and a later date was there to see. A row one day
+    ahead against the same opponent is that game, and is read as it.
     """
     rec = byp.get(lg.get('pick_name') or lg.get('name'))
     fld = MKT.get(lg.get('market'), lg.get('market'))
-    gd, opp = lg.get('game_date'), lg.get('opp')
-    dated = bool(newest)
-    if dated and gd:
-        for r in (rec['games'] if rec else []):
-            if str(r.get('Date') or r.get('date') or '') == gd and (not opp or not r.get('Opp') or r.get('Opp') == opp):
-                return (float(r[fld]) >= lg['line']) if r.get(fld) is not None else DNP
-        # no row: once the logs hold a LATER day, that game has been filed and he was not in it
-        return DNP if newest > gd else None
+    gd, opp, team = lg.get('game_date'), lg.get('opp'), lg.get('team')
+    if gd and team_days is not None:
+        nxt = _next_day(gd)
+        games = rec['games'] if rec else []
+        hit = [r for r in games if str(r.get('Date') or r.get('date') or '') == gd
+               and (not opp or not r.get('Opp') or r.get('Opp') == opp)]
+        if not hit and opp:
+            hit = [r for r in games if str(r.get('Date') or r.get('date') or '') == nxt and r.get('Opp') == opp]
+        if hit:
+            r = hit[0]
+            return (float(r[fld]) >= lg['line']) if r.get(fld) is not None else DNP
+        filed = team and ((team, gd) in team_days or (opp and (team, nxt, opp) in team_days))
+        return DNP if filed else None
     yr, rd = lg.get('year'), lg.get('round')
     if yr and rd is not None:
         for r in (rec['games'] if rec else []):
@@ -1018,7 +1036,7 @@ def repair_bank(lad):
     return START
 
 
-def main_mixed(out_dir, bases, strike=None, now=None, restart=False):
+def main_mixed(out_dir, bases, strike=None, now=None, restart=False, regrade=False):
     """One challenge across every sport: $10, the whole bank on one ~$2 multi, until it busts or
     reaches the target. Settles what is pending on every run; strikes a new rung only inside the
     `strike` window (AEST hours, e.g. (6, 11)) so the rung is drawn from the whole day's games.
@@ -1055,16 +1073,24 @@ def main_mixed(out_dir, bases, strike=None, now=None, restart=False):
             if base and os.path.isdir(base):
                 fresh = load(os.path.join(base, 'ladder_gamelogs.json'))
                 gl = (fresh if isinstance(fresh, list) else []) + load_gamelogs(base)
-            newest = max((str(r.get('Date') or r.get('date') or '') for r in gl), default='')
-            rounds = set()
-            if not newest:
-                for r in gl:
+            dated = any(r.get('Date') or r.get('date') for r in gl[-50:])
+            days, rounds = (set() if dated else None), set()
+            for r in gl:
+                d = str(r.get('Date') or r.get('date') or '')
+                if dated and d:
+                    days.add((r.get('Team'), d)); days.add((r.get('Team'), d, r.get('Opp')))
+                elif not dated:
                     try:
                         rounds.add((int(r.get('Year', 0) or 0), rnum(r.get('RoundName') or r.get('Week')), r.get('Team')))
                     except (TypeError, ValueError):
                         pass
-            cache[sport] = (build_index(gl), newest, rounds)
+            cache[sport] = (build_index(gl), days, rounds)
         return cache[sport]
+
+    if regrade and lad['days'] and lad['days'][-1].get('result') == 'void':
+        # asked for by hand: read the last voided rung again against the logs as they now stand
+        lad['days'][-1]['result'] = 'pending'; lad['days'][-1]['bank_after'] = None
+        print('  mixed: rung %s (%s) put back to pending to be settled again' % (lad['days'][-1].get('rung'), lad['days'][-1].get('date')))
 
     # 1) settle what is pending, each leg against its own league's logs
     for d in lad['days']:
@@ -1072,8 +1098,8 @@ def main_mixed(out_dir, bases, strike=None, now=None, restart=False):
             continue
         outcomes = []
         for lg in (d.get('legs') or []):
-            byp, newest, rounds = sport_data(lg.get('sport') or d.get('sport') or '')
-            outcomes.append(grade_mixed_leg(byp, lg, newest, rounds))
+            byp, days, rounds = sport_data(lg.get('sport') or d.get('sport') or '')
+            outcomes.append(grade_mixed_leg(byp, lg, days, rounds))
         ref = str(d.get('game_date') or d.get('date') or '')[:10]
         try:
             age = (_aest_today(now) - datetime.date.fromisoformat(ref)).days
@@ -1202,11 +1228,15 @@ def selftest():
     # --- settling
     g = build_index([{'Player': 'A', 'Team': 'X', 'Opp': 'Y', 'Date': '2026-12-09', 'points': 30},
                      {'Player': 'A', 'Team': 'X', 'Opp': 'Z', 'Date': '2026-12-11', 'points': 5}])
-    leg = {'name': 'A', 'market': 'points', 'line': 19.5, 'game_date': '2026-12-11', 'opp': 'Z'}
-    ok('a leg is settled on its own game, not the one before', grade_mixed_leg(g, leg, '2026-12-11', set()) is False)
-    leg2 = dict(leg, game_date='2026-12-10', opp='Q')
-    ok('no row and the logs have moved on: he did not play', grade_mixed_leg(g, leg2, '2026-12-11', set()) == DNP)
-    ok('no row and the logs have not got there: not settled yet', grade_mixed_leg(g, dict(leg, game_date='2026-12-12'), '2026-12-11', set()) is None)
+    leg = {'name': 'A', 'team': 'X', 'market': 'points', 'line': 19.5, 'game_date': '2026-12-11', 'opp': 'Z'}
+    days = {('X', '2026-12-09'), ('X', '2026-12-09', 'Y'), ('X', '2026-12-11'), ('X', '2026-12-11', 'Z'), ('W', '2026-12-13')}
+    ok('a leg is settled on its own game, not the one before', grade_mixed_leg(g, leg, days, set()) is False)
+    ok('a later date in the logs is NOT proof he sat out', grade_mixed_leg(g, dict(leg, game_date='2026-12-12', opp='Q'), days, set()) is None)
+    ok('his team on file for that game and no row of his: he did not play',
+       grade_mixed_leg(g, dict(leg, name='Nobody'), days, set()) == DNP)
+    ok('a row filed a day ahead against the same opponent is that game',
+       grade_mixed_leg(g, dict(leg, game_date='2026-12-10'), days, set()) is False
+       and grade_mixed_leg(g, dict(leg, game_date='2026-12-08', opp='Y'), days, set()) is True)
     # --- the whole run, on a file like the one that broke it
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, 'data'); os.makedirs(out)
@@ -1237,16 +1267,24 @@ def selftest():
         # the games are played: one leg lands, the other never takes the floor
         for l in d['legs'][:1]:
             gl.append({'Player': l['name'], 'Team': l['team'], 'Opp': l['opp'], 'Year': '2027', 'Date': l['game_date'], 'points': 30, 'minutes': 33})
-        gl.append({'Player': 'Other', 'Team': 'H9', 'Opp': 'A9', 'Year': '2027', 'Date': '2026-12-12', 'points': 1})
+        other = d['legs'][1]                                         # his team-mate is on file for that game; he is not
+        gl.append({'Player': 'Mate', 'Team': other['team'], 'Opp': other['opp'], 'Year': '2027', 'Date': other['game_date'], 'points': 1})
         json.dump(gl, open(os.path.join(base, 'gamelogs_2027.json'), 'w'))
         lad = main_mixed(out, [base], (6, 11), datetime.datetime(2026, 12, 12, 3, 0))    # 13:00 AEST: settle only
         d = lad['days'][-1]
         ok('a leg that never played voids the day - it is not read as a win', d['result'] == 'void' and lad['bank'] == 19.0)
         ok('outside the strike window nothing new is struck', len(lad['days']) == 2)
+        # his row turns up after all (filed late, and a day ahead): a regrade reads the void again
+        gl.append({'Player': other['name'], 'Team': other['team'], 'Opp': other['opp'], 'Year': '2027',
+                   'Date': _next_day(other['game_date']), 'points': 30, 'minutes': 33})
+        json.dump(gl, open(os.path.join(base, 'gamelogs_2027.json'), 'w'))
+        lad = main_mixed(out, [base], (6, 11), datetime.datetime(2026, 12, 12, 3, 0), False, True)
+        ok('a wrongly voided rung can be settled again, and wins', lad['days'][-1]['result'] == 'win'
+           and lad['bank'] == round(19 * lad['days'][-1]['odds'], 2))
         lad = main_mixed(out, [base], None, datetime.datetime(2026, 12, 12, 3, 0), True)
         ok('a restart files the old attempt and begins attempt 2 at $10',
            lad['attempt'] == 2 and lad['bank'] == START and lad['past'][-1]['attempt'] == 1
-           and lad['past'][-1]['rungs'] == 1 and all(x.get('bank_before') == START for x in lad['days']))
+           and lad['past'][-1]['rungs'] == 2 and all(x.get('bank_before') == START for x in lad['days']))
     print('%d failed' % len(bad))
     if bad:
         sys.exit(1)

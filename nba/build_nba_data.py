@@ -738,8 +738,15 @@ def _mmss_to_min(v):
         return 0.0
 
 
-def sportsblaze_player_box(lg, start_date, end_date):
-    """Return recent player-box rows in the wehoop source schema, from the free cache API."""
+def sportsblaze_player_box(lg, start_date, end_date, season=None):
+    """Return recent player-box rows in the wehoop source schema, from the free cache API.
+
+    `season` is the season these rows are topping up. This source names a season by the year it
+    STARTS (2026-27 is 2026); the main source names it by the year it ENDS (2027). Left as the
+    source gave it, last night's games were filed under last season - in gamelogs_2026.json, a
+    day ahead - so the newest games were missing from every current-season view until the main
+    source caught up.
+    """
     import datetime as _dt
     rows, d, miss = [], start_date, 0
     while d <= end_date:
@@ -759,9 +766,11 @@ def sportsblaze_player_box(lg, start_date, end_date):
             if ev.get("status") != "Final":
                 continue
             seas = ev.get("season", {}) or {}
-            yr, st = seas.get("year"), SB_STYPE.get(seas.get("type"), 2)
+            yr, st = (season or seas.get("year")), SB_STYPE.get(seas.get("type"), 2)
             gid = ev.get("id")
-            gdate = (ev.get("date") or ds)[:10]
+            # The day asked for IS the game's US date. The event's own timestamp is UTC, so a 7pm
+            # tip on the 10th came back as the 11th, a day ahead of every other row in the file.
+            gdate = ds
             teams = ev.get("teams", {}) or {}
             players = ev.get("players", {}) or {}
             for side in ("away", "home"):
@@ -796,7 +805,7 @@ def sportsblaze_player_box(lg, start_date, end_date):
     return pd.DataFrame(rows)
 
 
-def augment_from_sportsblaze(lg, raw_pb):
+def augment_from_sportsblaze(lg, raw_pb, season=None):
     """Top up the current-season parquet with SportsBlaze rows for any days it's missing."""
     import datetime as _dt
     try:
@@ -806,7 +815,7 @@ def augment_from_sportsblaze(lg, raw_pb):
     today = _dt.date.today()
     if latest >= today - _dt.timedelta(days=1):
         return raw_pb
-    extra = sportsblaze_player_box(lg, latest + _dt.timedelta(days=1), today)
+    extra = sportsblaze_player_box(lg, latest + _dt.timedelta(days=1), today, season)
     n = len(extra)
     days = len(set(extra["game_date"])) if n else 0
     print(f"  [sportsblaze] {lg}: +{n} player-rows across {days} day(s) since {latest}")
@@ -869,7 +878,7 @@ def run_league(lg, seasons, current, outroot, password, src_local):
         print(f"  loading {s}...", flush=True)
         _rawpb = load_frame(lg, "player_box", s, src_local)
         if s == current and not src_local:
-            _rawpb = augment_from_sportsblaze(lg, _rawpb)
+            _rawpb = augment_from_sportsblaze(lg, _rawpb, int(s))
         pb_frames.append(normalize_player_box(_rawpb))
         tb_frames.append(_team_game_rows(load_frame(lg, "team_box", s, src_local)))
         sc_frames.append(load_frame(lg, "schedules", s, src_local))
