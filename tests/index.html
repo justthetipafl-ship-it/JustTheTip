@@ -458,6 +458,8 @@
   .l5-none{font-size:11px;color:var(--text-3);padding:6px 0;}
   .sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:7px;}
   .deg-pick{justify-content:center;margin:10px 0 0;}
+  .sig-rec.note{color:var(--text-2);background:none;border:1px solid var(--border);}
+  .sr-note td{color:var(--text-2);}
   .lad-quiet{margin:6px 0 2px;padding:6px 8px;border-radius:8px;font-size:12px;color:var(--price);background:rgba(245,196,81,.09);}
   .lad-ok{color:var(--good);margin-right:6px;} .lad-no{color:var(--bad);margin-right:6px;}
   .lad-dnp{font-size:10px;color:var(--text-3);margin-right:6px;}
@@ -10276,6 +10278,30 @@ function nblSpecialist(key, g, stat){
   out.sort(function(a,b){ return b.b.ev - a.b.ev; });
   return out;
 }
+/* THE EIGHT POSITIONAL TILES, FOLDED INTO ELITE MATCHUPS (staging, Dec 2026).
+   Scorers/Slashers, Splashers, Dishers, Boarders (NBA, NBL) and Snipers, Producers, Playmakers,
+   Finishers (NHL) are all one idea - one of the league's best at a stat meeting a defence that
+   concedes it - which is the idea Elite Matchups already states. As eight tiles they were nearly
+   always empty: eight names to learn, eight blanks to scroll past. Their rows now sit in Elite
+   Matchups, each still built by its own rule and still showing its own reason; a player Elite
+   Matchups already lists for that stat is not listed twice. */
+var SPEC_FOLD = {
+  nba:[['points','Points'],['threes','Threes'],['assists','Assists'],['rebounds','Rebounds']],
+  nbl:[['points','Points'],['threes','Threes'],['assists','Assists'],['rebounds','Rebounds']],
+  nhl:[['shots','Shots on goal'],['points','Points'],['assists','Assists'],['goals','Goals']]
+};
+function specFoldRows(key, g, elite){
+  var taken = {}, out = [];
+  (elite || []).forEach(function(r){ taken[r.name + '|' + r.mkt] = taken[r.name + '|' + String(r.label).toLowerCase()] = 1; });
+  (SPEC_FOLD[key] || []).forEach(function(st){
+    nblSpecialist(key, g, st[0]).forEach(function(r){
+      if (taken[r.name + '|' + st[0]] || taken[r.name + '|' + st[1].toLowerCase()]) return;
+      taken[r.name + '|' + st[0]] = 1;
+      out.push({ name:r.name, stat:st[0], html:nblSpecRow(key, r, st[1]) });
+    });
+  });
+  return out;
+}
 function nblSpecRow(key, r, label){
   // the field is the league, so rank IS a league rank - and lgRank, measured independently over
   // the whole pool, has to agree with it (a test holds that down)
@@ -10577,14 +10603,7 @@ function nbaSignals(key, g){
               dd.map(function(r){ return nbaBigRow(key, r, 2); }),
               'Nobody here is posting a double-double in ' + Math.round(NBA_DD_MIN * 100)
               + '%+ of his last 20.')
-    + sigTile('ti-target-arrow', 'Scorers', 'Top scorers into a soft defence',
-              sl.map(function(r){ return nblSpecRow(key, r, 'Points'); }), why('points'))
-    + sigTile('ti-circle-dot', 'Splashers', 'Three-point volume into a soft defence',
-              sp.map(function(r){ return nblSpecRow(key, r, 'Threes'); }), why('threes'))
-    + sigTile('ti-hand-finger', 'Dishers', 'Top passers into a soft defence',
-              di.map(function(r){ return nblSpecRow(key, r, 'Assists'); }), why('assists'))
-    + sigTile('ti-arrows-up-down', 'Boarders', 'Rebounding into a soft defence',
-              bo.map(function(r){ return nblSpecRow(key, r, 'Rebounds'); }), why('rebounds')));
+);
 }
 function nblSignals(key, g){
   if (key !== 'nbl') return '';
@@ -10593,11 +10612,7 @@ function nblSignals(key, g){
       nm = nblNextManUp(key, g);
   var why = function(st){ return 'None of the league\u2019s top '+SPEC_TOP_N+' at '+st+' faces a defence conceding 4%+ above average to his position at a price the model and his record back.'; };
   return sigBand('NBL Signals',
-    sigTile('ti-sword', 'Slashers', 'Top scorers into a soft defence', sl.map(function(r){ return nblSpecRow(key, r, 'Points'); }), why('points'))
-    + sigTile('ti-droplet', 'Splashers', 'Top shooters into a defence that concedes threes', sp.map(function(r){ return nblSpecRow(key, r, 'Threes'); }), why('threes'))
-    + sigTile('ti-hand-finger', 'Dishers', 'Top passers into a defence that concedes assists', di.map(function(r){ return nblSpecRow(key, r, 'Assists'); }), why('assists'))
-    + sigTile('ti-wall', 'Boarders', 'Top rebounders into a defence that concedes boards', bo.map(function(r){ return nblSpecRow(key, r, 'Rebounds'); }), why('rebounds'))
-    + sigTile('ti-stack-3', 'Double Trouble', 'Double-double threats, priced on the leg that decides it',
+    sigTile('ti-stack-3', 'Double Trouble', 'Double-double threats, priced on the leg that decides it',
         dd.map(function(r){ return mlbRow(key, r, esc(mktLabel(key, r.hard.k)), [['double-double in '+r.ddN+' of last '+r.n, true],
           ['10+ '+esc(mktLabel(key, r.easy.k).toLowerCase())+' in '+Math.round(r.easy.r*100)+'% \u00b7 10+ '+esc(mktLabel(key, r.hard.k).toLowerCase())+' in '+Math.round(r.hard.r*100)+'%', true]]); }),
         'No double-double threat (40%+ of his last 10) has a 10+ price on his harder leg that the model and his record back.')
@@ -10683,10 +10698,6 @@ function nhlSignals(key, g){
     +
     sigTile('ti-activity', 'Shot Machines', 'Shot rate per 60 into a team that concedes shots',
             sm.rows.map(function(r){ return shotMachineRow(key, r); }), sm.why)
-    + sigTile('ti-target-arrow', 'Snipers', 'Top shot volume into a soft defence', sn.map(function(r){ return nblSpecRow(key, r, 'Shots on goal'); }), why('shots'))
-    + sigTile('ti-chart-line', 'Producers', 'Top point-getters into a soft defence', pr.map(function(r){ return nblSpecRow(key, r, 'Points'); }), why('points'))
-    + sigTile('ti-hand-finger', 'Playmakers', 'Top passers into a soft defence', pm.map(function(r){ return nblSpecRow(key, r, 'Assists'); }), why('assists'))
-    + sigTile('ti-ball-hockey', 'Finishers', 'Top goal-scorers into a soft defence', fi.map(function(r){ return nblSpecRow(key, r, 'Goals'); }), why('goals'))
     + sigTile('ti-bolt', 'Power Play', 'PP regulars against a penalty-prone opponent',
         pp.map(function(r){ return mlbRow(key, r, 'Points', [[r.ppPer.toFixed(2)+' PP points/gm', r.ppPer >= 0.25],
           [abbrOf(key, r.opp)+' '+r.oPim.toFixed(1)+' PIM/gm v '+r.lg.toFixed(1)+' league', true]]); }),
@@ -11029,7 +11040,8 @@ function signalsSection(key, g){
     + sigTile('ti-flame', 'Streakers', 'Cleared the posted line, game after game',
               streakRowsWithDivider(key, rows), why)
     + sigTile('ti-trophy', 'Elite Matchups', 'League\u2019s best against the softest defences',
-              elite.map(function(r){ return eliteRow(key, r); }), eliteWhy)
+              elite.map(function(r){ return eliteRow(key, r); })
+                .concat(priced ? specFoldRows(key, g, elite).map(function(x){ return x.html; }) : []), eliteWhy)
     + (WRAP_CFG[key] ? (function(){
         var tm = tackleMachines(key, g);
         return sigTile('ti-hammer', 'Tackle Machines', 'Tackle volume into an opponent that concedes it',
@@ -16515,7 +16527,7 @@ function crewPage(){
   have.forEach(function(k){
     if (!(own[k] || []).length) return;
     h += '<div class="dayband"><span>'+esc(SPORTS[k].name)+'</span></div><div class="ct-grid">'
-      + own[k].map(function(t){ return crewTileCard('sp:'+k+'|'+t.title, t.icon, t.title, t.desc, t.rows.length); }).join('')
+      + own[k].map(function(t){ return crewTileCard('sp:'+k+'|'+t.title, t.icon, crewTileName(own, k, t.title), t.desc, t.rows.length); }).join('')
       + '</div>';
   });
   return h;
@@ -16743,6 +16755,7 @@ function degYankee(sc, book){
    and priced at the book. Swap any card for the next best. Legs can share a game, so the whole
    pyramid is priced with correlation.                                                          */
 // the pyramid's six legs, so the Send button builds exactly what is on screen
+var PYR_MIN = 0.05;       // the six legs together: one in twenty by the model, or it is not drawn
 function degPyramidLegs(sc, book){
   var cache = state.view._pyrLegs;
   return (cache && cache.sc === sc.sc && cache.book === (book || '') && cache.stat === state.view.degStat) ? cache.legs : null;
@@ -16793,7 +16806,11 @@ function degPyramid(sc, book){
     }
     return null;
   };
-  var tiers = null;
+  /* ONLY WHEN IT COULD LAND. This took the highest rungs that filled the shape and stopped, so
+     the NBA build of 10 Dec was six legs the model gave 0.1% between them: a pyramid in shape and
+     nothing else. It now steps down a rung at a time until the six together reach PYR_MIN, and
+     when no build does it says what the likeliest one was rather than drawing it. */
+  var tiers = null, bestSeen = null;
   for (var top = Math.max(rung, Math.floor(players[0].proj / rung) * rung), t = 0; t < 12 && top >= rung; t++, top -= rung){
     var used = {}, rows = [[top,1],[top - rung,2],[Math.max(rung*0.5, top - 2*rung),3]].map(function(tr){
       var picked = [];
@@ -16803,8 +16820,17 @@ function degPyramid(sc, book){
       });
       return picked;
     });
-    if (rows[0].length === 1 && rows[1].length === 2 && rows[2].length === 3){ tiers = rows; break; }
+    if (rows[0].length === 1 && rows[1].length === 2 && rows[2].length === 3){
+      var six = rows[0].concat(rows[1], rows[2]), pj = cmbJoint(six) || 0;
+      if (bestSeen == null || pj > bestSeen.p) bestSeen = { p:pj, price:six.reduce(function(a,l){ return a * l.price; }, 1), top:top };
+      if (pj >= PYR_MIN){ tiers = rows; break; }
+    }
   }
+  state.view._pyrFacts = { stat:stat, built:!!tiers, best:bestSeen, min:PYR_MIN };
+  if (!tiers && bestSeen) return degSec('The Pyramid', 'ti-triangle', '', sel+'<div class="sig-empty">No realistic '+esc(label)+' pyramid'
+    + (book ? ' at '+esc(book) : '')+' right now. The likeliest six-leg build lands about '
+    + (bestSeen.p * 100 < 1 ? (bestSeen.p * 100).toFixed(1) : Math.round(bestSeen.p * 100)) + '% of the time by the model, under the '
+    + Math.round(PYR_MIN * 100) + '% a pyramid needs to be worth drawing. Try another stat.</div>');
   if (!tiers) return degSec('The Pyramid', 'ti-triangle', '', sel+'<div class="sig-empty">Couldn\u2019t fill all six '+esc(label)+' spots at $1.25+'+(book ? ' at '+esc(book) : '')+'.</div>');
   var all = tiers[0].concat(tiers[1], tiers[2]);
   state.view._pyrLegs = { sc:sc.sc, book:book || '', stat:state.view.degStat, legs:all };
@@ -18757,8 +18783,22 @@ function sigRecAbsorb(j){
         };
       });
 }
+/* TAKE-NOTE TILES. Streakers, Bunnies and Bogey point at a pattern; nobody is meant to back every
+   row at level stakes, and most people use them to pick legs for a multi. A hit rate beside a
+   units figure made them read like a staking record, and a losing one at that. They now say what
+   they are - "take note" - and how often the pattern repeated, with no units and no win/loss
+   colour. The count is the same settled record the other tiles use; only what is claimed from it
+   changes. */
+var TAKE_NOTE = { 'Streakers':1, 'Bunnies':1, 'Bogey':1 };
+function isTakeNote(title){ return !!TAKE_NOTE[title]; }
+function noteTxt(hit, n){ return 'repeated ' + Math.round(hit * 100) + '% of ' + n; }
 function tileRecord(key, title){
   var r = SIG_REC.byTile[key + '|' + title];
+  if (isTakeNote(title)){
+    return '<span class="sig-rec note" title="A pattern to take note of, not a bet to place on every row.'
+      + (r && r.decided >= SIG_REC_MIN ? ' It repeated in ' + r.w + ' of ' + r.decided + ' settled.' : '') + '">Take note'
+      + (r && r.decided >= SIG_REC_MIN ? '<i>' + noteTxt(r.hit, r.decided) + '</i>' : '') + '</span>';
+  }
   if (!r || r.decided < SIG_REC_MIN) return '';
   var pos = r.u >= 0;
   return '<span class="sig-rec ' + (pos ? 'good' : 'bad') + '" title="'
@@ -18771,7 +18811,8 @@ function signalRecordSection(){
     var r = SIG_REC.byTile[k], bits = k.split('|');
     return { sport:bits[0], tile:bits[1], r:r };
   }).filter(function(x){ return x.r.decided > 0; })
-    .sort(function(a, b){ return b.r.u - a.r.u; });
+    .sort(function(a, b){ return (isTakeNote(a.tile) - isTakeNote(b.tile)) || (b.r.u - a.r.u); });
+  var notes = rows.filter(function(x){ return isTakeNote(x.tile); }).length;
   var waitNote = signalWaitingNote();
   // nothing settled yet, but rows are logged and waiting: say so rather than show an empty page
   if (!rows.length) return waitNote
@@ -18786,6 +18827,11 @@ function signalRecordSection(){
   var unpriced = rows.filter(function(x){ return x.r.priced < x.r.decided; });
   var body = rows.map(function(x){
     var r = x.r, pos = r.u >= 0, young = r.decided < SIG_REC_MIN, none = !r.priced;
+    if (isTakeNote(x.tile)) return '<tr class="sr-note' + (young ? ' sr-young' : '') + '">'
+      + '<td class="sr-t">' + esc(x.tile) + '<i>' + esc(String(x.sport).toUpperCase()) + ' \u00b7 take note</i></td>'
+      + '<td>' + r.decided + '</td>'
+      + '<td>' + (r.hit != null ? Math.round(r.hit * 100) + '%' : '\u2014') + '</td>'
+      + '<td>\u2014</td><td>\u2014</td><td class="sr-band">\u2014</td></tr>';
     return '<tr class="' + (young ? 'sr-young' : '') + '">'
       + '<td class="sr-t">' + esc(x.tile) + '<i>' + esc(String(x.sport).toUpperCase()) + '</i></td>'
       + '<td>' + r.decided + '</td>'
@@ -18806,6 +18852,8 @@ function signalRecordSection(){
     + 'the field is a void, not a loss. '
     + (thin ? 'Rows in grey have fewer than ' + SIG_REC_MIN + ' settled bets \u2014 too few to read '
         + 'anything into. ' : '')
+    + (notes ? 'Streakers, Bunnies and Bogey are take-note tiles: their figure is how often the '
+        + 'pattern repeated. They are not staked row by row, so they carry no units. ' : '')
     + (unpriced.length ? 'A dash under units means the price those signals were posted at was not '
         + 'recorded, so what they returned is unknown \u2014 they still count toward the hit rate. '
         : '')
@@ -23339,7 +23387,8 @@ function bkRight(key, g){
   var rows = (sig.list || []).slice(0, 14).map(function(x){
     var rec = SIG_REC.byTile[key + '|' + x.title];
     var recTxt = rec && rec.decided >= SIG_REC_MIN && rec.hit != null
-      ? Math.round(rec.hit * 100) + '% of ' + rec.decided : 'record building';
+      ? (isTakeNote(x.title) ? 'take note \u00b7 ' + noteTxt(rec.hit, rec.decided) : Math.round(rec.hit * 100) + '% of ' + rec.decided)
+      : (isTakeNote(x.title) ? 'take note' : 'record building');
     return '<div class="mk-sig" onclick="LAB.player(\'' + key + '\',\'' + jsq(x.name) + '\')"><b>' + esc(x.title) + '</b> <i>· ' + recTxt + '</i>'
       + '<div>' + esc(x.name) + (x.bet ? ' — ' + esc(x.bet) : '') + '</div></div>';
   }).join('');
@@ -23567,6 +23616,14 @@ function bkHome(){
    games: on the left every tile with how many it has fired and its graded record, so you can
    move from tile to tile without going back to a grid; in the middle the tile itself, exactly
    as crewPage draws it; on the right the slip. The page's content is crewPage's, untouched. */
+/* Two sports can use one tile name for different things (Double Trouble in the NBA and the NBL,
+   Due To Score in the NHL and the NFL). With every sport on the page at once the name alone no
+   longer says which, so a shared name carries its sport. */
+function crewTileName(own, k, title){
+  var n = 0;
+  Object.keys(own || {}).forEach(function(s){ (own[s] || []).forEach(function(t){ if (t.title === title) n++; }); });
+  return n > 1 ? title + ' \u00b7 ' + SPORTS[k].name : title;
+}
 function bkRecFor(sports, title){
   var w = 0, n = 0;
   (sports || []).forEach(function(k){
@@ -23575,14 +23632,15 @@ function bkRecFor(sports, title){
   });
   return n >= SIG_REC_MIN ? { hit:w / n, n:n } : (n ? { hit:null, n:n } : null);
 }
-function bkRecTxt(rec){
+function bkRecTxt(rec, title){
+  if (title && isTakeNote(title)) return 'take note' + (rec && rec.hit != null ? ' · ' + noteTxt(rec.hit, rec.n) : '');
   if (!rec) return '';
   return rec.hit == null ? 'record building · ' + rec.n : Math.round(rec.hit * 100) + '% of ' + rec.n;
 }
 function bkRecFromId(id){
   var active = Object.keys(SPORTS).filter(function(k){ return state.view.active[k]; });
   var f = state.view.crewSport || 'all';
-  if (String(id).indexOf('u:') === 0) return bkRecTxt(bkRecFor(f === 'all' ? active : [f], id.slice(2)));
+  if (String(id).indexOf('u:') === 0) return bkRecTxt(bkRecFor(f === 'all' ? active : [f], id.slice(2)), id.slice(2));
   if (String(id).indexOf('sp:') === 0){ var b = id.slice(3).split('|'); return bkRecTxt(bkRecFor([b[0]], b[1])); }
   return '';
 }
@@ -23622,17 +23680,18 @@ function bkCrew(){
     + (open ? '<button type="button" class="mk-g all" onclick="LAB.crewOpen(null)">← All tiles</button>' : '')
     + btn('sheet', 'Cheat Sheet', null, 'next ' + CS_HOURS + ' hours')
     + (uniList.length ? '<div class="mk-rh dim">SIGNALS</div>'
-        + uniList.map(function(t){ return btn('u:' + t, t, uni[t].n, bkRecTxt(bkRecFor(have, t))); }).join('') : '')
+        + uniList.map(function(t){ return btn('u:' + t, t, uni[t].n, bkRecTxt(bkRecFor(have, t), t)); }).join('') : '')
     + have.map(function(k){
         return (own[k] || []).length ? '<div class="mk-rh dim">' + esc(SPORTS[k].name) + '</div>'
-          + own[k].map(function(t){ return btn('sp:' + k + '|' + t.title, t.title, t.n, bkRecTxt(bkRecFor([k], t.title))); }).join('') : '';
+          + own[k].map(function(t){ return btn('sp:' + k + '|' + t.title, crewTileName(own, k, t.title), t.n, bkRecTxt(bkRecFor([k], t.title), t.title)); }).join('') : '';
       }).join('')
     + '<div class="mk-rh dim">DEGENERATES</div>'
     + DEG_TILES.map(function(d){ return btn('deg:' + d[0], d[1], null, ''); }).join('')
     + '</aside>';
   var right = '<aside class="mk-right" aria-label="Bet slip">' + bkSlip()
     + '<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">READING A RECORD</div>'
-    + '<div class="mk-dim">The figure under each tile is how often its signals have come in, graded from the signal ledger: '
+    + '<div class="mk-dim">Streakers, Bunnies and Bogey are take-note tiles: a pattern worth knowing about, with how often it repeated. '
+    + 'For the rest, the figure under each tile is how often its signals have come in, graded from the signal ledger: '
     + 'every signal is logged when it fires and settled after the game. A tile shows a rate once ' + SIG_REC_MIN
     + ' have settled; before that it says how many it has. A record is history, not a forecast.</div>'
     + '<button type="button" class="mk-go" onclick="LAB.tab(\'results\')">See the full results</button></div></div>'
@@ -31442,6 +31501,9 @@ window.LAB = {
     else { TR_SORT.col = c; TR_SORT.dir = (c === 'name' ? 1 : -1); } render(); },
   trMkt: function(key, m){ state.view.trMkt = state.view.trMkt || {}; state.view.trMkt[key] = m; render(); },
   mbPanelProbe: function(){ return mbPanel(); },
+  pyrProbe: function(){ return state.view._pyrFacts || null; },
+  noteProbe: function(title, rec){ return { note:isTakeNote(title), txt:bkRecTxt(rec, title) }; },
+  specFoldProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; if (!g) return null; var e = eliteMatchups(key, g); return { elite:e.map(function(r){ return r.name + '|' + r.mkt; }), folded:specFoldRows(key, g, e).map(function(x){ return x.name + '|' + x.stat; }) }; },
   ladderProbe: function(L, now){ var F = ladderFacts(L, now); return F && { st:F.st, age:F.age, quiet:F.quiet, past:F.past, climb:F.climb, html:ladderCardFrom(L, 'One ladder, every sport', null, now) }; },
   mbScopeProbe: function(){ return { only: mbScope(), sports: mbFixtures().map(function(f){ return f.key; }), ms: mbFixtures().map(function(f){ return f.ms; }) }; },
   mbListProbe: function(){ var f = mbFixtures()[state.view.mbFix || 0];
