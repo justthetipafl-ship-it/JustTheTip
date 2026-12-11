@@ -68,7 +68,8 @@ function ok(what, cond, extra) {
   ok('a form line never quotes a swing over 150%', !form || !/[+−](1[6-9]\d|[2-9]\d\d)%/.test(form.txt), form && form.txt);
 
   // ---- head to head: away on the left ----------------------------------------------------------
-  const g = LAB.state.view.focus.g, headL = (html.match(/h2h-head"><span>([^<]+)</) || [])[1];
+  LAB.cardSecOpen('match', 'h2h'); await t.wait(600);
+  const g = LAB.state.view.focus.g, headL = (t.app().innerHTML.match(/h2h-head"><span>([^<]+)</) || [])[1];
   ok('Head to head names the away side first, like the header', !!headL && headL !== g.home && (headL === g.away || g.away !== g.home), headL + ' (away ' + g.away + ', home ' + g.home + ')');
   ok('"par" is spelt out', !/>par</.test(html));
 

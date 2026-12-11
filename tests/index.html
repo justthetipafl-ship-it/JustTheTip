@@ -476,6 +476,7 @@
     .rb-r{grid-template-columns:minmax(0,1fr) 14px;} .rb-r b{grid-column:1 / -1;}
     .nbb-res .nbb-row{grid-template-columns:minmax(84px,1fr) repeat(5,minmax(0,40px));gap:4px;}
     .pm-row{grid-template-columns:minmax(0,1.3fr) minmax(0,.9fr) 44px 44px 48px;gap:5px;padding:7px 8px;}
+    .pm-row > span{min-width:0;overflow:hidden;text-overflow:ellipsis;}
   }
   /* THE BOTTOM STEP OF THE TYPE SCALE IS 11px INSIDE THE RESEARCH CARDS. In several tabs most of
      the text was the 10px step (Attack v Def 82%, Coverage 69%, Q1 69%, Available 66%): labels,
@@ -491,9 +492,10 @@
   .res-plain{border:1px solid var(--border);border-radius:12px;overflow:hidden;}
   /* in the line-up only a player who is OUT is coloured: every pill was orange, so none stood out */
   body.mk-on .lu-flag:not(.out){color:var(--text-2);background:none;border:1px solid var(--border);}
-  /* a tab row that scrolled sideways on a phone cut its last label mid-word with nothing to say
-     there were more; wrapped, every tab is on the screen */
-  body.mk-on .bld-tabs{flex-wrap:wrap;overflow:visible;row-gap:0;}
+  /* a tab row that scrolls sideways cut its last label mid-word with nothing to say there were
+     more. It still scrolls (a wrapped box of eleven tabs was tried and was worse); while there is
+     more to the right the edge fades, and the fade goes once the row is scrolled to its end. */
+  .bld-tabs.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 44px),transparent);}
   body.mk-on .mm-wrap{grid-template-columns:repeat(auto-fit,minmax(300px,1fr));}
   .mm{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;}
   .mm-hd{display:flex;gap:6px;align-items:baseline;font-size:13px;margin-bottom:6px;} .mm-hd span{color:var(--text-3);font-size:11px;}
@@ -5098,9 +5100,7 @@ function buildLineup(key, team, g){
       return { name:r.player, tag:r.position || '', flag:lab(r) }; }) });
     if (nbench.length) out.groups.push({ name:'Rotation', players:nbench.map(function(r){
       return { name:r.player, tag:r.position || '', flag:lab(r) }; }) });
-    // the new layout shows the injury list straight under the line-up, so this block was the same
-    // names a second time
-    if (missing.length && !bkOn(key)) out.groups.push({ name:'Regular starters out', players:missing.map(function(r){
+    if (missing.length) out.groups.push({ name:'Regular starters out', players:missing.map(function(r){
       var st = stOf(r) || {};
       return { name:r.player, tag:r.position || '',
                flag:{ label:(st.raw || 'Out') + (st.injury ? ' · ' + st.injury : ''), out:true } }; }) });
@@ -30260,6 +30260,7 @@ function ddFold(el){
    it. Any note in a Research card that is plain running text and longer than RES_NOTE_MIN folds to
    its first sentence with "why" beside it. Notes that already fold themselves are left alone. */
 var RES_NOTE_MIN = 220;
+var RES_SEEN = typeof WeakSet !== 'undefined' ? new WeakSet() : null;
 function resNoteIs(el){
   if (!el || el.getAttribute('data-fold') || el.closest('details.dd-fold, .nb-why, summary')) return false;
   if (!/(^|\s)(deg-note|wo-hint|av-note|cmb-corr|pt-note|nq-note|q1-note|gg-note-b|dd-note)(\s|$)/.test(el.className || '')
@@ -30278,12 +30279,25 @@ function ddFoldAll(root){
   var notes = doc.querySelectorAll('.mk-old .bld-body div:not([data-fold]), .mk-old .bld-body p:not([data-fold])');
   for (var j = 0; j < notes.length; j++){
     var el = notes[j];
+    // looked at once and remembered here, not by writing an attribute onto every div in the card
+    if (RES_SEEN){ if (RES_SEEN.has(el)) continue; RES_SEEN.add(el); }
     if (el.querySelector('div, table, svg, select, button, details')){ continue; }
-    if (resNoteIs(el)) ddFold(el); else if (!el.children.length || el.textContent.length < RES_NOTE_MIN) el.setAttribute('data-fold', '0');
+    if (resNoteIs(el)) ddFold(el);
   }
 }
+function tabsMoreMark(){
+  var rows = document.querySelectorAll('.bld-tabs');
+  for (var i = 0; i < rows.length; i++){
+    var r = rows[i], more = r.scrollWidth > r.clientWidth + 2 && r.scrollLeft + r.clientWidth < r.scrollWidth - 4;
+    if (more !== r.classList.contains('more')) r.classList.toggle('more', more);
+  }
+}
+if (typeof document !== 'undefined' && document.addEventListener){
+  document.addEventListener('scroll', function(e){ if (e.target && e.target.classList && e.target.classList.contains('bld-tabs')) tabsMoreMark(); }, true);
+  if (typeof window !== 'undefined') window.addEventListener('resize', tabsMoreMark);
+}
 if (typeof MutationObserver !== 'undefined' && document.body){
-  new MutationObserver(function(){ ddFoldAll(document); })
+  new MutationObserver(function(){ ddFoldAll(document); tabsMoreMark(); })
     .observe(document.body, { childList:true, subtree:true });
   ddFoldAll(document);
 }
