@@ -161,6 +161,49 @@ def measure_persistence(by_season, zones):
     return out
 
 
+def measure_share_persistence(by_season, zones):
+    """The same question asked of WHERE a defence lets teams shoot, not how well they shoot there.
+
+    A team's share is the fraction of the shots taken against it that came from the zone. The gap
+    is that share less the average share across the league's teams that season, so a league that
+    drifts toward the three does not read as every defence "allowing" more of them.
+
+    Why this exists (12 Dec 2026): the page drew an edge only from the percentage a defence
+    allows, and three-point percentage allowed does not carry at all, so threes never appeared.
+    But a defence has far more say over which shots it gives up than over whether they go in. If
+    that holds here the share is the stronger read in every zone, and the only one for threes."""
+    seasons = sorted(by_season)
+
+    def shares(season):
+        out = {}
+        for team, rec in (season.get('teams') or {}).items():
+            tot = sum((rec.get(z) or {}).get('att', 0) for z in zones)
+            if tot < MIN_DEF_ATT:
+                continue                       # an exhibition side, not a defence
+            out[team] = {z: (rec.get(z) or {}).get('att', 0) / float(tot) for z in zones}
+        return out
+
+    tabs = {s: shares(by_season[s]) for s in seasons}
+    res = {}
+    for z in zones:
+        xs, ys = [], []
+        for i in range(len(seasons) - 1):
+            ta, tb = tabs[seasons[i]], tabs[seasons[i + 1]]
+            if len(ta) < 3 or len(tb) < 3:
+                continue
+            la = sum(v[z] for v in ta.values()) / len(ta)
+            lb = sum(v[z] for v in tb.values()) / len(tb)
+            for team, va in ta.items():
+                if team in tb:
+                    xs.append(va[z] - la)
+                    ys.append(tb[team][z] - lb)
+        fit = _ols(xs, ys)
+        if fit:
+            fit['meanAbsGap'] = sum(abs(x) for x in xs) / len(xs)
+            res[z] = fit
+    return res
+
+
 def persist(out_dir):
     path = os.path.join(out_dir, 'zones_by_season.json')
     if not os.path.exists(path):
@@ -217,8 +260,19 @@ def persist(out_dir):
         print('          the shrunk swing comes to on an actual shot diet - when that was measured')
         print('          the largest in the league was 0.47 points, which is inside the margin.')
     print('          Multiply every computed swing by the factors above before judging it.')
+    # and the share of shots a defence allows from each zone, measured the same way
+    res_s = measure_share_persistence(by, zones)
+    keep_s = {z: round(max(0.0, min(1.0, f['slope'])), 3) for z, f in res_s.items()}
+    print('')
+    print('share of shots allowed, season to season')
+    print('  %-12s %5s %7s %7s  %s' % ('zone', 'n', 'slope', 'r', 'typical gap, points of share'))
+    for z in zones:
+        f = res_s.get(z)
+        if f:
+            print('  %-12s %5d %7.2f %7.2f  %.2f' % (z, f['n'], f['slope'], f['r'], f['meanAbsGap'] * 100))
     with open(os.path.join(out_dir, 'zone_persistence.json'), 'w') as fh:
-        json.dump({'measured': res, 'keep': keep, 'seasons': sorted(by),
+        json.dump({'measured': res, 'keep': keep, 'measuredShare': res_s, 'keepShare': keep_s,
+                   'seasons': sorted(by),
                    'updated': datetime.datetime.now(datetime.timezone.utc)
                                .strftime('%Y-%m-%dT%H:%MZ')}, fh, indent=1)
     print('wrote %s' % os.path.join(out_dir, 'zone_persistence.json'))
@@ -290,6 +344,41 @@ def selftest():
     # too few pairs must return nothing rather than a confident number off three teams
     d = build(base[:2], base[:2])
     check('two teams is not enough to fit anything', 'rim' not in measure_persistence(d, zones))
+
+    # ---- the share of shots allowed -----------------------------------------------------------
+    z2 = ['rim', 'armsThree']
+
+    def build_share(rim_a, rim_b, scale_b=1.0):
+        # 2,000 shots against each team; rim_x is the fraction of them at the rim
+        def season(fr, scale):
+            return {'league': {}, 'teams': {t: {'rim': {'att': int(round(2000 * scale * f)), 'pct': 0.6},
+                                                'armsThree': {'att': int(round(2000 * scale * (1 - f))), 'pct': 0.36}}
+                                            for t, f in zip(teams, fr)}}
+        return {'2024': season(rim_a, 1.0), '2025': season(rim_b, scale_b)}
+
+    sh = [0.40 + 0.004 * i for i in range(30)]
+    r = measure_share_persistence(build_share(sh, sh), z2)['rim']
+    check('a share that repeats exactly scores a slope of 1', abs(r['slope'] - 1.0) < 0.01, '(slope %.3f)' % r['slope'])
+    r = measure_share_persistence(build_share(sh, [0.458 + (x - 0.458) * 0.5 for x in sh]), z2)['rim']
+    check('half the share gap carrying over scores 0.5', abs(r['slope'] - 0.5) < 0.02, '(slope %.3f)' % r['slope'])
+    sh2 = sh[:]
+    random.Random(2).shuffle(sh2)
+    r = measure_share_persistence(build_share(sh, sh2), z2)['rim']
+    check('an unrelated second season of shares scores near zero', abs(r['slope']) < 0.35, '(slope %.3f)' % r['slope'])
+    # the whole league taking fewer rim shots the next year is drift, not every defence improving
+    r = measure_share_persistence(build_share(sh, [x - 0.05 for x in sh]), z2)['rim']
+    check('a league-wide move in where shots come from is not read as a change in any defence',
+          abs(r['slope'] - 1.0) < 0.01, '(slope %.3f)' % r['slope'])
+    # more shots in total against everyone must not move a share
+    r = measure_share_persistence(build_share(sh, sh, scale_b=1.3), z2)['rim']
+    check('more shots overall does not change a share', abs(r['slope'] - 1.0) < 0.01, '(slope %.3f)' % r['slope'])
+    # the two zones here are complements, so their gaps mirror each other exactly
+    a3 = measure_share_persistence(build_share(sh, [0.458 + (x - 0.458) * 0.5 for x in sh]), z2)['armsThree']
+    check('the complement zone carries the same fraction', abs(a3['slope'] - 0.5) < 0.02, '(slope %.3f)' % a3['slope'])
+    d = build_share(sh, sh)
+    d['2025']['teams']['T00'] = {'rim': {'att': 30, 'pct': 0.6}, 'armsThree': {'att': 20, 'pct': 0.3}}
+    r = measure_share_persistence(d, z2)['rim']
+    check('a side with too few shots against it is left out', r['n'] == 29, '(n %d)' % r['n'])
 
     print('\n' + ('ALL GREEN' if ok[0] else 'FAILED'))
     sys.exit(0 if ok[0] else 1)

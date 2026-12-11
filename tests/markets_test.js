@@ -202,8 +202,9 @@ function ok(what, cond, extra) {
   LAB.tab('odds'); LAB.bkOddsSport('nba'); await t.wait(600);
   let pg = t.app().innerHTML;
   ok('Odds: one sport at a time, its markets in the rail', /class="mk-main mk-odds"/.test(pg) && /LAB\.mkt\('nba','points'\)/.test(railOf(pg))
-     && (pg.match(/class="od-hd"/g) || []).length === 1);
-  const firstRow = (/class="od-nm"[^>]*>([^<]+)/.exec(pg) || [])[1];
+     && (pg.match(/class="od-hd odn"/g) || []).length === 1);
+  // (the table itself is covered by tests/odds_page_test.js)
+  const firstRow = (/class="od-nm"[^>]*><b>([^<]+)/.exec(pg) || [])[1];
   LAB.mkt('nba', 'rebounds'); await t.wait(300);
   ok('choosing a market in the rail changes the table', /mk-g on" onclick="LAB\.mkt\('nba','rebounds'\)/.test(t.app().innerHTML) && !!firstRow);
   LAB.mkt('nba', 'points');
