@@ -459,6 +459,21 @@
   .sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:7px;}
   .deg-pick{justify-content:center;margin:10px 0 0;}
 
+  /* ===== STATS PAGE, 11 Dec 2026 ===== */
+  .st-opts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;}
+  .st-opts .sl-chip[disabled]{opacity:.45;cursor:default;}
+  .st-opts .st-sp{flex:1 1 auto;}
+  .st-more{display:block;width:100%;margin:8px 0 0;padding:10px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer;}
+  .st-key{margin:8px 0 0;font-size:12px;color:var(--text-2);} .st-key summary{cursor:pointer;color:var(--text-2);font-weight:700;}
+  .st-key dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:3px 12px;margin:6px 0 0;} .st-key dt{font-weight:800;color:var(--text);} .st-key dd{margin:0;}
+  .st-legend{display:flex;flex-wrap:wrap;gap:12px;align-items:center;font-size:12px;color:var(--text-2);margin:0 0 7px;}
+  .st-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px;}
+  .st-legend .hi i{background:var(--accent);} .st-legend .lo i{background:#f97316;}
+  body.mk-on .dvp-d{font-size:11px;}
+  body.mk-on .mk-stats .wr :is(.wr-nm i,.wr-mk,.wr-d,.wr-note,.wr-top,.wr-rk,.wr-h,.wr-x,.pos-tag), body.mk-on .mk-stats .wr .wr-nm span{font-size:11px;}
+  .st-t td.st-ln{color:var(--price);white-space:nowrap;} .st-t td.st-ln small{color:var(--text-3);font-size:11px;margin-left:4px;}
+  .st-wrap.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);}
+  @media (max-width:520px){ body.mk-on .mk-stats .st-t td.nm{max-width:150px;} body.mk-on .mk-stats .st-t td.nm .st-team > span{white-space:normal;line-height:1.2;} }
   /* ===== RESEARCH TABS, 11 Dec 2026 ===== */
   .rb{border:1px solid var(--border);border-radius:12px;background:var(--surface);margin:0 0 12px;overflow:hidden;}
   .rb-h{font-family:var(--font-display);font-weight:800;font-size:13px;padding:10px 14px 6px;}
@@ -2285,7 +2300,10 @@
   @media (min-width:1100px){
     .mk-res > .crew-head + .sl-bar, .mk-res > .crew-head + .sl-bar + .sl-bar,
     .mk-odds .od-selbar, .mk-odds .mt-chips, .mk-odds .mkt-chips, .mk-odds > .dayband,
-    .mk-stats > .st-bar, .mk-stats > .st-bar + .st-seg{display:none;}
+    /* :first-child. Without it this hid EVERY bar on the page, and the Teams view's For/Allowed,
+       window and Find-a-team controls are a .st-bar too - so on a desktop Teams had no controls. */
+    .mk-stats > .st-bar:first-child, .mk-stats > .st-bar:first-child + .st-seg{display:none;}
+    .mk-shell.mk-two{grid-template-columns:190px minmax(0,1fr);}
   }
   /* the header search (staging) */
   .hs{position:relative;margin-left:auto;display:none;flex:0 1 320px;min-width:0;}
@@ -14344,6 +14362,19 @@ var STATS_SUBS = [['scanner','Scanner','ti-table'],['teams','Teams','ti-shield']
    fullest sample in the league is under four games the board falls back to all games on file
    and says so rather than showing a near-empty table.                                        */
 var ST_WINDOWS = [['season','Season'],['l10','L10'],['l5','L5'],['all','All']];
+/* THE SCANNER'S OPTIONS (staging, 11 Dec 2026)
+     Playing today   the league is 500 players; the question is usually tonight's
+     Min games       a player with 4 games sat second in NBA scoring, above players with 20
+     Per 36/40/60    the same table as a rate, for anyone whose minutes are about to change
+   and two columns that only appear when the books have priced the stat the table is sorted on:
+   the main line, and how often he has cleared it in his last ten. */
+var ST_RATE = { nba:{ f:'minutes', per:36, min:10 }, nbl:{ f:'minutes', per:40, min:10 }, nhl:{ f:'toiMin', per:60, min:8 } };
+var ST_PAGE = 50, ST_TODAY_H = 36;
+function stTodayTeams(key){
+  var set = {}, n = 0;
+  try { crewGames(key, ST_TODAY_H).forEach(function(x){ set[normTeam(x.g.home)] = 1; set[normTeam(x.g.away)] = 1; n++; }); } catch(e){}
+  return { set:set, games:n };
+}
 function windowAvg(key, mkt, win){
   var S = state.sports[key];
   S.idx.winAvg = S.idx.winAvg || {};
@@ -14585,6 +14616,10 @@ function scannerView(key){
   var q = String(v.stQ || '').trim().toLowerCase();
   var win = v.stWin || 'season';
   var thin = false;
+  var NEW = bkHomeOn();
+  var rate = NEW && v.stRate && ST_RATE[key] ? ST_RATE[key] : null;
+  var rateBoard = rate ? windowAvg(key, rate.f, win) : null;
+  var today = NEW ? stTodayTeams(key) : { set:{}, games:0 };
   var rows = (S.idx.players || []).map(function(p){
     var vals = {}, any = false, games = 0, a = adv[p.name] || {};
     cols.forEach(function(c){
@@ -14594,6 +14629,11 @@ function scannerView(key){
         if (board._thin) thin = true;
         var e = board[p.name];
         if (e && e.games >= 1){ val = e.avg; if (e.games > games) games = e.games; }
+        if (rate && val != null && c.g !== rate.f && c.f !== 'p100' && c.f !== 'p1'){
+          // a rate over almost no time is a big number about nothing: under the floor it is blank
+          var mt = rateBoard[p.name];
+          val = (mt && mt.avg >= rate.min) ? val / mt.avg * rate.per : null;
+        }
       } else if (c.s){
         // a season figure is whatever the supporting file says, with no window to average over
         try { var sv = c.s(a); val = (sv == null || sv === '' || !isFinite(+sv)) ? null : +sv; }
@@ -14605,13 +14645,35 @@ function scannerView(key){
     return any ? { p:p, vals:vals, games:games } : null;
   }).filter(Boolean);
   if (posF) rows = rows.filter(function(r){ return (r.p.position || r.p.pos) === posF; });
+  if (NEW && v.stToday && today.games) rows = rows.filter(function(r){ return today.set[normTeam(r.p.team)]; });
+  // minimum games: half of the most anyone in view has played, unless switched off - and never
+  // while a name is being searched, because a search is asking for that player whatever he has played
+  var maxG = rows.reduce(function(a, r){ return Math.max(a, r.games); }, 0);
+  var minG = (!NEW || v.stMinG === 'any' || q) ? 1 : Math.max(1, Math.ceil(maxG * (win === 'l10' || win === 'l5' ? 0.6 : 0.5)));
+  var before = rows.length;
+  if (minG > 1) rows = rows.filter(function(r){ return r.games >= minG; });
+  var cutByMin = before - rows.length;
   if (q) rows = rows.filter(function(r){
     return r.p.name.toLowerCase().indexOf(q) >= 0 || String(r.p.team||'').toLowerCase().indexOf(q) >= 0; });
   // a sort left over from another position's columns would sort on a field this table does not
   // have, which silently orders every row the same
   var sortKey = (v.stSort && cols.some(function(c){ return c.id === v.stSort; })) ? v.stSort : cols[0].id;
   var dir = v.stDir === 1 ? 1 : -1;
-  rows = stSortRows(rows, sortKey, dir).slice(0, 200);
+  rows = stSortRows(rows, sortKey, dir);
+  var total = rows.length, show = NEW ? Math.max(ST_PAGE, +v.stShow || ST_PAGE) : 200;
+  rows = rows.slice(0, show);
+  // the line and the last-ten record, for the stat the table is sorted on, where the books price it
+  var sortCol = cols.filter(function(c){ return c.id === sortKey; })[0], lineOn = false;
+  if (NEW && sortCol && sortCol.g && !rate) rows.forEach(function(r){
+    var mp = null; try { mp = mainPriceFor(key, r.p.name, sortCol.g); } catch(e){}
+    if (!mp) return;
+    var l10 = sortLogsDesc(((S.idx.logsByName || {})[r.p.name] || []).slice()).map(function(x){ return statOf(key, x, sortCol.g); })
+      .filter(function(x){ return x != null; }).slice(0, 10);
+    r.line = mp; r.hit = l10.filter(function(x){ return x > mp.line; }).length; r.hitN = l10.length; lineOn = true;
+  });
+  state.view._stCsv = { cols:['Player', 'Team', 'Pos', 'GP'].concat(cols.map(function(c){ return c.label; })).concat(lineOn ? ['Line', 'Price', 'Over L10'] : []),
+    rows:rows.map(function(r){ return [r.p.name, abbrOf(key, r.p.team), posShortP(r.p), r.games].concat(cols.map(function(c){ return r.vals[c.id] == null ? '' : +(+r.vals[c.id]).toFixed(3); }))
+      .concat(lineOn ? (r.line ? [r.line.line, r.line.price, r.hit + '/' + r.hitN] : ['', '', '']) : []); }), name:key + '-scanner' };
   var th = function(c){
     return '<th class="'+(sortKey===c.id?'on':'')+'" onclick="LAB.stSort(\''+c.id+'\')"'
       + (c.t ? ' title="'+esc(c.t)+(c.s ? ' \u00b7 season to date' : '')+'"'
@@ -14625,14 +14687,23 @@ function scannerView(key){
           + esc(p2 || 'All')+'</button>'; }).join('')
       + '<span class="sl-win">'+ST_WINDOWS.map(function(w){
           // when the season chip has fallen back to every game on file, say so on the chip
-          var lab = (w[0] === 'season' && thin) ? 'All games' : w[1];
+          var lab = (w[0] === 'season' && thin) ? 'All games' : (NEW && w[0] === 'all' ? 'All games' : w[1]);   // two chips on this row were both called "All"
           return '<button class="sl-chip'+(win===w[0]?' on':'')+'" onclick="LAB.stWin(\''+w[0]+'\')" '
             + 'title="'+(w[0] === 'season' && thin ? 'This season has too few games to rank on, so every game on file is used' : '')+'">'
             + lab+'</button>'; }).join('')+'</span></div>';
+  if (NEW) h += '<div class="st-opts">'
+    + '<button class="sl-chip' + (v.stToday && today.games ? ' on' : '') + '"' + (today.games ? '' : ' disabled title="No games in the next ' + ST_TODAY_H + ' hours"')
+      + ' onclick="LAB.stOpt(\'stToday\')">Playing today' + (today.games ? ' \u00b7 ' + today.games + ' game' + (today.games === 1 ? '' : 's') : '') + '</button>'
+    + '<button class="sl-chip' + (v.stMinG === 'any' ? '' : ' on') + '" onclick="LAB.stOpt(\'stMinG\')" title="Half of the most anyone in view has played">'
+      + (v.stMinG === 'any' ? 'Any games played' : 'Min ' + minG + ' game' + (minG === 1 ? '' : 's')) + '</button>'
+    + (ST_RATE[key] ? '<button class="sl-chip' + (rate ? ' on' : '') + '" onclick="LAB.stOpt(\'stRate\')">Per ' + ST_RATE[key].per + (key === 'nhl' ? ' min of ice' : ' min') + '</button>' : '')
+    + '<span class="st-sp"></span><button class="sl-chip" onclick="LAB.stCsv()"><i class="ti ti-download"></i> CSV</button></div>';
   if (!rows.length) return h + '<div class="empty"><i class="ti ti-search-off"></i>No players match.</div>';
   h += '<div class="st-wrap" id="stTbl"><table class="st-t"><thead><tr><th>Player</th>'
     + '<th class="'+(sortKey==='games'?'on':'')+'" onclick="LAB.stSort(\'games\')">GP</th>'
-    + cols.map(th).join('')+'</tr></thead><tbody>'
+    + cols.map(th).join('')
+    + (lineOn ? '<th title="The main line the books have posted for ' + esc(sortCol.label) + '">Line</th><th title="Games over that line in his last ten">Over L10</th>' : '')
+    + '</tr></thead><tbody>'
     + rows.map(function(r){
         var face = playerImgP(key, r.p, 24);
         return '<tr onclick="LAB.player(\''+key+'\',\''+jsq(r.p.name)+'\')">'
@@ -14643,9 +14714,17 @@ function scannerView(key){
           + '<td>'+r.games+'</td>'
           + cols.map(function(c){
               return '<td'+(c.s ? ' class="st-sea"' : '')+'>'+stFmt(r.vals[c.id], c.f)+'</td>';
-            }).join('')+'</tr>';
-      }).join('')+'</tbody></table></div>'
-    + '<div class="cmb-corr">'+rows.length+' shown \u00b7 per-game from gamelogs \u00b7 '
+            }).join('')
+          + (lineOn ? (r.line ? '<td class="st-ln">' + r.line.line + '<small>$' + r.line.price.toFixed(2) + '</small></td><td>' + r.hit + '/' + r.hitN + '</td>' : '<td>\u2014</td><td>\u2014</td>') : '')
+          + '</tr>';
+      }).join('')+'</tbody></table>'
+    + (NEW && total > rows.length ? '<button class="st-more" onclick="LAB.stMore()">Show ' + Math.min(ST_PAGE, total - rows.length) + ' more \u00b7 ' + (total - rows.length) + ' left</button>' : '')
+    + '</div>'
+    + (NEW ? '<details class="st-key"><summary>What the columns mean</summary><dl><dt>GP</dt><dd>Games played in this window</dd>'
+        + cols.map(function(c){ var full = c.t || mktLabel(key, c.g || c.id); return (full && full !== c.label) ? '<dt>' + esc(c.label) + (c.s ? '\u00b0' : '') + '</dt><dd>' + esc(full) + '</dd>' : ''; }).join('')
+        + (lineOn ? '<dt>Line</dt><dd>The main line posted for ' + esc(sortCol.label) + ', with the best over price</dd><dt>Over L10</dt><dd>Games over that line in his last ten</dd>' : '')
+        + '</dl></details>' : '')
+    + '<div class="cmb-corr">'+rows.length+(NEW ? ' of ' + total : '')+' shown \u00b7 '+(rate ? 'per ' + rate.per + ' minutes' : 'per-game')+' from gamelogs \u00b7 '
     + (win === 'season' ? (thin ? 'this season is too young to rank on, so this is every game on file \u2014 '
                                  + 'including last season'
                                 : 'this season only')
@@ -14655,6 +14734,8 @@ function scannerView(key){
     // than let a target share be read as "his last five".
     + (hasSeason ? 'Columns marked \u00b0 are season to date and do not move with the window above. '
                  : '')
+    + (NEW && cutByMin ? cutByMin + ' with fewer than ' + minG + ' games left out. ' : '')
+    + (rate ? 'Players under ' + rate.min + ' minutes a game show no rate. ' : '')
     + (posF ? '' : 'Pick a position for the stats that suit it. ')
     + 'Tap a row for the full read.</div>';
   return h;
@@ -14874,6 +14955,11 @@ function unrewardedBoard(key, logs, season){
           + '<b>'+r.use+'</b><span class="wr-mk">'+(r.i10 ? r.i10 + ' inside 10' : '\u2014')+'</span></div>';
       }).join('')+'</div></div>';
 }
+var WR_MIN_AVG = 1, WR_MIN_TIME = 0.6, WR_ROLE = { minutes:15, toiMin:10, snapPct:30 };
+function wrDay(iso){
+  var ms = Date.parse(iso + 'T12:00:00Z');
+  return isNaN(ms) ? iso : new Date(ms).toLocaleDateString([], { day:'numeric', month:'short', timeZone:'UTC' });
+}
 function weeklyReport(key){
   var S = state.sports[key];
   var logs = asArray(S.data.gamelogs) || [];
@@ -14951,6 +15037,22 @@ function weeklyReport(key){
       var z = sd > 0 ? (v - avg) / sd : 0;
       var row = { name:nm, team:r.Team || r.team || '', mkt:m[0], label:m[1], v:v, avg:avg, z:z, n:prior.length };
       perf.push(row);
+      /* WHO MAY BE AN OVER-ACHIEVER OR A DROP-OFF (new layout). Ranked on standard deviations alone
+         the lists were a player with one three against an average of 0.0, and a player with 0
+         rebounds against 5.7 who had left the game early. Two rules: he has to average at least
+         WR_MIN_AVG of the stat, so the baseline is something; and he has to have played at least
+         WR_MIN_TIME of his usual time in that game, so a drop-off is form and not an early exit. */
+      if (bkHomeOn()){
+        if (!(avg >= WR_MIN_AVG)) return;
+        var tf = (BK_SPORT[key] && BK_SPORT[key].play && BK_SPORT[key].play.f) || null;
+        if (tf && r[tf] != null){
+          var pt = [];
+          (hist[nm] || []).forEach(function(x){ if (keyOf(x) >= (dated ? from : newest)) return; if (x[tf] != null && +x[tf] > 0) pt.push(+x[tf]); });
+          if (pt.length >= 4 && !(+r[tf] >= mean(pt) * WR_MIN_TIME)) return;
+          // and he has to be a regular: a deep-bench player's big night is real, and no use to anyone
+          if (pt.length >= 4 && WR_ROLE[tf] && !(mean(pt) >= WR_ROLE[tf])) return;
+        }
+      }
       if (z >= 1.5 && v > avg) over.push(row);
       if (z <= -1.5 && prior.length >= 6) under.push(row);
     });
@@ -15011,15 +15113,17 @@ function weeklyReport(key){
   }).join('');
 
   var tail = String(newest).split('-').pop().replace(/^0+/, '');
-  var when = dated ? (from + ' to ' + newest) : ('round ' + tail);
+  var when = dated ? (bkHomeOn() ? wrDay(from) + ' to ' + wrDay(newest) : from + ' to ' + newest) : ('round ' + tail);
   return '<div class="wr">'
     + '<div class="wr-top">'+esc(SPORTS[key].name)+' \u00b7 '+esc(when)
     + '<button class="sl-chip" onclick="LAB.wrShare(\''+key+'\')"><i class="ti ti-share"></i> Share</button></div>'
     + (onePer(over).length ? '<div class="dayband"><span>Over-achievers</span></div>'
-        + '<div class="wr-note">Most above their own average, measured in standard deviations.</div>'
+        + '<div class="wr-note">' + (bkHomeOn() ? 'Furthest above their own average, among players who average at least one of the stat and played most of their usual time.'
+            : 'Most above their own average, measured in standard deviations.') + '</div>'
         + onePer(over).map(function(r){ return line(r, 1); }).join('') : '')
     + (onePer(under).length ? '<div class="dayband"><span>Drop-offs</span></div>'
-        + '<div class="wr-note">Furthest below their own average, on six games or more of history.</div>'
+        + '<div class="wr-note">Furthest below their own average, on six games or more of history'
+          + (bkHomeOn() ? ', in a game where he played most of his usual time' : '') + '.</div>'
         + onePer(under).map(function(r){ return line(r, -1); }).join('') : '')
     + '<div class="dayband"><span>Biggest outputs</span></div><div class="wr-grid">'+big+'</div>'
     + unrewardedBoard(key, logs, season)
@@ -15043,6 +15147,12 @@ function teamCovOf(S, team){
   return (row && row.cov) || null;
 }
 function teamProfOf(S, team){ return (((S.data.profiles || {}).teams) || {})[team] || null; }
+var TEAM_MORE = { nhl:[['ppGoals','PPG'], ['hits','Hits'], ['blocks','Blk'], ['pim','PIM']] };
+var TEAM_NAMES = { ppGoals:'Power-play goals', hits:'Hits', blocks:'Blocked shots', pim:'Penalty minutes', G:'Goals', S:'Shots on goal',
+  Pts:'Points', Reb:'Rebounds', Ast:'Assists', '3PM':'Threes made', '3PA':'Threes attempted', FGM:'Field goals made', FGA:'Field goals attempted',
+  FTM:'Free throws made', FTA:'Free throws attempted', OR:'Offensive rebounds', DR:'Defensive rebounds', Stl:'Steals', Blk:'Blocks', TO:'Turnovers',
+  Plays:'Offensive plays', PaYd:'Passing yards', PaAtt:'Pass attempts', Cmp:'Completions', PaTD:'Passing touchdowns', INT:'Interceptions thrown',
+  Sck:'Sacks taken', RuYd:'Rushing yards', RuAtt:'Rush attempts', RuTD:'Rushing touchdowns', Rec:'Receptions', Tgt:'Targets', PPG:'Power-play goals', PIM:'Penalty minutes' };
 var TEAM_EXTRA = {
   nfl: [
     { id:'yp', label:'Y/P', side:'both', f:'n2', t:'Yards per play',
@@ -15070,7 +15180,10 @@ function teamsView(key){
   // a games-played count that disagreed with the round. Both are useful; say which you are seeing.
   var tWin = v.stTeamWin || 'cur';
   var seasonT = asArray(S.data.teams) || [];
-  var cols0 = ((S.config || {}).teamCols || stCols(key)).slice(0, 10);
+  /* The NHL's team file names goals and shots and nothing else, so its board was two columns
+     wide. The game logs carry more, and the windowed rows are built from the game logs. */
+  var moreT = bkHomeOn() ? (TEAM_MORE[key] || []) : [];
+  var cols0 = ((S.config || {}).teamCols || stCols(key)).slice(0, 10).concat(moreT);
   var winRows = teamWindowRows(key, tWin, cols0);
   var teams = (winRows && winRows.rows.length) ? winRows.rows : seasonT;
   var fellBack = !(winRows && winRows.rows.length);
@@ -15079,7 +15192,7 @@ function teamsView(key){
   /* One shape for every column: the config's plain pairs read a field off the row, the extras
      bring their own getter. Without this the two kinds would need two code paths through the
      sort, the league average and the heat colouring - three places to disagree. */
-  var cols = ((S.config || {}).teamCols || stCols(key)).slice(0, 10)
+  var cols = ((S.config || {}).teamCols || stCols(key)).slice(0, 10).concat(fellBack ? [] : moreT)
     .map(function(c){
       return { id:c[0], label:c[1],
                get:function(t, al){ var x = +t[c[0] + (al ? '_a' : '')]; return isFinite(x) ? x : null; } };
@@ -15145,7 +15258,7 @@ function teamsView(key){
           + what + ' \u2014 ' + span + ' per team.'
           + (allowed ? ' Higher is a softer defence.' : '');
       })()+'</div>'
-    + (function(){
+    + (bkHomeOn() ? '<div class="st-legend"><span class="hi"><i></i>4% or more above the league average</span><span class="lo"><i></i>4% or more below</span></div>' : (function(){
         // Do not call it "this season" - it often is not. Each sport's team file covers whatever
         // its own build decided: NFL falls back to last season while this one is young, EPL and
         // NHL span two. State the games count and let GP speak for itself.
@@ -15158,7 +15271,7 @@ function teamsView(key){
           : 'the most recent round';
         return '<div class="cmb-corr" style="margin:2px 0 6px">Per-game averages over '
           + esc(what) + ' \u2014 ' + span + ' per team.</div>';
-      })()
+      })())
     + '<div class="st-wrap" id="stTeamTbl"><table class="st-t"><thead><tr><th>Team</th><th>GP</th>'
     + cols.map(function(c){
         return '<th class="'+(sortKey===c.id?'on':'')+'" onclick="LAB.stTeamSort(\''+c.id+'\')"'
@@ -15181,14 +15294,21 @@ function teamsView(key){
               return '<td class="'+cls+'">'+stFmt(val, c.f)+'</td>';
             }).join('')+'</tr>';
       }).join('')+'</tbody></table></div>';
+  if (bkHomeOn()) h += '<details class="st-key"><summary>What the columns mean</summary><dl><dt>GP</dt><dd>Games in this window</dd>'
+    + cols.map(function(c){ var full = c.t || TEAM_NAMES[c.label] || TEAM_NAMES[c.id]; return full ? '<dt>' + esc(c.label) + (c.season ? '\u00b0' : '') + '</dt><dd>' + esc(full) + '</dd>' : ''; }).join('')
+    + '</dl></details>';
   return h;
 }
+var DVP_FIRST = { nfl:{ QB:/^pass/, RB:/^rush/, WR:/^rec|^targets/, TE:/^rec|^targets/, K:/^kick|^fg/ } };
+var DVP_COL_MIN = 0.5;       // a stat a position gets under half of a game is not a column
 function dvpView(key){
   var S = state.sports[key], v = state.view;
-  var stats = ((S.config || {}).dvpStats || (S.config || {}).oddsMkts || []).slice(0, 8);
+  var NEWD = bkHomeOn();
+  var allStats = ((S.config || {}).dvpStats || (S.config || {}).oddsMkts || []);
+  var stats = allStats.slice(0, 8);
   // drop columns the position never records: a GK has no shots, a DB has no receiving yards
   var posProbe = { position: (v.stPos && v.stPos[key]) || null };
-  if (posProbe.position){
+  if (posProbe.position && !NEWD){
     var lim = posMarkets(key, posProbe, stats);
     if (lim.length) stats = lim;
   }
@@ -15205,6 +15325,27 @@ function dvpView(key){
     count[p2] = raw.filter(function(r){ return r.pos === p2 && stats.some(function(c){ return r[c[0]] != null; }); }).length; });
   var fullest = positions.slice().sort(function(a,b){ return count[b] - count[a]; })[0];
   var pos = (v.stPos && v.stPos[key] && positions.indexOf(v.stPos[key]) >= 0) ? v.stPos[key] : fullest;
+  if (NEWD){
+    /* THE COLUMNS FOLLOW THE POSITION ON SHOW, INCLUDING THE ONE IT OPENS ON. The filter above only
+       ran once a position had been tapped, and it filtered the first eight stats in the config -
+       so the NFL board opened on QB showing receptions conceded to quarterbacks (0.09 a game,
+       shaded green at +700%) with passing yards last, and passing touchdowns not on it at all.
+       Now: every stat the position has markets for, from the whole list, and then only those a
+       defence concedes at least DVP_COL_MIN of a game to that position. */
+    var forPos = pos && pos !== 'ALL' ? posMarkets(key, { position:pos }, allStats) : [];
+    var pool = (forPos.length ? forPos : allStats);
+    var posRows = raw.filter(function(r){ return r.pos === pos; });
+    var real = pool.filter(function(c){
+      var vs = posRows.map(function(r){ return +r[c[0]]; }).filter(function(x){ return isFinite(x); });
+      return vs.length && vs.reduce(function(a, b){ return a + b; }, 0) / vs.length >= DVP_COL_MIN;
+    });
+    // the position's own stats first: a quarterback's board should not open on rushing
+    var lead = (DVP_FIRST[key] || {})[pos];
+    var ordered = real.length ? real : pool;
+    if (lead) ordered = ordered.filter(function(c){ return lead.test(c[0]); }).concat(ordered.filter(function(c){ return !lead.test(c[0]); }));
+    stats = ordered.slice(0, 8);
+  }
+  var today = NEWD ? stTodayTeams(key) : { set:{}, games:0 };
   var sortKey = (v.stDvpSort && stats.some(function(c){ return c[0] === v.stDvpSort; })) ? v.stDvpSort : stats[0][0];
   // one row per club, collapsed on the normalised name, and only clubs playing this season -
   // the same restriction dvpBoard applies, so the grid and the ranks agree
@@ -15221,7 +15362,10 @@ function dvpView(key){
   });
   rows.sort(function(a,b){ return (+b[sortKey]||0) - (+a[sortKey]||0); });
   var avg = {};
+  // the league average is over every team, whichever are on show
   stats.forEach(function(c){ avg[c[0]] = rows.reduce(function(a,t){ return a + (+t[c[0]]||0); }, 0) / Math.max(1, rows.length); });
+  var leagueN = rows.length;
+  if (NEWD && v.stToday && today.games) rows = rows.filter(function(t){ return today.set[normTeam(t.team)]; });
   /* WHOSE SEASON IS THIS, ACTUALLY?
      The build shrinks a young season's defensive numbers toward last year's, because one night of
      basketball is worth less than a full season of it - opening-night DvP missed where a club
@@ -15250,11 +15394,17 @@ function dvpView(key){
   var h = '<div class="sl-bar">'+positions.map(function(p2){
       return '<button class="sl-chip'+(p2===pos?' on':'')+'" onclick="LAB.stPos(\''+key+'\',\''+esc(p2)+'\')">'
         + esc(p2 === 'ALL' ? 'All' : p2)+'</button>'; }).join('')+'</div>'
-    + '<div class="cmb-corr" style="margin:0 0 7px">Per game, conceded to '
+    + (NEWD ? '<div class="st-opts"><button class="sl-chip' + (v.stToday && today.games ? ' on' : '') + '"' + (today.games ? '' : ' disabled title="No games in the next ' + ST_TODAY_H + ' hours"')
+          + ' onclick="LAB.stOpt(\'stToday\')">Playing today' + (today.games ? ' \u00b7 ' + today.games + ' game' + (today.games === 1 ? '' : 's') : '') + '</button></div>'
+        + '<div class="st-legend"><span>Per game, conceded to ' + esc(pos === 'ALL' ? 'all players' : pos) + ', against the average of all ' + leagueN + ' teams.</span>'
+        + '<span class="hi"><i></i>concedes 4% or more above it</span><span class="lo"><i></i>4% or more below</span></div>'
+        + '<details class="st-key" style="margin:0 0 7px"><summary>Read the small figure before the colour</summary><div style="margin-top:4px">The small figure is how far from the league average that cell is. '
+        + 'A defence can sit last in the league and still be within a few per cent of the middle, which is not the soft draw it looks.</div></details>'
+      : '<div class="cmb-corr" style="margin:0 0 7px">Per game, conceded to '
     + esc(pos === 'ALL' ? 'all players' : pos)
     + '. Green concedes more than the league, orange less, and the small figure is how far from '
     + 'average that is. Read that figure before the colour: a defence can sit last in the league '
-    + 'and still be within a few per cent of the middle, which is not the soft draw it looks.</div>'
+    + 'and still be within a few per cent of the middle, which is not the soft draw it looks.</div>')
     + carried
     + '<div class="st-wrap"><table class="st-t"><thead><tr><th>Team</th>'
     + stats.map(function(c){
@@ -15314,6 +15464,7 @@ function statsPage(){
   var keys = Object.keys(SPORTS).filter(function(k){ return v.active[k]; });
   if (!keys.length) return '<div class="empty"><i class="ti ti-ban"></i>No sports switched on.</div>';
   var key = keys.indexOf(v.stSport) >= 0 ? v.stSport : keys[0];
+  if (bkHomeOn()){ keys = stSportsOrdered().all; key = stSportNow(); }
   var S = state.sports[key];
   var sub = v.stMode || 'scanner';
   var h = '<div class="st-bar">'+keys.map(function(k){
@@ -24084,15 +24235,30 @@ function bkOdds(){
     + (has(key) ? '<div class="mk-hs"><b>' + esc(SPORTS[key].name) + ' \u00b7 ' + esc(mktLabel(key, sel)) + '</b><span>every book, best price first</span></div>' : '')
     + bkStale([key]) + oddsPage(key) + '</div>' + right + '</div>';
 }
-function bkStats(){
+/* Sports with a game coming up first; the rest stay reachable, under their own heading, because a
+   finished season's numbers are still numbers - they just should not be the first thing offered. */
+function stSportsOrdered(){
   var v = state.view, keys = Object.keys(SPORTS).filter(function(k){ return v.active[k]; });
-  var key = keys.indexOf(v.stSport) >= 0 ? v.stSport : keys[0], sub = v.stMode || 'scanner';
-  var left = '<div class="mk-rh">SPORT</div>' + keys.map(function(k){
-      return bkRailBtn(SPORTS[k].name, k === key, "LAB.stSport('" + k + "')"); }).join('')
+  var live = [], off = [];
+  keys.forEach(function(k){ var n = 0; try { n = state.sports[k].status === 'ready' ? countGames(k) : 0; } catch(e){} (n ? live : off).push(k); });
+  return { live:live, off:off, all:live.concat(off) };
+}
+function stSportNow(){
+  var o = stSportsOrdered(), v = state.view;
+  return o.all.indexOf(v.stSport) >= 0 ? v.stSport : (o.live[0] || o.all[0]);
+}
+function bkStats(){
+  var v = state.view, o = stSportsOrdered();
+  var key = stSportNow(), sub = v.stMode || 'scanner';
+  var btn = function(k){ return bkRailBtn(SPORTS[k].name, k === key, "LAB.stSport('" + k + "')"); };
+  var left = '<div class="mk-rh">SPORT</div>' + o.live.map(btn).join('')
+    + (o.off.length ? '<div class="mk-rh dim">NOTHING SCHEDULED</div>' + o.off.map(btn).join('') : '')
     + '<div class="mk-rh dim">VIEW</div>' + STATS_SUBS.map(function(t){
       return bkRailBtn(t[1], sub === t[0], "LAB.stMode('" + t[0] + "')"); }).join('');
-  return '<div class="mk-shell"><aside class="mk-left" aria-label="Sport and view">' + left + '</aside>'
-    + '<div class="mk-main mk-stats">' + statsPage() + '</div>' + bkRightPlain('') + '</div>';
+  /* No slip on this page: nothing on Stats has a price to tap, and the empty slip took the right
+     third of the screen from tables that scroll sideways for want of it. */
+  return '<div class="mk-shell mk-two"><aside class="mk-left" aria-label="Sport and view">' + left + '</aside>'
+    + '<div class="mk-main mk-stats">' + statsPage() + '</div></div>';
 }
 /* ===== LINKS (staging) =========================================================================
    Nothing on the site had an address: a game, a tile or a player could not be linked, bookmarked
@@ -30286,14 +30452,14 @@ function ddFoldAll(root){
   }
 }
 function tabsMoreMark(){
-  var rows = document.querySelectorAll('.bld-tabs');
+  var rows = document.querySelectorAll('.bld-tabs, .mk-stats .st-wrap');
   for (var i = 0; i < rows.length; i++){
     var r = rows[i], more = r.scrollWidth > r.clientWidth + 2 && r.scrollLeft + r.clientWidth < r.scrollWidth - 4;
     if (more !== r.classList.contains('more')) r.classList.toggle('more', more);
   }
 }
 if (typeof document !== 'undefined' && document.addEventListener){
-  document.addEventListener('scroll', function(e){ if (e.target && e.target.classList && e.target.classList.contains('bld-tabs')) tabsMoreMark(); }, true);
+  document.addEventListener('scroll', function(e){ if (e.target && e.target.classList && (e.target.classList.contains('bld-tabs') || e.target.classList.contains('st-wrap'))) tabsMoreMark(); }, true);
   if (typeof window !== 'undefined') window.addEventListener('resize', tabsMoreMark);
 }
 if (typeof MutationObserver !== 'undefined' && document.body){
@@ -31013,7 +31179,23 @@ window.LAB = {
   stDvpSort: function(k){ state.view.stDvpSort = k; render(); },
   stAllowed: function(a){ state.view.stAllowed = !!a; render(); },
   stPosF: function(p){ state.view.stPosF = p; render(); },
-  stWin: function(w){ state.view.stWin = w; render(); },
+  stWin: function(w){ state.view.stWin = w; state.view.stShow = 0; render(); },
+  stOpt: function(k){
+    var v = state.view;
+    if (k === 'stMinG') v.stMinG = v.stMinG === 'any' ? 'half' : 'any'; else v[k] = !v[k];
+    v.stShow = 0; render();
+  },
+  stMore: function(){ state.view.stShow = Math.max(ST_PAGE, +state.view.stShow || ST_PAGE) + ST_PAGE; render(); },
+  stCsv: function(){
+    var d = state.view._stCsv; if (!d) return;
+    var q = function(x){ x = String(x == null ? '' : x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    var text = [d.cols].concat(d.rows).map(function(r){ return r.map(q).join(','); }).join('\n');
+    try {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type:'text/csv' })); a.download = d.name + '.csv';
+      document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    } catch(e){}
+  },
   rdrPick: function(n){ state.view.rdrPick = n; resPickAll(n); render(); },
   dvMeets: function(d){ state.view.dvMeets = Math.max(1, (state.view.dvMeets || 3) + d); render(); },
   dvLegs: function(d){ state.view.dvLegs = Math.max(2, Math.min(6, (state.view.dvLegs || 3) + d)); render(); },
@@ -31093,6 +31275,7 @@ window.LAB = {
     var host = $('stTbl');
     var keys = Object.keys(SPORTS).filter(function(k){ return state.view.active[k]; });
     var key = keys.indexOf(state.view.stSport) >= 0 ? state.view.stSport : keys[0];
+    if (bkHomeOn()) key = stSportNow();
     if (!host || !key){ render(); return; }
     var frag = document.createElement('div');
     frag.innerHTML = scannerView(key);
@@ -31949,6 +32132,8 @@ window.LAB = {
   resBoardProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; var B = g && resBoardFacts(key, g); return B && { ice:B.ice, n:B.rows.length, html:resBoard(key, g) }; },
   playerMeetingsProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; return g ? playerMeetingsFacts(key, g) : null; },
   resTabsProbe: function(kind, key){ var g = state.view.focus && state.view.focus.g; return resSources(kind, key, CARD_DEFS[kind].srcs()).filter(function(x){ return !g || !!cardPane(kind, key, g, x[0]); }).map(function(x){ return x[1]; }); },
+  stProbe: function(){ var d = state.view._stCsv; return d && { cols:d.cols, n:d.rows.length, rows:d.rows.slice(0, 5) }; },
+  stTodayProbe: function(key){ return stTodayTeams(key); },
   mismatchProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; if (!g) return null; var rows = teamRowsFor(key), cols = radarCols(key, rows); return { away:mismatchRows(key, rows, g.away, g.home, cols), home:mismatchRows(key, rows, g.home, g.away, cols), html:matchRadar(key, g) }; },
   mainPriceProbe: function(key, name, mkt){ return { main:mainPriceFor(key, name, mkt), longest:bestPriceFor(key, name, mkt) }; },
   ladderProbe: function(L, now){ var F = ladderFacts(L, now); return F && { st:F.st, age:F.age, quiet:F.quiet, past:F.past, climb:F.climb, html:ladderCardFrom(L, 'One ladder, every sport', null, now) }; },
