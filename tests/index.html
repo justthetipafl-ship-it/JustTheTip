@@ -459,6 +459,28 @@
   .sl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin-bottom:7px;}
   .deg-pick{justify-content:center;margin:10px 0 0;}
 
+  /* ===== RESULTS PAGE, 11 Dec 2026 ===== */
+  .res-stale{margin:0 0 10px;padding:8px 10px;border-radius:8px;font-size:12px;color:var(--price);background:rgba(245,196,81,.09);}
+  .res-dd{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0;}
+  .res-dd > div{border:1px solid var(--border);border-radius:8px;padding:8px 10px;background:var(--surface);}
+  .res-dd b{display:block;font-size:16px;font-variant-numeric:tabular-nums;} .res-dd span{font-size:11px;color:var(--text-2);}
+  .res-curve2{width:100%;height:auto;display:block;margin:4px 0 6px;}
+  .res-curve2 .rc-g{stroke:var(--border);stroke-width:1;stroke-dasharray:3 3;} .res-curve2 .rc-g.z{stroke:var(--text-3);stroke-dasharray:none;opacity:.6;}
+  /* the drawing scales with the page, so its lettering is sized per width to land near 11-12px */
+  .res-curve2 .rc-t{fill:var(--text-2);font-size:11px;font-family:var(--font-mono);}
+  @media (min-width:1100px){ .res-curve2 .rc-t{font-size:6.5px;} }
+  @media (max-width:520px){ .res-curve2 .rc-t{font-size:19px;} .res-mt th:nth-child(4), .res-mt td:nth-child(4){display:none;} }
+  body.mk-on .mk-res .res-kpis span{font-size:11px;text-transform:none;letter-spacing:0;}
+  body.mk-on .mk-res :is(.res-dt,.res-sport,.res-txt i,.res-note,.res-srow,.res-split-h,.sr-t i,.sr-band){font-size:11px;}
+  body.mk-on .mk-res .res-srow{font-size:12px;} .res-shd{border-top:0 !important;color:var(--text-3);}
+  .res-srow.small{opacity:.5;}
+  body.mk-on .mk-res .res-splits{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:10px;}
+  .res-mt td i{font-style:normal;color:var(--text-3);font-size:11px;}
+  details.res-legs > summary{display:flex;align-items:center;gap:9px;list-style:none;cursor:pointer;} details.res-legs > summary::-webkit-details-marker{display:none;}
+  details.res-legs{display:block;} .res-leg-l{padding:4px 0 8px 96px;font-size:12px;color:var(--text-2);} .res-leg-l div{padding:2px 0;} .res-leg-l i{font-style:normal;color:var(--text-3);margin-left:8px;}
+  .res-out.mid{color:var(--text-2);}
+  .mk-res .st-wrap.more{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 36px),transparent);}
+  @media (max-width:520px){ .res-dd{grid-template-columns:repeat(2,minmax(0,1fr));} .res-leg-l{padding-left:8px;} }
   /* ===== STATS PAGE, 11 Dec 2026 ===== */
   .st-opts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;}
   .st-opts .sl-chip[disabled]{opacity:.45;cursor:default;}
@@ -19329,6 +19351,260 @@ function signalRecordSection(){
     + waitNote
     + (SIG_REC.updated ? 'Updated ' + esc(SIG_REC.updated) + '.' : '') + '</div>';
 }
+/* ===== THE RESULTS PAGE, REBUILT (staging, 11 Dec 2026) =========================================
+   The arithmetic was right and stays exactly as it was (resultsStats): checked against an
+   independent sum of all 1,110 bets. What the page lacked was TIME. One all-time figure, a curve
+   with no dates, and nothing to say the record peaked at the end of October and gave back 25
+   units in November - a reader had to tap "30 days" to find that out. A record that shows its bad
+   month is easier to believe than one that does not, so the month table, the peak and the
+   distance from it now sit directly under the headline.
+
+   Nothing here changes a number or hides a bet. Small samples are greyed, not removed. */
+var RES_SMALL = 30;            // settled bets before a row is more than a note (the signals table's own bar)
+var RES_SPORT_MIN = 10;        // a sport with fewer settled bets than this is filed under "Other"
+var RES_PAGE = 25;
+var RES_STALE_DAYS = 2;
+function resBetUnits(b, unit){
+  var u = b.units != null ? +b.units : (+b.stake || 0) / unit;
+  var r = b.returnedUnits != null ? +b.returnedUnits
+        : b.units != null ? (b.result === 'win' && b.odds ? +b.units * +b.odds : b.result === 'void' ? +b.units : 0)
+        : (b.returned == null ? 0 : +b.returned) / unit;
+  return { u:u, r:r, pl:r - u };
+}
+function resDay(iso, withYear){
+  var ms = Date.parse(String(iso).slice(0, 10) + 'T12:00:00Z');
+  if (isNaN(ms)) return String(iso || '');
+  var o = { day:'numeric', month:'short', timeZone:'UTC' }; if (withYear) o.year = 'numeric';
+  return new Date(ms).toLocaleDateString([], o);
+}
+function resSportGroups(R){
+  var n = {};
+  (R.bets || []).forEach(function(b){ if (b.result !== 'pending' && b.sport) n[b.sport] = (n[b.sport] || 0) + 1; });
+  var main = Object.keys(n).filter(function(k){ return n[k] >= RES_SPORT_MIN; }).sort(function(a, b){ return n[b] - n[a]; });
+  var minor = Object.keys(n).filter(function(k){ return n[k] < RES_SPORT_MIN; });
+  return { n:n, main:main, minor:minor, minorN:minor.reduce(function(a, k){ return a + n[k]; }, 0) };
+}
+/* What a prop was on, read from its one recorded leg where there is one and from the bet's own
+   text otherwise ("Keon Coleman 16+ Rec Yds"). The same market was typed three ways over the year
+   - rec yds, receiving yards, receiving - so they are folded together. What cannot be read is
+   "Other", and counted, never guessed. */
+function resMarketOf(b){
+  if (b.type !== 'Prop') return null;
+  var raw = null, lg = b.legs || [];
+  if (lg.length === 1 && lg[0] && lg[0].label) raw = lg[0].label;
+  if (!raw){ var m = String(b.bet || '').match(/(?:\d+(?:\.\d+)?\+|\b[uo]\s?\d+(?:\.\d+)?)\s+(.+)$/i); raw = m ? m[1] : null; }
+  if (!raw){
+    var t = String(b.bet || '');
+    if (/\b(1st|first)\s+(td|touchdown)/i.test(t)) return 'First TD';
+    if (/\b(td|touchdowns?)\b/i.test(t)) return 'Anytime TD';
+    if (/\b(dd|double double)\b/i.test(t)) return 'Double-double';
+    return 'Other';
+  }
+  var s = raw.toLowerCase().trim().replace(/\s+/g, ' ')
+    .replace(/\byards\b/g, 'yds').replace(/\breceiving\b/g, 'rec').replace(/\brushing\b/g, 'rush').replace(/\bpassing\b/g, 'pass')
+    .replace(/\battempts\b/g, 'att').replace(/\breception\b/g, 'rec').replace(/\btouchdowns?\b/g, 'td').replace(/\btds\b/g, 'td');
+  if (s === 'rec') s = 'rec yds';
+  if (s === 'td' || s === 'anytime goal' ) s = s === 'td' ? 'anytime td' : s;
+  return s.replace(/\b(td|pra|yds|att)\b/g, function(x){ return x === 'yds' ? 'Yds' : x === 'att' ? 'Att' : x.toUpperCase(); })
+          .replace(/(^|[\s+])([a-z])/g, function(_, a, c){ return a + c.toUpperCase(); });
+}
+function resBandOf(b){
+  var o = +b.odds || 0;
+  return o < 1.6 ? 'Under $1.60' : o <= 2.2 ? '$1.60 to $2.20' : o <= 4 ? '$2.21 to $4.00' : 'Over $4.00';
+}
+function resFacts(bets, unit){
+  var st = resultsStats(bets, unit);
+  var settled = bets.filter(function(b){ return b.result !== 'pending'; })
+    .slice().sort(function(a, b){ return String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)); });
+  // by day, in date order: the curve, the peak and the run all need time, not file order
+  var days = [], run = 0, peak = { v:0, d:null }, low = 0, streak = 0, worstStreak = 0, oddsSum = 0, oddsN = 0, byMonth = {};
+  settled.forEach(function(b){
+    var x = resBetUnits(b, unit); run += x.pl;
+    var d = String(b.date).slice(0, 10), last = days[days.length - 1];
+    if (last && last.d === d) last.run = run; else days.push({ d:d, run:run });
+    if (b.result === 'loss'){ streak++; if (streak > worstStreak) worstStreak = streak; } else if (b.result === 'win') streak = 0;
+    if (b.result !== 'void' && +b.odds > 1){ oddsSum += 1 / +b.odds; oddsN++; }
+    var m = d.slice(0, 7); (byMonth[m] = byMonth[m] || []).push(b);
+  });
+  days.forEach(function(x){ if (x.run > peak.v) peak = { v:x.run, d:x.d }; });
+  // the deepest fall from a high, and where the record sits against its high now
+  var hi = 0, dd = 0;
+  days.forEach(function(x){ if (x.run > hi) hi = x.run; if (hi - x.run > dd) dd = hi - x.run; });
+  return { st:st, days:days, peak:peak, below:peak.v - run, maxDrop:dd, losingRun:worstStreak,
+           needs: oddsN ? oddsSum / oddsN : null,                    // the strike rate the prices asked for
+           months:Object.keys(byMonth).sort().map(function(m){ return { m:m, st:resultsStats(byMonth[m], unit) }; }),
+           newest: settled.length ? String(settled[settled.length - 1].date).slice(0, 10) : null };
+}
+function resCurveNew(days){
+  if (days.length < 2) return '';
+  var W = 640, H = 210, L = 44, Rr = 10, T = 10, B = 26;
+  var t0 = Date.parse(days[0].d), t1 = Date.parse(days[days.length - 1].d), span = Math.max(864e5, t1 - t0);
+  var lo = Math.min(0, Math.min.apply(null, days.map(function(c){ return c.run; })));
+  var hi = Math.max(0, Math.max.apply(null, days.map(function(c){ return c.run; })));
+  var step = [1, 2, 5, 10, 20, 25, 50, 100, 200].filter(function(s){ return (hi - lo) / s <= 5; })[0] || 500;
+  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step; if (hi === lo) hi = lo + step;
+  var x = function(d){ return L + (Date.parse(d) - t0) / span * (W - L - Rr); };
+  var y = function(v){ return T + (hi - v) / (hi - lo) * (H - T - B); };
+  var grid = '';
+  for (var v = lo; v <= hi + 1e-9; v += step)
+    grid += '<line x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(v).toFixed(1) + '" y2="' + y(v).toFixed(1) + '" class="rc-g' + (v === 0 ? ' z' : '') + '"/>'
+          + '<text x="' + (L - 6) + '" y="' + (y(v) + 3.5).toFixed(1) + '" class="rc-t" text-anchor="end">' + (v > 0 ? '+' : '') + v + 'u</text>';
+  // a label at the first of each month that falls inside the range
+  var ticks = '', d = new Date(t0); d.setUTCDate(1); d.setUTCMonth(d.getUTCMonth() + 1);
+  var months = Math.max(1, Math.round(span / (30 * 864e5))), every = months > 8 ? 2 : 1, k = 0;
+  for (; +d <= t1; d.setUTCMonth(d.getUTCMonth() + 1), k++){
+    if (k % every) continue;
+    var px = L + (+d - t0) / span * (W - L - Rr);
+    ticks += '<line x1="' + px.toFixed(1) + '" x2="' + px.toFixed(1) + '" y1="' + (H - B) + '" y2="' + (H - B + 4) + '" class="rc-g z"/>'
+           + '<text x="' + px.toFixed(1) + '" y="' + (H - 8) + '" class="rc-t" text-anchor="middle">' + d.toLocaleDateString([], { month:'short', timeZone:'UTC' }) + '</text>';
+  }
+  var path = days.map(function(c, i){ return (i ? 'L' : 'M') + x(c.d).toFixed(1) + ' ' + y(c.run).toFixed(1); }).join(' ');
+  var last = days[days.length - 1], up = last.run >= 0;
+  return '<svg class="res-curve2" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Profit in units over time">' + grid + ticks
+    + '<path d="' + path + '" fill="none" stroke="' + (up ? 'var(--accent)' : '#f97316') + '" stroke-width="2" stroke-linejoin="round"/>'
+    + '<circle cx="' + x(last.d).toFixed(1) + '" cy="' + y(last.run).toFixed(1) + '" r="3.5" fill="' + (up ? 'var(--accent)' : '#f97316') + '"/></svg>';
+}
+function resSplitNew(title, groups, unit, order){
+  var keys = Object.keys(groups).filter(function(k){ return groups[k].length; });
+  if (!keys.length) return '';
+  var rows = keys.map(function(k){ return { k:k, st:resultsStats(groups[k], unit) }; });
+  if (order) rows.sort(function(a, b){ return order.indexOf(a.k) - order.indexOf(b.k); });
+  else rows.sort(function(a, b){ return (b.st.n >= RES_SMALL) - (a.st.n >= RES_SMALL) || b.st.profit - a.st.profit; });
+  return '<div class="res-split"><div class="res-split-h">' + esc(title) + '</div>'
+    + '<div class="res-srow res-shd"><span class="res-sk"></span><span class="res-sn">W-L</span><span class="res-su">Staked</span><span class="res-sp">Profit</span><span class="res-sr">ROI</span></div>'
+    + rows.map(function(r){
+        var small = r.st.n < RES_SMALL;
+        return '<div class="res-srow' + (small ? ' small' : '') + '"><span class="res-sk">' + esc(r.k) + '</span>'
+          + '<span class="res-sn">' + r.st.w + '-' + r.st.l + (r.st.v ? '-' + r.st.v : '') + '</span>'
+          + '<span class="res-su">' + r.st.staked.toFixed(1) + 'u</span>'
+          + '<span class="res-sp ' + (small ? '' : r.st.profit >= 0 ? 'pos' : 'neg') + '">' + (r.st.profit >= 0 ? '+' : '') + r.st.profit.toFixed(2) + 'u</span>'
+          + '<span class="res-sr">' + (small ? '—' : (r.st.roi >= 0 ? '+' : '') + Math.round(r.st.roi * 100) + '%') + '</span></div>';
+      }).join('') + '</div>';
+}
+function resBetRow(b, unit){
+  var x = resBetUnits(b, unit), legs = (b.legs || []).filter(Boolean);
+  var out = b.result === 'void' ? '<span class="res-out mid">void</span>'
+    : '<span class="res-out ' + (b.result === 'win' ? 'pos' : 'neg') + '">' + (x.pl >= 0 ? '+' : '') + x.pl.toFixed(2) + 'u</span>';
+  var main = '<span class="res-dt">' + esc(resDay(b.date)) + '</span><span class="res-sport">' + esc(b.sport || '') + '</span>'
+    + '<span class="res-txt"><b>' + esc(b.bet || '') + '</b><i>' + esc(b.type || '') + (b.odds ? ' · $' + (+b.odds).toFixed(2) : '') + ' · ' + x.u.toFixed(2) + 'u'
+    + (legs.length > 1 ? ' · ' + legs.length + ' legs' : '') + '</i></span>' + out;
+  if (legs.length < 2) return '<div class="res-bet">' + main + '</div>';
+  return '<details class="res-bet res-legs"><summary>' + main + '</summary><div class="res-leg-l">' + legs.map(function(l){
+      var ln = l.line != null ? (l.side === 'under' ? 'under ' + l.line : (Math.round(l.line) === +l.line ? l.line + '+' : 'over ' + l.line)) : '';
+      return '<div><b>' + esc(l.player || '') + '</b> ' + esc(ln) + ' ' + esc(l.label || l.market || '') + (l.game ? '<i>' + esc(l.game) + '</i>' : '') + '</div>';
+    }).join('') + '</div></details>';
+}
+function resBetList(bets, unit){
+  var v = state.view, q = String(v.resQ || '').trim().toLowerCase(), ty = v.resType || 'all', oc = v.resOut || 'all';
+  var all = bets.filter(function(b){ return b.result !== 'pending'; });
+  var types = {}; all.forEach(function(b){ types[b.type || 'Other'] = (types[b.type || 'Other'] || 0) + 1; });
+  var rows = all.filter(function(b){
+      if (ty !== 'all' && (b.type || 'Other') !== ty) return false;
+      if (oc !== 'all' && b.result !== oc) return false;
+      return !q || String(b.bet || '').toLowerCase().indexOf(q) >= 0;
+    }).sort(function(a, b){ return String(b.date).localeCompare(String(a.date)) || String(b.id).localeCompare(String(a.id)); });
+  var show = Math.max(RES_PAGE, +v.resShow || RES_PAGE), total = rows.length;
+  state.view._resCsv = { rows:rows, unit:unit };
+  var chip = function(on, click, lab){ return '<button class="sl-chip' + (on ? ' on' : '') + '" onclick="' + click + '">' + esc(lab) + '</button>'; };
+  var head = '<div class="sc-filter"><input id="resSearch" placeholder="Search the record: a player, a team, a market…" value="' + esc(v.resQ || '') + '" oninput="LAB.resQ(this.value)" autocomplete="off"></div>'
+    + '<div class="st-opts">' + chip(ty === 'all', "LAB.resSet('resType','all')", 'All types')
+    + Object.keys(types).sort(function(a, b){ return types[b] - types[a]; }).map(function(t){ return chip(ty === t, "LAB.resSet('resType','" + jsq(t) + "')", t); }).join('')
+    + '<span class="st-sp"></span>' + [['all', 'Any result'], ['win', 'Won'], ['loss', 'Lost'], ['void', 'Void']].map(function(o){ return chip(oc === o[0], "LAB.resSet('resOut','" + o[0] + "')", o[1]); }).join('')
+    + '<button class="sl-chip" onclick="LAB.resCsv()"><i class="ti ti-download"></i> CSV</button></div>';
+  var body = '<div id="resList">' + (rows.length ? rows.slice(0, show).map(function(b){ return resBetRow(b, unit); }).join('')
+        + (total > show ? '<button class="st-more" onclick="LAB.resMore()">Show ' + Math.min(RES_PAGE, total - show) + ' more · ' + (total - show) + ' left</button>' : '')
+        + '<div class="res-note" style="margin-top:8px">' + Math.min(show, total) + ' of ' + total + ' settled bets, newest first. A bet’s date is the day its game was played, where it was played.</div>'
+      : '<div class="sig-empty">No settled bet matches.</div>') + '</div>';
+  return '<div class="dayband"><span>Every settled bet</span></div>' + head + body;
+}
+function resultsPageNew(){
+  loadSignalRecord(); loadResults(); betsEnsureSports(); livePubEnsure();
+  var R = state.results, v = state.view;
+  var h = '<div class="crew-head"><div class="crew-ttl res-ttl">'
+    + '<img src="/AFL/assets/jtt-check.png" alt="" class="res-logo" onerror="this.style.display=\'none\'">'
+    + 'JustTheTip <b>Premium Results</b></div></div>';
+  if (!R) return h + '<div class="empty"><i class="ti ti-loader"></i>Loading results…</div>';
+  if (!R.bets.length) return h + resSignals() + '<div class="empty">' + (R.missing
+    ? 'No results file yet — data/results.json appears once the first bets are logged.' : 'No bets logged yet.') + '</div>';
+  var unit = R.unitSize || 25, G = resSportGroups(R);
+  var f = v.resSport || 'all', per = v.resPeriod || 'all';
+  if (f !== 'all' && f !== 'other' && G.main.indexOf(f) < 0) f = G.minor.indexOf(f) >= 0 ? 'other' : 'all';
+  var cut = per === 'all' ? null : new Date(Date.now() - (per === '7' ? 7 : per === '30' ? 30 : 90) * 864e5).toISOString().slice(0, 10);
+  var bets = R.bets.filter(function(b){
+    var okS = f === 'all' || (f === 'other' ? G.minor.indexOf(b.sport) >= 0 : b.sport === f);
+    return okS && (!cut || String(b.date) >= cut);
+  });
+  // the same filters as the rail, for a phone, in the same order as the rail
+  h += '<div class="sl-bar"><button class="sl-chip' + (f === 'all' ? ' on' : '') + '" onclick="LAB.resSport(\'all\')">All sports</button>'
+    + G.main.map(function(sp){ return '<button class="sl-chip' + (f === sp ? ' on' : '') + '" onclick="LAB.resSport(\'' + esc(sp) + '\')">' + esc(sp) + '</button>'; }).join('')
+    + (G.minor.length ? '<button class="sl-chip' + (f === 'other' ? ' on' : '') + '" onclick="LAB.resSport(\'other\')">Other</button>' : '')
+    + '</div><div class="sl-bar">' + RES_PERIODS.map(function(o){
+        return '<button class="sl-chip' + (per === o[0] ? ' on' : '') + '" onclick="LAB.resPeriod(\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>';
+  // how old is this record?
+  var allF = resFacts(R.bets, unit), upMs = Date.parse(R.updated || ''), now = Date.now();
+  var ageD = !isNaN(upMs) ? (now - upMs) / 864e5 : null;
+  if (ageD != null && ageD >= RES_STALE_DAYS)
+    h += '<div class="res-stale"><i class="ti ti-alert-triangle"></i> This record was last updated ' + Math.floor(ageD) + ' days ago, on ' + esc(resDay(R.updated, true))
+      + (allF.newest ? ', and its newest bet is from ' + esc(resDay(allF.newest)) : '') + '. Anything settled since is not in it yet.</div>';
+  var F = resFacts(bets, unit), st = F.st;
+  if (!st.n && !st.pend) return h + '<div class="sig-empty">Nothing settled in this view yet.</div>' + resSignals();
+  h += '<div class="res-hero"><div class="res-big ' + (st.profit >= 0 ? 'pos' : 'neg') + '">' + (st.profit >= 0 ? '+' : '') + st.profit.toFixed(2) + '<span>u</span></div>'
+    + '<div class="res-kpis">'
+    + '<div><b>' + (st.roi >= 0 ? '+' : '') + (st.roi * 100).toFixed(1) + '%</b><span>return on stakes</span></div>'
+    + '<div><b>' + st.w + '-' + st.l + (st.v ? '-' + st.v : '') + '</b><span>won-lost' + (st.v ? '-void' : '') + '</span></div>'
+    + '<div><b>' + Math.round(st.strike * 100) + '%</b><span>won' + (F.needs != null ? ' · prices needed ' + Math.round(F.needs * 100) + '%' : '') + '</span></div>'
+    + '<div><b>' + st.staked.toFixed(1) + 'u</b><span>staked</span></div></div></div>'
+    + (F.days.length >= 2 ? '<div class="res-dd">'
+        + '<div><b>' + (F.peak.v >= 0 ? '+' : '') + F.peak.v.toFixed(1) + 'u</b><span>highest point' + (F.peak.d ? ', ' + esc(resDay(F.peak.d)) : '') + '</span></div>'
+        + '<div><b>' + (F.below < 0.05 ? 'at it' : F.below.toFixed(1) + 'u') + '</b><span>' + (F.below < 0.05 ? 'now' : 'below it now') + '</span></div>'
+        + '<div><b>' + F.maxDrop.toFixed(1) + 'u</b><span>deepest fall from a high</span></div>'
+        + '<div><b>' + F.losingRun + '</b><span>longest losing run</span></div></div>' : '')
+    + resCurveNew(F.days)
+    + '<div class="res-note">' + st.n + ' settled bet' + (st.n === 1 ? '' : 's')
+    + (st.pend ? ' · ' + st.pend + ' running, counted nowhere until they land' : '')
+    + ' · a unit (u) is one standard stake, and every figure here is in units · past results do not indicate future results'
+    + (R.updated ? ' · updated ' + esc(resDay(R.updated, true)) : '') + '</div>'
+    + '<div class="res-note">These are the tips posted to subscribers. “How the signals have done”, at the foot of the page, is every Degen tile’s own record, whether or not it was tipped.</div>'
+    + (st.pend ? '<div class="res-point"><button class="sl-chip on" onclick="LAB.tab(\'tips\')"><i class="ti ti-antenna-bars-5"></i> ' + st.pend + ' tip' + (st.pend === 1 ? '' : 's') + ' still running — track them live</button></div>' : '');
+  // month by month
+  if (F.months.length > 1){
+    var thisM = new Date().toISOString().slice(0, 7);
+    h += '<div class="dayband"><span>Month by month</span></div><div class="st-wrap"><table class="st-t res-mt"><thead><tr><th>Month</th><th>Bets</th><th>Won-lost</th><th>Staked</th><th>Profit</th><th>Return</th></tr></thead><tbody>'
+      + F.months.slice().reverse().map(function(x){
+          var s = x.st, small = s.n < RES_SMALL, ms = Date.parse(x.m + '-15T00:00:00Z');
+          return '<tr class="' + (small ? 'sr-young' : '') + '"><td class="nm">' + esc(new Date(ms).toLocaleDateString([], { month:'long', year:'numeric', timeZone:'UTC' })) + (x.m === thisM ? ' <i>so far</i>' : '') + '</td>'
+            + '<td>' + s.n + '</td><td>' + s.w + '-' + s.l + (s.v ? '-' + s.v : '') + '</td><td>' + s.staked.toFixed(1) + 'u</td>'
+            + '<td class="' + (s.profit >= 0 ? 'hi' : 'lo') + '">' + (s.profit >= 0 ? '+' : '') + s.profit.toFixed(2) + 'u</td>'
+            + '<td class="' + (s.profit >= 0 ? 'hi' : 'lo') + '">' + (s.roi >= 0 ? '+' : '') + (s.roi * 100).toFixed(1) + '%</td></tr>';
+        }).join('') + '</tbody></table></div>';
+  }
+  var bySport = {}, byType = {}, byMkt = {}, byBand = {};
+  bets.forEach(function(b){
+    if (b.result === 'pending') return;
+    (bySport[b.sport || 'Other'] = bySport[b.sport || 'Other'] || []).push(b);
+    (byType[b.type || 'Other'] = byType[b.type || 'Other'] || []).push(b);
+    var m = resMarketOf(b); if (m) (byMkt[m] = byMkt[m] || []).push(b);
+    var bd = resBandOf(b); (byBand[bd] = byBand[bd] || []).push(b);
+  });
+  // markets with a handful of bets are one row, so the table is the ones that can be read
+  var mk = {}, rest = [];
+  Object.keys(byMkt).forEach(function(k){ if (byMkt[k].length >= 10 && k !== 'Other') mk[k] = byMkt[k]; else rest = rest.concat(byMkt[k]); });
+  if (rest.length) mk['Everything else'] = rest;
+  h += '<div class="res-splits">' + resSplitNew('By sport', bySport, unit) + resSplitNew('By bet type', byType, unit)
+    + resSplitNew('By price', byBand, unit, ['Under $1.60', '$1.60 to $2.20', '$2.21 to $4.00', 'Over $4.00'])
+    + resSplitNew('Props by market', mk, unit) + '</div>'
+    + '<div class="res-note">Rows in grey have fewer than ' + RES_SMALL + ' settled bets: too few to read a return into, so none is shown. Their bets still count in every total.</div>';
+  h += resBetList(bets, unit);
+  return h + resSignals();
+}
+var RES_PERIODS = [['7', 'This week'], ['30', '30 days'], ['90', '90 days'], ['all', 'All time']];
+// the signals table, with its 150-word footnote behind one tap
+function resSignals(){
+  var s = signalRecordSection();
+  var i = s.lastIndexOf('<div class="deg-note">');
+  if (i < 0 || s.slice(-6) !== '</div>') return s;
+  return s.slice(0, i) + '<details class="st-key"><summary>How this table is built, and how to read it</summary>' + s.slice(i) + '</details>';
+}
 function resultsPage(){
   loadSignalRecord();
   loadResults();
@@ -24175,24 +24451,21 @@ function bkRightPlain(extra){
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
 }
 function bkResults(){
-  var main = resultsPage(), R = state.results, left = '<div class="mk-rh">SPORT</div>';
-  var f = state.view.resSport || 'all', per = state.view.resPeriod || 'all', n = {}, all = 0;
-  ((R && R.bets) || []).forEach(function(b){
-    if (b.result === 'pending' || !b.sport) return;
-    n[b.sport] = (n[b.sport] || 0) + 1; all++;
-  });
+  var main = resultsPageNew(), R = state.results, left = '<div class="mk-rh">SPORT</div>';
+  var f = state.view.resSport || 'all', per = state.view.resPeriod || 'all';
+  var G = R && R.bets ? resSportGroups(R) : { n:{}, main:[], minor:[], minorN:0 };
+  var all = Object.keys(G.n).reduce(function(a, k){ return a + G.n[k]; }, 0);
+  if (f !== 'all' && f !== 'other' && G.main.indexOf(f) < 0) f = G.minor.indexOf(f) >= 0 ? 'other' : 'all';
   left += bkRailBtn('All sports', f === 'all', "LAB.resSport('all')", all || null)
-    + Object.keys(n).sort(function(a, b){ return n[b] - n[a]; }).map(function(sp){
-        return bkRailBtn(sp, f === sp, "LAB.resSport('" + jsq(sp) + "')", n[sp]); }).join('')
+    + G.main.map(function(sp){ return bkRailBtn(sp, f === sp, "LAB.resSport('" + jsq(sp) + "')", G.n[sp]); }).join('')
+    // a sport with one or two tips is not a record; they are kept, together
+    + (G.minor.length ? bkRailBtn('Other', f === 'other', "LAB.resSport('other')", G.minorN) : '')
     + '<div class="mk-rh dim">PERIOD</div>'
-    + [['7','This week'], ['30','30 days'], ['90','90 days'], ['all','All time']].map(function(o){
-        return bkRailBtn(o[1], per === o[0], "LAB.resPeriod('" + o[0] + "')"); }).join('');
-  var right = bkRightPlain('<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">TWO RECORDS</div>'
-    + '<div class="mk-dim">The headline figures are the tips that were posted to subscribers. Further down, “How the signals have done” '
-    + 'is every Degen tile’s own record from the signal ledger, whether or not it was tipped.</div>'
-    + '<button type="button" class="mk-go" onclick="LAB.tab(\'tips\')">Tips running now</button></div></div>');
-  return '<div class="mk-shell"><aside class="mk-left" aria-label="Filters">' + left + '</aside>'
-    + '<div class="mk-main mk-res">' + main + '</div>' + right + '</div>';
+    + RES_PERIODS.map(function(o){ return bkRailBtn(o[1], per === o[0], "LAB.resPeriod('" + o[0] + "')"); }).join('');
+  /* No slip: nothing on this page has a price to tap. What the right rail used to explain - that
+     the tips and the signals are two records - is said on the page itself, under the headline. */
+  return '<div class="mk-shell mk-two"><aside class="mk-left" aria-label="Filters">' + left + '</aside>'
+    + '<div class="mk-main mk-res">' + main + '</div></div>';
 }
 function bkTips(){
   var main = tipsPage(), all = [];
@@ -30464,7 +30737,7 @@ function ddFoldAll(root){
   }
 }
 function tabsMoreMark(){
-  var rows = document.querySelectorAll('.bld-tabs, .mk-stats .st-wrap');
+  var rows = document.querySelectorAll('.bld-tabs, .mk-stats .st-wrap, .mk-res .st-wrap');
   for (var i = 0; i < rows.length; i++){
     var r = rows[i], more = r.scrollWidth > r.clientWidth + 2 && r.scrollLeft + r.clientWidth < r.scrollWidth - 4;
     if (more !== r.classList.contains('more')) r.classList.toggle('more', more);
@@ -30492,7 +30765,31 @@ window.LAB = {
     state.view.mbFix = 0;
     render();
   },
-  resSport: function(k){ state.view.resSport = k; render(); },
+  resSport: function(k){ state.view.resSport = k; state.view.resShow = 0; render(); },
+  resSet: function(k, val){ state.view[k] = val; state.view.resShow = 0; render(); },
+  resMore: function(){ state.view.resShow = Math.max(RES_PAGE, +state.view.resShow || RES_PAGE) + RES_PAGE; render(); },
+  resQ: function(q){
+    // patch the list, never the box being typed into
+    state.view.resQ = q; state.view.resShow = 0;
+    var host = $('resList'), d = state.view._resCsv;
+    if (!host || !state.results){ render(); return; }
+    var frag = document.createElement('div');
+    frag.innerHTML = resultsPageNew();
+    var fresh = frag.querySelector('#resList');
+    host.innerHTML = fresh ? fresh.innerHTML : '';
+  },
+  resCsv: function(){
+    var d = state.view._resCsv; if (!d) return;
+    var q = function(x){ x = String(x == null ? '' : x); return /[",\n]/.test(x) ? '"' + x.replace(/"/g, '""') + '"' : x; };
+    var rows = [['Date', 'Sport', 'Type', 'Bet', 'Price', 'Units', 'Result', 'Profit']].concat(d.rows.map(function(b){
+      var x = resBetUnits(b, d.unit);
+      return [b.date, b.sport, b.type, b.bet, b.odds, +x.u.toFixed(3), b.result, +x.pl.toFixed(3)]; }));
+    try {
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([rows.map(function(r){ return r.map(q).join(','); }).join('\n')], { type:'text/csv' }));
+      a.download = 'jtt-results.csv'; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    } catch(e){}
+  },
   deep: function(el){
     try { state.view.deep = JSON.parse(el.getAttribute('data-d')); render(); } catch(e){}
   },
@@ -30698,7 +30995,7 @@ window.LAB = {
               odds:(+spec.odds > 1 ? +spec.odds : null), book:spec.book || '', src:spec.src || '', stake:null };
     var added = cardAdd(e); render(); return added;
   },
-  resPeriod: function(p){ state.view.resPeriod = p; render(); },
+  resPeriod: function(p){ state.view.resPeriod = p; state.view.resShow = 0; render(); },
   /* Switches the Build card's source and redraws that card only - see buildRender. */
   buildSrc: function(src){ state.view.buildSrc = src; buildRender(); },
   /* Same fast path: the pick'em view switch redraws the Build card, not the fixture. */
@@ -32144,6 +32441,9 @@ window.LAB = {
   resBoardProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; var B = g && resBoardFacts(key, g); return B && { ice:B.ice, n:B.rows.length, html:resBoard(key, g) }; },
   playerMeetingsProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; return g ? playerMeetingsFacts(key, g) : null; },
   resTabsProbe: function(kind, key){ var g = state.view.focus && state.view.focus.g; return resSources(kind, key, CARD_DEFS[kind].srcs()).filter(function(x){ return !g || !!cardPane(kind, key, g, x[0]); }).map(function(x){ return x[1]; }); },
+  resFactsProbe: function(bets, unit){ var F = resFacts(bets, unit || 1); return { profit:F.st.profit, n:F.st.n, peak:F.peak, below:F.below, maxDrop:F.maxDrop, losingRun:F.losingRun, needs:F.needs, months:F.months.map(function(x){ return { m:x.m, n:x.st.n, profit:x.st.profit }; }), days:F.days.length }; },
+  resMarketProbe: function(b){ return resMarketOf(b); },
+  resPageProbe: function(R){ var keep = state.results; state.results = R; try { return bkResults(); } finally { state.results = keep; } },
   stProbe: function(){ var d = state.view._stCsv; return d && { cols:d.cols, n:d.rows.length, rows:d.rows.slice(0, 5) }; },
   stTodayProbe: function(key){ return stTodayTeams(key); },
   mismatchProbe: function(key, gi){ var g = (asArray(state.sports[key].data.fixture) || [])[gi]; if (!g) return null; var rows = teamRowsFor(key), cols = radarCols(key, rows); return { away:mismatchRows(key, rows, g.away, g.home, cols), home:mismatchRows(key, rows, g.home, g.away, cols), html:matchRadar(key, g) }; },
