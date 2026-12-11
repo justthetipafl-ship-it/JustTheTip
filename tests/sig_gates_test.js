@@ -31,6 +31,19 @@ function ok(what, cond, extra) {
   ok('no Streakers row has a run under 8 (' + runs.length + ' rows read)', runs.every(n => n >= 8), runs.slice(0, 12).join(' '));
 
   const b = await boot('nbl'); await b.focus(0); b.LAB.bkForce(true);
+  // Form Alerts: steals and blocks average about one a game, so a single extra one read as a
+  // 100% boost and they filled the tile. On staging they are left out; everything else stays.
+  {
+    let all = [], kept = [];
+    for (let i = 0; i < Math.min(fx.length, 12); i++) { all = all.concat(LAB.faProbe('nba', fx[i], true)); kept = kept.concat(LAB.faProbe('nba', fx[i])); }
+    const sb = r => r.mkt === 'steals' || r.mkt === 'blocks';
+    ok('Form Alerts on staging carries no steals or blocks', kept.length > 0 && !kept.some(sb), '(' + kept.length + ' rows; ' + all.filter(sb).length + ' of ' + all.length + ' were steals or blocks before)');
+    ok('and what it does carry is still a 25% swing in a real market', kept.every(r => r.dry || Math.abs(r.swing) >= 0.25));
+    LAB.bkForce(false);
+    const live = []; for (let i = 0; i < Math.min(fx.length, 12); i++) live.push(...LAB.faProbe('nba', fx[i]));
+    ok('the live layout is unchanged', live.length === all.length);
+    LAB.bkForce(true);
+  }
   const nbl = b.LAB.eliteGatesProbe('nbl');
   ok('NBL (10 teams): the top 3 players against the softest 2 defences, not the top 10 against half the league', nbl.top === 3 && nbl.dvp === 2, JSON.stringify(nbl));
   console.log(pass + ' passed, ' + fail + ' failed');
