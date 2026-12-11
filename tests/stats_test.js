@@ -59,6 +59,10 @@ function ok(what, cond, extra) {
   LAB.stPos('nfl', 'WR'); await t.wait(500);
   const wh = [...t.app().innerHTML.matchAll(/onclick="LAB\.stDvpSort\('([a-zA-Z0-9]+)'\)"/g)].map(m => m[1]);
   ok('a receiver board leads with receiving and has no passing columns', /^rec|^targets/.test(wh[0]) && !wh.some(k => /^pass/.test(k)), wh.join(', '));
+  ok('receiving touchdowns stay on a receiver board whatever the average', wh.includes('recTds'), wh.join(', '));
+  LAB.stPos('nfl', 'RB'); await t.wait(500);
+  const rh = [...t.app().innerHTML.matchAll(/onclick="LAB\.stDvpSort\('([a-zA-Z0-9]+)'\)"/g)].map(m => m[1]);
+  ok('and rushing touchdowns on a running-back board', rh.includes('rushTds') && /^rush/.test(rh[0]), rh.join(', '));
   ok('DVP has the colour key and folds the long note', /concedes 4% or more above it/.test(h) && /Read the small figure before the colour/.test(h));
 
   // ---- Report ----------------------------------------------------------------------------------

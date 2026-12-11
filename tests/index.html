@@ -15300,6 +15300,7 @@ function teamsView(key){
   return h;
 }
 var DVP_FIRST = { nfl:{ QB:/^pass/, RB:/^rush/, WR:/^rec|^targets/, TE:/^rec|^targets/, K:/^kick|^fg/ } };
+var DVP_ALWAYS = /tds?$|^anytimeTd$/i;
 var DVP_COL_MIN = 0.5;       // a stat a position gets under half of a game is not a column
 function dvpView(key){
   var S = state.sports[key], v = state.view;
@@ -15333,11 +15334,22 @@ function dvpView(key){
        Now: every stat the position has markets for, from the whole list, and then only those a
        defence concedes at least DVP_COL_MIN of a game to that position. */
     var forPos = pos && pos !== 'ALL' ? posMarkets(key, { position:pos }, allStats) : [];
-    var pool = (forPos.length ? forPos : allStats);
+    var pool = (forPos.length ? forPos : allStats).slice();
+    // the position's own touchdown column, even where it is not one of its priced markets: a
+    // receiver's board had Anytime TD and no receiving touchdowns
+    var leadTd = (DVP_FIRST[key] || {})[pos];
+    allStats.forEach(function(c){
+      if (!DVP_ALWAYS.test(c[0]) || pool.some(function(x){ return x[0] === c[0]; })) return;
+      if (leadTd && leadTd.test(c[0])) pool.push(c);
+    });
     var posRows = raw.filter(function(r){ return r.pos === pos; });
     var real = pool.filter(function(c){
       var vs = posRows.map(function(r){ return +r[c[0]]; }).filter(function(x){ return isFinite(x); });
-      return vs.length && vs.reduce(function(a, b){ return a + b; }, 0) / vs.length >= DVP_COL_MIN;
+      if (!vs.length) return false;
+      // touchdowns are exempt: nobody concedes half a receiving touchdown a game to a position,
+      // and it is still the column a touchdown-scorer bet is read from
+      if (DVP_ALWAYS.test(c[0])) return true;
+      return vs.reduce(function(a, b){ return a + b; }, 0) / vs.length >= DVP_COL_MIN;
     });
     // the position's own stats first: a quarterback's board should not open on rushing
     var lead = (DVP_FIRST[key] || {})[pos];
