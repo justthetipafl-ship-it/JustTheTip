@@ -321,7 +321,83 @@ window.JTTScoring = (function () {
   }
 
   /* ============== ENGINE (verbatim from AFL) ============== */
-  function drLine(avg){ if(avg<1) return null; return Math.round(avg); }
+  /* ---- probability model ---------------------------------------------------
+     THE NBA HAD NONE. This module was copied from the NBL's before the NBL got prob(), so every
+     NBA probability on the site was the fallback: his historical hit rate at the line. Walk-forward
+     (tools/calibrate.js, 24 match-days to 11 Dec 2026, ten markets) that fallback predicted 62%
+     where 50% landed, scored WORSE than guessing the base rate, and had to be squashed almost flat
+     (a = 0.11) to stop it lying - which is why NBA Green Lights won 47% against 52% needed and the
+     Pyramid could never find six legs worth drawing.
+
+     This is the NBL's model, unchanged: recent form (EWMA) shrunk to his season, adjusted for the
+     defence, through a negative binomial.
+
+                                bias     Brier    base rate   top v bottom quartile
+       hit rate (was)         +12.4pt   0.2733     0.2500            9.1pt
+       this                    -1.0pt   0.2270     0.2490           41.0pt
+
+     Those lines are placed on his own average. Against REAL posted lines (6,682 settled NBA
+     signal-log rows, each priced as it stood before its game) it is still too sure of itself raw -
+     where it said 85% they landed 75% - so the page's calibration squeeze (a = 0.62) stays on.
+     After the squeeze, return rose steadily with the model's edge over the price:
+         edge under -5pt  -7% to -9%   |   0 to +10pt  -6% to -2%   |   +10pt and over  about +3% (632 rows)
+     So a large edge is roughly break-even after the bookmaker's margin, and a small one is not an
+     edge. That is evidence the model ranks; it is not evidence of profit.
+
+     Half-life, shrink, window and DVP weight were swept over eight combinations on NBA data and
+     nothing separated them, so the NBL's settings stand.
+
+     HISTORY IS EVERY GAME HE PLAYED, not the minutes-floor set the hit-rate code uses: the floor
+     drops foul-trouble and blowout nights from the history, but those nights still happen in the
+     games being priced. */
+  const P_HALFLIFE = 5, P_SHRINK = 3, P_DVP_W = 0.5, P_WIN = 10;
+  function _ewma(vals, hl){
+    const lam = Math.pow(0.5, 1/hl);
+    let num = 0, den = 0;
+    for (let i = vals.length-1, w = 1; i >= 0; i--, w *= lam){ num += vals[i]*w; den += w; }
+    return den ? num/den : 0;
+  }
+  function _countAtLeast(mu, k, vals){
+    if(!(mu > 0)) return 0;
+    const pois = () => { let cum = 0, term = Math.exp(-mu);
+      for(let i = 0; i < k; i++){ cum += term; term = term*mu/(i+1); }
+      return Math.max(0, Math.min(1, 1-cum)); };
+    if(!vals || vals.length < 4) return pois();
+    const m = vals.reduce((a,b)=>a+b,0)/vals.length;
+    const v = vals.reduce((a,b)=>a+(b-m)*(b-m),0)/vals.length;
+    if(!(v > m*1.05)) return pois();                    // not overdispersed: Poisson is right
+    let size = (m*m)/(v-m); size = Math.max(0.35, Math.min(80, size));
+    const pp = size/(size+mu);
+    let cum = 0, term = Math.pow(pp, size);
+    for(let i = 0; i < k; i++){ cum += term; term = term*(size+i)/(i+1)*(1-pp); }
+    return Math.max(0, Math.min(1, 1-cum));
+  }
+  function prob(p, statKey, line, opp){
+    if(!p || !statKey || line == null) return null;
+    // three season files are merged by the shell, so order by date rather than trust file order
+    const all = dvpByNameRaw(p.name).filter(r => (+r.minutes || 0) > 0)
+      .slice().sort((a,b) => String(a.Date||'').localeCompare(String(b.Date||'')));
+    if(all.length < 4) return null;
+    const hist = all.slice(-P_WIN).map(r => +r[statKey] || 0);
+    if(!hist.length) return null;
+    const cur = all.filter(isCurSeason).map(r => +r[statKey] || 0);
+    // a thin current season (the first weeks) leans on the whole window instead
+    const base = cur.length >= 4 ? cur : all.slice(-20).map(r => +r[statKey] || 0);
+    const baseline = base.reduce((a,b)=>a+b,0)/base.length;
+    let mu = (_ewma(hist, P_HALFLIFE)*hist.length + baseline*P_SHRINK)/(hist.length + P_SHRINK);
+    const pos = POS_TO_DVP[p.position] || p.position;
+    const pct = opp ? getDVPPct(opp, pos, statKey) : null;
+    if(pct != null) mu *= Math.max(0.75, Math.min(1.3, 1 + (pct/100)*P_DVP_W));
+    return Math.max(0.01, Math.min(0.99, _countAtLeast(mu, Math.ceil(line), hist)));
+  }
+  // Calibration places its test line here; returning null below 1 excluded threes, steals and
+  // blocks from the fit entirely, and the fit made on points/rebounds was then applied to them.
+  // Low-count markets are posted at 0.5 ("1+"), so that is the line to test.
+  function drLine(avg){
+    if(!(avg > 0.05)) return null;
+    if(avg < 1) return 0.5;
+    return Math.round(avg);
+  }
 
   function scoreCMP(p, statKey, line, opp){
     const logKey=pdToLogKey(statKey);
@@ -600,6 +676,6 @@ window.JTTScoring = (function () {
   return {
     configure, scoreCMP, cmpFactors, getContextSignals, scoreOverLine, scoreUnderLine,
     verdict, drLine, getDVPPct, dvpRanked, getDVPAvg, muPct, muInfo,
-    getL5Avg, getRecentAvg, getHitRate, POS_TO_DVP
+    getL5Avg, getRecentAvg, getHitRate, prob, POS_TO_DVP
   };
 })();
