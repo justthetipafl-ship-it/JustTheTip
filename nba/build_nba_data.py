@@ -653,7 +653,12 @@ def build_lineups(logs, cfg, current):
         w = d[d["MatchId"].isin(last_ids)]
         if w.empty:
             continue
-        g = w.groupby(["PlayerId","Player","pos"], as_index=False).agg(
+        # ONE ROW A PLAYER. Grouping on the id as well made a player whose rows carried two ids
+        # (see remap_topup_ids) two entries in the same team's rotation. The id is carried, not
+        # grouped on: the first one that reads as a real id wins.
+        w = w.assign(_pidc=w["PlayerId"].map(_pid))
+        g = w.groupby(["Player"], as_index=False).agg(
+            PlayerId=("_pidc", lambda x: next((v for v in x if v), "")), pos=("pos", "last"),
             starterPct=("starter","mean"), minAvg=("minutes","mean"),
             games=("MatchId","nunique"))
         g = g.sort_values(["starterPct","minAvg"], ascending=False)
@@ -805,7 +810,66 @@ def sportsblaze_player_box(lg, start_date, end_date, season=None):
     return pd.DataFrame(rows)
 
 
-def augment_from_sportsblaze(lg, raw_pb, season=None):
+def remap_topup_ids(extra, raw_pb, sched=None):
+    """Give the top-up rows the SAME ids the rest of the file uses.
+
+    The top-up source has its own ids: a game is 6a623d98-109f-..., a player cba74123-3f1e-....
+    For the day or two until the main source carries the game, that made its newest game a second
+    person for every player in it: lineups.json listed Jayson Tatum twice for Boston, once on eight
+    games and once on one (12 Dec 2026, which is what failed the nightly tests), and a tip pinned to
+    the game by the fixture's id could not find it in the logs.
+
+    A player is matched by name within his team, then by name alone if only one player has it. A
+    game is matched to the schedule by its two teams within a day of the date - the schedule's
+    date is UTC and the top-up's is the US date. Anything that cannot be matched to exactly one
+    id keeps the id it came with: an unmatched row is still a real stat line, and a guess is not.
+    """
+    if extra is None or not len(extra):
+        return extra
+    extra = extra.copy()
+    try:
+        known = raw_pb.dropna(subset=["athlete_id", "athlete_display_name"])
+        by_tm, by_nm = {}, {}
+        for nm, tm, pid in zip(known["athlete_display_name"], known.get("team_abbreviation", [None] * len(known)), known["athlete_id"]):
+            by_tm[(nm, tm)] = pid
+            by_nm.setdefault(nm, set()).add(pid)
+
+        def pid_for(nm, tm, old):
+            if (nm, tm) in by_tm:
+                return by_tm[(nm, tm)]
+            ids = by_nm.get(nm) or ()
+            return next(iter(ids)) if len(ids) == 1 else old
+        extra["athlete_id"] = [pid_for(n, t, o) for n, t, o in zip(extra["athlete_display_name"], extra["team_abbreviation"], extra["athlete_id"])]
+    except Exception as e:                                    # never lose the rows over their ids
+        print(f"    (top-up player ids left as they came: {e})")
+    try:
+        if sched is not None and len(sched):
+            games = {}
+            for gid, when, h, a in zip(sched["id"], sched["date"] if "date" in sched.columns else sched["start_date"],
+                                       sched["home_abbreviation"], sched["away_abbreviation"]):
+                try:
+                    day = pd.to_datetime(when, utc=True).date()
+                except Exception:
+                    continue
+                games.setdefault((str(h), str(a)), []).append((day, gid))
+            home_of = {}
+            for gid, side, tm, opp in zip(extra["game_id"], extra["home_away"], extra["team_abbreviation"], extra["opponent_team_abbreviation"]):
+                home_of[gid] = (tm, opp) if side == "home" else (opp, tm)
+            new_id = {}
+            for gid, gdate in zip(extra["game_id"], extra["game_date"]):
+                if gid in new_id:
+                    continue
+                day = pd.to_datetime(gdate).date()
+                h, a = home_of.get(gid, (None, None))
+                hits = [g for (d, g) in games.get((str(h), str(a)), []) if abs((d - day).days) <= 1]
+                new_id[gid] = hits[0] if len(hits) == 1 else gid
+            extra["game_id"] = [new_id.get(g, g) for g in extra["game_id"]]
+    except Exception as e:
+        print(f"    (top-up game ids left as they came: {e})")
+    return extra
+
+
+def augment_from_sportsblaze(lg, raw_pb, season=None, sched=None):
     """Top up the current-season parquet with SportsBlaze rows for any days it's missing."""
     import datetime as _dt
     try:
@@ -820,6 +884,7 @@ def augment_from_sportsblaze(lg, raw_pb, season=None):
     days = len(set(extra["game_date"])) if n else 0
     print(f"  [sportsblaze] {lg}: +{n} player-rows across {days} day(s) since {latest}")
     if n:
+        extra = remap_topup_ids(extra, raw_pb, sched)
         return pd.concat([raw_pb, extra], ignore_index=True)
     return raw_pb
 
@@ -877,11 +942,12 @@ def run_league(lg, seasons, current, outroot, password, src_local):
             continue
         print(f"  loading {s}...", flush=True)
         _rawpb = load_frame(lg, "player_box", s, src_local)
+        _sched = load_frame(lg, "schedules", s, src_local)      # before the top-up: it maps game ids
         if s == current and not src_local:
-            _rawpb = augment_from_sportsblaze(lg, _rawpb, int(s))
+            _rawpb = augment_from_sportsblaze(lg, _rawpb, int(s), _sched)
         pb_frames.append(normalize_player_box(_rawpb))
         tb_frames.append(_team_game_rows(load_frame(lg, "team_box", s, src_local)))
-        sc_frames.append(load_frame(lg, "schedules", s, src_local))
+        sc_frames.append(_sched)
         if s == current and rosters is None:
             try:
                 rosters = load_frame(lg, "rosters", s, src_local)
@@ -1128,6 +1194,33 @@ def selftest():
     assert results[0]["hs"] == 110 and results[0]["as"] == 104
     lineups = build_lineups(logs, cfg, 2026)
     assert any(l["player"] == "Alpha One" and l["starterPct"] == 1.0 for l in lineups)
+
+    # the top-up source's own ids must not make a second player or a second game
+    _mix = logs[(logs["Year"] == "2026")].copy()
+    _one = _mix[_mix["Player"] == "Alpha One"].tail(1).copy()
+    _one["PlayerId"] = "cba74123-3f1e-58eb-b472-c759a845dd71"; _one["MatchId"] = "6a623d98-109f"
+    _lu = build_lineups(pd.concat([_mix, _one], ignore_index=True), cfg, 2026)
+    assert sum(1 for l in _lu if l["player"] == "Alpha One") == 1, "a second id made a second lineup row"
+    assert next(l for l in _lu if l["player"] == "Alpha One")["playerId"] not in ("", "cba74123-3f1e-58eb-b472-c759a845dd71")
+    _raw = pd.DataFrame([dict(athlete_id=101, athlete_display_name="Alpha One", team_abbreviation="AAA"),
+                         dict(athlete_id=202, athlete_display_name="Beta Two", team_abbreviation="BBB"),
+                         dict(athlete_id=303, athlete_display_name="Same Name", team_abbreviation="AAA"),
+                         dict(athlete_id=404, athlete_display_name="Same Name", team_abbreviation="BBB")])
+    _sch = pd.DataFrame([dict(id=401000001, date="2026-12-12T01:00Z", home_abbreviation="AAA", away_abbreviation="BBB"),
+                         dict(id=401000009, date="2026-12-20T01:00Z", home_abbreviation="AAA", away_abbreviation="BBB")])
+    _ex = pd.DataFrame([
+        dict(game_id="uuid-1", game_date="2026-12-11", athlete_id="p-uuid-1", athlete_display_name="Alpha One", team_abbreviation="AAA", opponent_team_abbreviation="BBB", home_away="home"),
+        dict(game_id="uuid-1", game_date="2026-12-11", athlete_id="p-uuid-2", athlete_display_name="Beta Two", team_abbreviation="BBB", opponent_team_abbreviation="AAA", home_away="away"),
+        dict(game_id="uuid-1", game_date="2026-12-11", athlete_id="p-uuid-3", athlete_display_name="Same Name", team_abbreviation="BBB", opponent_team_abbreviation="AAA", home_away="away"),
+        dict(game_id="uuid-1", game_date="2026-12-11", athlete_id="p-uuid-4", athlete_display_name="New Signing", team_abbreviation="AAA", opponent_team_abbreviation="BBB", home_away="home"),
+        dict(game_id="uuid-2", game_date="2026-12-15", athlete_id="p-uuid-1", athlete_display_name="Alpha One", team_abbreviation="AAA", opponent_team_abbreviation="CCC", home_away="home")])
+    _rm = remap_topup_ids(_ex, _raw, _sch)
+    assert list(_rm["athlete_id"][:2]) == [101, 202], "top-up players did not take the main source's ids"
+    assert _rm["athlete_id"][2] == 404, "a shared name must be settled by the team"
+    assert _rm["athlete_id"][3] == "p-uuid-4", "a player the main source has never seen keeps his own id"
+    assert set(_rm["game_id"][:4]) == {401000001}, "the game did not take the schedule's id (UTC date is a day on)"
+    assert _rm["game_id"][4] == "uuid-2", "a game the schedule cannot place keeps its own id"
+    assert list(_ex["game_id"][:1]) == ["uuid-1"], "the caller's frame must not be changed in place"
     glogs = prune_gamelogs(logs)
     assert glogs[0]["home"] in (0, 1) and "pra" in glogs[0]
     for name, obj in [("players", players), ("dvp", dvp), ("teams", teams),
