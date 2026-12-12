@@ -19052,6 +19052,24 @@ function betTeamName(l){
   if (l.market === 'total') return l.game || ((l.away || '') + ' @ ' + (l.home || ''));
   return l.team || l.game || '';
 }
+/* HE LEFT EARLY (12 Dec 2026). scripts/grade_bets.py carries the reasoning and the numbers; this is
+   the same rule, and tests/grader_test.js holds the two together. A leg whose result an early exit
+   would explain is held for a person when he played well under this share of the game and under
+   half of what he usually plays. */
+var BET_EARLY_EXIT = { nfl:['snapPct', 25], nba:['minutes', 10], nbl:['minutes', 10], nhl:['toiMin', 6], afl:['tog', 30], epl:['min', 25] };
+function betEarlyExit(key, row, logs){
+  var spec = BET_EARLY_EXIT[key]; if (!spec || !row) return false;
+  var num = function(v){ if (v == null || v === '') return null; var x = +v; return isFinite(x) ? x : null; };
+  var p = num(row[spec[0]]);
+  if (p == null || p >= spec[1]) return false;
+  var others = [];
+  (logs || []).forEach(function(r){ if (r === row) return; var x = num(r[spec[0]]); if (x != null && x > 0) others.push(x); });
+  if (others.length < 3) return true;
+  others.sort(function(a, b){ return a - b; });
+  var mid = Math.floor(others.length / 2);
+  var usual = others.length % 2 ? others[mid] : (others[mid - 1] + others[mid]) / 2;
+  return p < usual * 0.5;
+}
 function betSettleLeg(leg){
   if (leg && leg.kind === 'team') return betSettleTeamLeg(leg);
   var f = betLegRow(leg);
@@ -19076,6 +19094,10 @@ function betSettleLeg(leg){
   if (v === line) return { res:'void', why:'push', have:v };
   var over = String(leg.side || 'over') !== 'under';
   var won = over ? v > line : v < line;
+  if ((over && !won) || (!over && won)){
+    if (betEarlyExit(key, f.row, ((state.sports[key] || {}).idx || {}).logsByName ? state.sports[key].idx.logsByName[leg.player] : null))
+      return { res:'pending', why:'earlyexit', have:v };
+  }
   return { res: won ? 'win' : 'loss', have:v };
 }
 
@@ -19198,6 +19220,8 @@ function betFlags(b){
         + ' game logs, so this leg cannot settle itself';
     else if (f.state === 'unpinned')
       m = 'this leg names no game, so it cannot settle itself — it tracks live only';
+    else if (f.state === 'played' && l.kind !== 'team' && betSettleLeg(l).why === 'earlyexit')
+      m = l.player + ' left the game early, so this is being settled by hand rather than from the game logs';
     if (m && !seen[m]){ seen[m] = 1; out.push(m); }
   });
   return out;

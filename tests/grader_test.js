@@ -34,7 +34,7 @@ function buildBets(sport) {
     if (!name || id == null || seen[name]) continue;
     const mk = SPORTS[sport].find(m => typeof r[m] === 'number' && r[m] >= 2);
     if (!mk) continue;
-    seen[name] = 1; picks.push({ name, id: String(id), mk, v: r[mk] });
+    seen[name] = 1; picks.push({ name, id: String(id), mk, v: r[mk], row: r });
   }
   const leg = (p, line, side, over) => Object.assign({ sport, player: p.name, market: p.mk, line, side, matchId: p.id }, over || {});
   const bets = []; let n = 0;
@@ -60,6 +60,23 @@ function buildBets(sport) {
       add('multi-one-still-to-play', [leg(p, p.v - 0.5, 'over'), leg(q, 1.5, 'over', { matchId: 'not-a-game-id' })]);
     }
   });
+  // ---- he left early: real rows where a man played a sliver of the game
+  const EE = { nfl: ['snapPct', 25], nba: ['minutes', 10] }[sport];
+  let ee = 0;
+  // the leg that is beaten outright has to be one nobody could call an early exit
+  const solid = picks.find(q => q.row[EE[0]] >= EE[1] * 2) || picks[0];
+  for (let i = rows.length - 1; i >= 0 && ee < 30; i -= 3) {
+    const r = rows[i], name = r.Player || r.Name || r.name;
+    if (!name || r.MatchId == null || !(r[EE[0]] > 0 && r[EE[0]] < EE[1])) continue;
+    const mk = SPORTS[sport].find(m => typeof r[m] === 'number');
+    if (!mk) continue;
+    const p = { name, id: String(r.MatchId), mk, v: r[mk] };
+    add('ee-over-misses', [leg(p, p.v + 0.5, 'over')]);
+    add('ee-under-lands', [leg(p, p.v + 0.5, 'under')]);
+    add('ee-over-lands', [leg(p, p.v - 0.5, 'over')]);
+    add('ee-with-a-beaten-leg', [leg(p, p.v + 0.5, 'over'), leg(solid, solid.v + 0.5, 'over')]);
+    ee++;
+  }
   // ---- game legs, from real scorelines: head to head, line, total, team total
   let res = JSON.parse(fs.readFileSync(path.join(dir, 'results.json'), 'utf8'));
   if (!Array.isArray(res)) res = res.results || res.rows || res.games || [];
@@ -117,12 +134,13 @@ print(json.dumps(out))
     const tmp = path.join(os.tmpdir(), 'jtt-grader-' + sport + '.json'); fs.writeFileSync(tmp, JSON.stringify(bets));
     const py = JSON.parse(execFileSync('python3', ['-c', PY, path.join(__dirname, '..', 'scripts'), SERVE, tmp], { maxBuffer: 1e8 }).toString());
     const t = await boot(sport); await t.focus(0); await t.wait(300);
-    const diffs = [], seenRes = {};
+    const diffs = [], seenRes = {}, why = {};
     bets.forEach(b => {
       const j = t.LAB.betProbe(JSON.parse(JSON.stringify(b))), p = py[b.id];
       const js = j == null ? null : { result: j.result, ret: j.ret == null ? null : j.ret, legs: j.legs.map(x => [x.res, x.why == null ? null : x.why]) };
       if (p) p.ret = p.ret == null ? null : p.ret;
       if (js) seenRes[js.result] = (seenRes[js.result] || 0) + 1;
+      if (js) js.legs.forEach(l => { if (l[1]) why[b.bet + ':' + l[1]] = (why[b.bet + ':' + l[1]] || 0) + 1; });
       if (JSON.stringify(js) !== JSON.stringify(p)) diffs.push(b.id + ' page ' + JSON.stringify(js) + ' v python ' + JSON.stringify(p));
     });
     ok(sport + ': ' + bets.length + ' bets built from real game-log rows and real scorelines', bets.length > 500);
@@ -133,6 +151,11 @@ print(json.dumps(out))
     ok(sport + ': a multi with a pushed leg is held, never paid at its old price', one('multi-one-pushes').result === 'review');
     ok(sport + ': a beaten leg loses the multi even beside a push', one('multi-push-and-miss').result === 'loss');
     ok(sport + ': a market the logs do not carry is held, not refunded', one('market-not-in-logs').result === 'pending' && one('market-not-in-logs').legs[0][1] === 'unverifiable');
+    const eeHeld = (why['ee-over-misses:earlyexit'] || 0), eeUnder = (why['ee-under-lands:earlyexit'] || 0);
+    ok(sport + ': an over that missed after an early exit is held by both graders', eeHeld > 0 && eeHeld === eeUnder, eeHeld + ' held of ' + bets.filter(b => b.bet === 'ee-over-misses').length + ' low-share rows');
+    ok(sport + ': an early exit never holds an over that landed', !why['ee-over-lands:earlyexit'] && bets.filter(b => b.bet === 'ee-over-lands').every(b => py[b.id].result === 'win'));
+    const eeBad = bets.filter(b => b.bet === 'ee-with-a-beaten-leg' && py[b.id].result !== 'loss');
+    ok(sport + ': and never rescues a multi with a leg that is beaten anyway', eeBad.length === 0, JSON.stringify(eeBad.slice(0, 2).map(b => [b.legs, py[b.id]])));
     const g1 = id => py[bets.find(b => b.bet === id).id];
     ok(sport + ': a game leg settles from the scoreline - one side of a head to head wins and the other loses, or both push',
       (g1('g-h2h-home').result === 'win' && g1('g-h2h-away').result === 'loss') || (g1('g-h2h-home').result === 'loss' && g1('g-h2h-away').result === 'win') || (g1('g-h2h-home').result === 'void' && g1('g-h2h-away').result === 'void'));

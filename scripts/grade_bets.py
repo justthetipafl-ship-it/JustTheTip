@@ -54,6 +54,37 @@ PLAY_GATE = {'epl': 'min', 'afl': 'tog', 'nbl': 'minutes', 'nhl': 'toiMin'}
 COVER_FIELD = {'epl': {'field': 'passes', 'min': None}, 'nfl': {'field': 'snapPct', 'min': 0.1}}
 
 
+# HE LEFT EARLY (12 Dec 2026). A player who takes the field and is hurt in the first quarter has a
+# real stat line, so an over on him graded as a plain loss - but books often refund those, and the
+# grader cannot know which they did. Jake Ferguson, 1 Nov 2026: 5% of snaps, no yards, refunded by
+# the book, and only right in the record because it was settled by hand first.
+# So a leg whose outcome an early exit would explain - an over that missed, an under that landed -
+# is HELD for a person when he played well under this share of the game AND under half of what he
+# usually plays (a backup who always plays 15% has not left early). A leg that is beaten anyway
+# still loses its multi; nothing here ever turns a result into a win.
+# Checked against the 220 settled NFL legs on file: 9 would have been held, Ferguson among them.
+EARLY_EXIT = {'nfl': ('snapPct', 25), 'nba': ('minutes', 10), 'nbl': ('minutes', 10),
+              'nhl': ('toiMin', 6), 'afl': ('tog', 30), 'epl': ('min', 25)}
+
+
+def early_exit(sport, row, logs):
+    """Did he play so little of this game that the result needs a person? Mirrors betEarlyExit()."""
+    spec = EARLY_EXIT.get(sport)
+    if not spec:
+        return False
+    field, floor = spec
+    p = num(row.get(field))
+    if p is None or p >= floor:
+        return False
+    others = sorted(x for x in (num(r.get(field)) for r in (logs or []) if r is not row)
+                    if x is not None and x > 0)
+    if len(others) < 3:
+        return True                      # nothing to compare with: a share this low is held
+    mid = len(others) // 2
+    usual = others[mid] if len(others) % 2 else (others[mid - 1] + others[mid]) / 2.0
+    return p < usual * 0.5
+
+
 def load(path, default=None):
     try:
         with open(path, encoding='utf-8') as fh:
@@ -320,6 +351,9 @@ def settle_leg(leg, data, results=None):
         return {'res': 'void', 'why': 'push', 'have': v}
     over = str(leg.get('side') or 'over') != 'under'
     won = v > line if over else v < line
+    if (over and not won) or (not over and won):
+        if early_exit(sport, row, by_name.get(leg.get('player'))):
+            return {'res': 'pending', 'why': 'earlyexit', 'have': v}
     return {'res': 'win' if won else 'loss', 'have': v}
 
 
@@ -356,6 +390,7 @@ WHY_TEXT = {
     'notyet':   'the game has not been played yet',
     'noline':   'the leg has no line',
     'unverifiable': 'the game logs do not carry that market, so it cannot be graded here',
+    'earlyexit': 'he left the game early, and a book may have refunded it - settle it by hand',
 }
 
 
@@ -397,7 +432,7 @@ def grade(root, path, dry_run=False, quiet=False):
             else:
                 whys = {x.get('why') for x in (s or {}).get('legs', []) if x['res'] == 'pending'}
                 loud = [w for w in whys if w in ('noplayer', 'unpinned', 'noline',
-                                                  'unverifiable')]
+                                                  'unverifiable', 'earlyexit')]
                 if loud:
                     notes.append('%s  HELD: %s'
                                  % (str(b.get('bet'))[:48],
@@ -486,6 +521,29 @@ def selftest():
     chk('a bet with no legs grades to nothing', settle(bet([]), data) is None)
     chk('a sport we do not carry is held',
         settle(bet([leg(sport='ncaaf')]), data)['legs'][0]['why'] == 'nodata')
+
+    # he left early
+    ee_rows = [{'Player': 'Hurt Man', 'MatchId': 'W%d' % i, 'recYds': 60, 'snapPct': 80} for i in range(1, 6)] \
+        + [{'Player': 'Hurt Man', 'MatchId': 'W9', 'recYds': 0, 'snapPct': 5},
+           {'Player': 'Hurt Man', 'MatchId': 'W10', 'recYds': 30, 'snapPct': 50}] \
+        + [{'Player': 'Depth Man', 'MatchId': 'W%d' % i, 'recYds': 4, 'snapPct': 14} for i in range(1, 6)] \
+        + [{'Player': 'Depth Man', 'MatchId': 'W9', 'recYds': 0, 'snapPct': 12}]
+    eb, ef = index_logs(ee_rows)
+    edata = lambda sport: (eb, ef)
+    el = lambda **kw: dict({'sport': 'nfl', 'player': 'Hurt Man', 'market': 'recYds', 'matchId': 'W9', 'side': 'over', 'line': 14.5}, **kw)
+    r_ee = settle(bet([el()]), edata)
+    chk('an over that missed on 5% of snaps, by a man who plays 80%, is held for a person',
+        r_ee['result'] == 'pending' and r_ee['legs'][0]['why'] == 'earlyexit' and r_ee['legs'][0]['have'] == 0)
+    chk('so is an under that landed the same way',
+        settle(bet([el(side='under')]), edata)['legs'][0]['why'] == 'earlyexit')
+    chk('a miss on a normal share of the game is a plain loss',
+        settle(bet([el(matchId='W10', line=40.5)]), edata)['result'] == 'loss')
+    chk('a backup who always plays 14% has not left early: his miss is a loss',
+        settle(bet([el(player='Depth Man')]), edata)['result'] == 'loss')
+    chk('an early exit never rescues a multi with a leg that is beaten anyway',
+        settle(bet([el(), el(matchId='W10', line=40.5)], odds=4), edata)['result'] == 'loss')
+    chk('and holds a multi whose other legs landed',
+        settle(bet([el(), el(matchId='W10', line=20.5)], odds=4), edata)['result'] == 'pending')
 
     # game legs, from the scoreline
     res_rows = [{'season': 2026, 'week': 15, 'home': 'CLE', 'away': 'ATL', 'hs': 24, 'as': 20, 'date': '2026-12-13'},
