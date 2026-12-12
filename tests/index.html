@@ -3861,6 +3861,25 @@
   body.mk-on .res-close b{display:block;font:800 var(--fs-2xl)/1 var(--font-head);color:var(--paper);margin-bottom:6px;}
   body.mk-on .res-close span{font-size:13px;color:var(--text-3);line-height:1.35;display:block;}
   @media (max-width:640px){ body.mk-on .res-close{grid-template-columns:repeat(2,minmax(0,1fr));} }
+
+  /* GAME LEGS IN THE SLIP (13 Dec 2026) */
+  body.mk-on .gm-blk{display:grid;grid-template-columns:1fr auto;column-gap:8px;align-items:center;}
+  body.mk-on .gm-blk .gm-k{grid-column:1 / -1;}
+  body.mk-on .gm-add{min-width:64px;min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text-2);font:700 13px var(--font-body);cursor:pointer;}
+  body.mk-on .gm-add:hover{color:var(--paper);} body.mk-on .gm-add.on{background:var(--paper);border-color:var(--paper);color:var(--ink);}
+  body.mk-on .gm-add:focus-visible{outline:2px solid var(--paper);outline-offset:2px;}
+  body.mk-on .gm-slip{margin-top:var(--sp-4);border-top:1px solid var(--border);padding-top:var(--sp-3);}
+  body.mk-on .gm-slip .cmb-leg-p i{display:block;font-style:normal;font-size:12px;font-weight:600;color:var(--text-3);}
+
+  /* GAME TRENDS (13 Dec 2026) */
+  body.mk-on .gmt-row{border-top:1px solid var(--border);}
+  body.mk-on .gmt-b{display:grid;grid-template-columns:86px minmax(110px,190px) 1fr auto;gap:var(--sp-3);align-items:center;width:100%;min-height:56px;padding:8px;
+    background:none;border:0;border-radius:8px;color:var(--text);text-align:left;cursor:pointer;}
+  body.mk-on .gmt-b:hover{background:var(--surface-2);} body.mk-on .gmt-b:focus-visible{outline:2px solid var(--paper);outline-offset:-2px;}
+  body.mk-on .gmt-k{font:800 var(--fs-s)/1 var(--font-head);text-transform:uppercase;letter-spacing:.04em;color:var(--text-3);}
+  body.mk-on .gmt-m b{display:block;font-size:15px;font-weight:700;color:var(--paper);} body.mk-on .gmt-m i{display:block;font-style:normal;font-size:12px;color:var(--text-3);}
+  body.mk-on .gmt-t{font-size:13px;color:var(--text-2);line-height:1.4;} body.mk-on .gmt-t em{display:block;font-style:normal;font-size:12.5px;color:var(--text-3);margin-top:2px;}
+  @media (max-width:640px){ body.mk-on .gmt-b{grid-template-columns:1fr auto;} body.mk-on .gmt-k{grid-column:1 / -1;} body.mk-on .gmt-t{grid-column:1 / -1;grid-row:3;} }
   /* ONE TYPEFACE (12 Dec 2026). Buttons, inputs and selects do not inherit a font unless told to,
      so a third of the Degen Crew landing page was in Arial and the builder 15% in the system
      font. :where() keeps this weightless: any rule that names a face still wins. */
@@ -5846,14 +5865,51 @@ function teamCode(key, name){
   return S.idx.tcode[n] || n;
 }
 function moKey(a,b){ return [normTeam(a), normTeam(b)].sort().join('|'); }
+/* The prices for THIS game, and only this game (13 Dec 2026).
+   The match used to be on the two team names alone, in either order. Two things went wrong with
+   that. A fixture months away picked up this week's prices for the same pairing, and when the
+   feed listed the teams the other way round, the home price was shown against the away team.
+   Now: a row that carries its start time must start within MO_NEAR_H hours of the fixture; a row
+   that does not is only given to the NEXT game those two teams play, and only inside MO_AHEAD_D
+   days. A row listed the other way round is turned over before it is handed back. */
+var MO_NEAR_H = 18, MO_AHEAD_D = 5, MO_BEHIND_H = 6;
+function moFlip(v){
+  if (Array.isArray(v)) return v.map(moFlip);
+  if (!v || typeof v !== 'object') return v;
+  var sw = { home:'away', away:'home', homeOdds:'awayOdds', awayOdds:'homeOdds' }, o = {};
+  Object.keys(v).forEach(function(k){ o[sw[k] || k] = (k === 'home' || k === 'away') && typeof v[k] === 'string' ? v[k] : moFlip(v[k]); });
+  return o;
+}
 function matchOddsFor(key, g){
-  var mo = (state.sports[key].data.odds || {}).matchOdds || [];
-  var want = moKey(g.home, g.away);
-  for (var i=0;i<mo.length;i++){
-    var m = mo[i];
-    if (m && m.home && m.away && moKey(m.home, m.away) === want) return m;
+  var S = state.sports[key], mo = (S.data.odds || {}).matchOdds || [];
+  if (!g || !g.home || !g.away) return null;
+  var want = moKey(g.home, g.away), gs = gameStart(g).ms, now = Date.now();
+  var rows = mo.filter(function(m){ return m && m.home && m.away && moKey(m.home, m.away) === want; });
+  if (!rows.length) return null;
+  var timed = rows.filter(function(m){ return m.start && !isNaN(Date.parse(m.start)); }), pick = null;
+  if (timed.length && gs != null){
+    timed.forEach(function(m){
+      var d = Math.abs(Date.parse(m.start) - gs);
+      if (d <= MO_NEAR_H * 3600e3 && (!pick || d < pick.d)) pick = { m:m, d:d };
+    });
+    pick = pick ? pick.m : null;
+  } else if (gs == null){
+    pick = rows[0];
+  } else {
+    if (gs < now - MO_BEHIND_H * 3600e3 || gs > now + MO_AHEAD_D * 86400e3) return null;
+    var earlier = (S.data.fixture || []).some(function(f){
+      if (f === g || !f.home || !f.away || moKey(f.home, f.away) !== want) return false;
+      var fs = gameStart(f).ms;
+      return fs != null && fs >= now - MO_BEHIND_H * 3600e3 && fs < gs;
+    });
+    pick = earlier ? null : rows[0];
   }
-  return null;
+  if (!pick) return null;
+  if (normTeam(pick.home) !== normTeam(g.home) && normTeam(pick.home) === normTeam(g.away)){
+    if (!pick._flip) Object.defineProperty(pick, '_flip', { value: moFlip(pick), enumerable:false });
+    return pick._flip;
+  }
+  return pick;
 }
 /* WHY THERE ARE NO MATCH MARKETS, AND WHEN TO EXPECT THEM. The bare "No match markets posted"
    read as a fault. Measured on 6 December 2026 across four sports: every game without
@@ -5976,7 +6032,8 @@ function gmSection(key, g){
   var sides = gmSides(key, g);
   if (!sides.length) return moNone(key, g);
   var nBooks = {}; sides.forEach(function(s){ s.books.forEach(function(b){ nBooks[b.book] = 1; }); if (s.book) nBooks[s.book] = 1; });
-  var groups = {};
+  var groups = {}, inSlip = {};
+  gmLegs().forEach(function(l){ if (l.key === key && l.home === g.home && l.away === g.away) inSlip[l.id] = 1; });
   sides.forEach(function(s){ var k = s.kind === 'teamTotal' ? 'teamTotal:' + s.team : s.kind; (groups[k] = groups[k] || []).push(s); });
   var body = Object.keys(groups).map(function(k){
     var list = groups[k], kind = list[0].kind;
@@ -5985,13 +6042,173 @@ function gmSection(key, g){
           return '<button type="button" class="gm-row" onclick="LAB.gmOpen(\'' + key + '\',\'' + s.id + '\')" aria-label="' + esc(s.label) + ', record and every price">'
             + '<span class="gm-l">' + esc(s.label) + '</span>'
             + '<span class="gm-r">' + gmBrief(key, g, s) + '</span>'
-            + '<span class="gm-p"><b>' + s.price.toFixed(2) + '</b><i>' + esc(s.book || '') + '</i></span></button>';
+            + '<span class="gm-p"><b>' + s.price.toFixed(2) + '</b><i>' + esc(s.book || '') + '</i></span></button>'
+            + '<button type="button" class="gm-add' + (inSlip[s.id] ? ' on' : '') + '" onclick="LAB.gmLeg(\'' + key + '\',\'' + s.id + '\')" aria-pressed="' + (inSlip[s.id] ? 'true' : 'false')
+            + '" aria-label="' + (inSlip[s.id] ? 'Remove ' : 'Add ') + esc(s.label) + (inSlip[s.id] ? ' from' : ' to') + ' the slip">' + (inSlip[s.id] ? 'In slip' : 'Add') + '</button>';
         }).join('') + '</div>';
   }).join('');
   return '<div class="mk-sec gm"><div class="mk-sech"><b>Game markets</b><span>best price across '
     + Object.keys(nBooks).length + ' book' + (Object.keys(nBooks).length === 1 ? '' : 's') + '</span></div>'
     + body
-    + '<div class="mk-dim gm-note">The count beside each price is past games measured against today’s number. Tap a row for the full record and every book.</div></div>';
+    + '<div class="mk-dim gm-note">The count beside each price is past games measured against today’s number. Tap a row for the full record and every book, or Add to put it in the slip with your other legs.</div></div>'
+    + (function(){ var tr = gmTrendRows(key, g); return tr.length ? '<div class="mk-sec gm gmt"><div class="mk-sech"><b>Game trends</b><span>take note, not a bet</span></div>' + tr.join('') + '</div>' : ''; })();
+}
+/* GAME TRENDS: a take-note tile for game markets (staging, 13 Dec 2026).
+   Patterns in what the two teams have done, set against today's numbers. Take note, not a bet:
+   these are the sharpest markets on the board and a run is already in the price.
+
+     winning / losing run   GT_RUN or more straight. This one has a history: every game on file
+                            is replayed, and the tile says how often a team on such a run won
+                            (or lost) its next one.
+     total                  both teams' last ten went the same side of today's total, GT_TOTAL each
+     line                   the team would have covered today's line in GT_LINE of its last ten
+     team total             the team scored that side of today's number in GT_TT of its last ten,
+                            AND its opponent let teams do the same in GT_TT of theirs
+
+   The last three are measured against TODAY'S number, because the history of game lines only
+   starts on 12 Dec 2026, so they cannot be replayed. Each one is logged before its game by the
+   signal ledger and graded after it (scripts/grade_game_trends.py), and the tile will carry that
+   record once thirty have settled - the same bar every other tile is held to. */
+var GT_LAST = 10, GT_RUN = 4, GT_TOTAL = 7, GT_LINE = 8, GT_TT = 7, GT_MIN_GAMES = 8;
+function gmRunBase(key){
+  var S = state.sports[key]; S.idx.gmRun = S.idx.gmRun || null;
+  if (S.idx.gmRun) return S.idx.gmRun;
+  var raw = S.data.results, rows = Array.isArray(raw) ? raw : ((raw && (raw.results || raw.rows || raw.games)) || []);
+  var games = [];
+  rows.forEach(function(r){
+    if (!r) return;
+    var hs = r.hs != null ? +r.hs : +r.homeScore, as = r.as != null ? +r.as : +r.awayScore;
+    if (!isFinite(hs) || !isFinite(as) || hs === as || !r.home || !r.away) return;
+    games.push({ d:String(r.date || ''), h:r.home, a:r.away, hw:hs > as });
+  });
+  games.sort(function(x, y){ return x.d < y.d ? -1 : x.d > y.d ? 1 : 0; });
+  var run = {}, out = { win:{ hit:0, n:0 }, loss:{ hit:0, n:0 } };
+  games.forEach(function(gm){
+    [[gm.h, gm.hw], [gm.a, !gm.hw]].forEach(function(x){
+      var cur = run[x[0]] || 0;                          // +n won n straight, -n lost n straight
+      if (cur >= GT_RUN){ out.win.n++; if (x[1]) out.win.hit++; }
+      if (cur <= -GT_RUN){ out.loss.n++; if (!x[1]) out.loss.hit++; }
+    });
+    [[gm.h, gm.hw], [gm.a, !gm.hw]].forEach(function(x){
+      var cur = run[x[0]] || 0;
+      run[x[0]] = x[1] ? (cur > 0 ? cur + 1 : 1) : (cur < 0 ? cur - 1 : -1);
+    });
+  });
+  return (S.idx.gmRun = out);
+}
+function gmTrends(key, g){
+  var sides = gmSides(key, g); if (!sides.length) return [];
+  var last = function(team){ return teamResults(key, team).slice().reverse().slice(0, GT_LAST); };
+  var ab = function(t){ return abbrOf(key, t); }, out = [];
+  var mid = g.gameId != null ? String(g.gameId) : (key === 'nfl' && g.season != null && g.week != null
+    ? g.season + '_' + ('0' + parseInt(g.week, 10)).slice(-2) + '_' + g.away + '_' + g.home : null);
+  var leg = function(sd){
+    var l = { kind:'team', sport:key, market:sd.kind, home:g.home, away:g.away, date:g.date || String(g.utc || '').slice(0, 10) };
+    if (mid) l.matchId = mid;
+    if (sd.kind !== 'total') l.team = sd.team;
+    if (sd.kind !== 'h2h') l.line = sd.point;
+    if (sd.kind === 'total' || sd.kind === 'teamTotal') l.side = /under$/i.test(sd.side) ? 'under' : 'over';
+    return l;
+  };
+  var add = function(sd, type, text, strength, base){
+    out.push({ id:sd.id, type:type, label:sd.label, text:text, price:sd.price, book:sd.book, strength:strength, base:base || null, leg:leg(sd) }); };
+  var streak = function(team){
+    var rows = teamResults(key, team).slice().reverse(), n = 0, sign = 0;
+    for (var i = 0; i < rows.length; i++){
+      var w = rows[i].f > rows[i].a ? 1 : rows[i].f < rows[i].a ? -1 : 0;
+      if (!w) break;
+      if (!sign) sign = w;
+      if (w !== sign) break;
+      n++;
+    }
+    return sign * n;
+  };
+  var base = gmRunBase(key);
+  sides.forEach(function(sd){
+    if (sd.kind === 'h2h'){
+      var other = sd.team === g.home ? g.away : g.home, mine = streak(sd.team), theirs = streak(other);
+      // two teams on the same kind of run cancel: "NY have lost 4 straight" and "WSH have lost 4
+      // straight" pointed at both sides of one game
+      if ((mine >= GT_RUN && theirs >= GT_RUN) || (mine <= -GT_RUN && theirs <= -GT_RUN)) return;
+      if (mine >= GT_RUN) add(sd, 'run', ab(sd.team) + ' have won ' + mine + ' straight', mine / 10, { say:'a team on a run of ' + GT_RUN + ' or more wins won its next game', hit:base.win.hit, n:base.win.n });
+      else if (theirs <= -GT_RUN) add(sd, 'run', ab(other) + ' have lost ' + (-theirs) + ' straight', -theirs / 10, { say:'a team on a run of ' + GT_RUN + ' or more losses lost its next game', hit:base.loss.hit, n:base.loss.n });
+      return;
+    }
+    if (sd.kind === 'total'){
+      var a = gmCount(sd, last(g.home)), b = gmCount(sd, last(g.away));
+      if (a.n >= GT_MIN_GAMES && b.n >= GT_MIN_GAMES && a.hit >= GT_TOTAL && b.hit >= GT_TOTAL)
+        add(sd, 'total', a.hit + ' of ' + ab(g.home) + '’s last ' + a.n + ' games and ' + b.hit + ' of ' + ab(g.away) + '’s last ' + b.n, (a.hit + b.hit) / (a.n + b.n));
+      return;
+    }
+    if (sd.kind === 'line'){
+      var c = gmCount(sd, last(sd.team));
+      if (c.n >= GT_MIN_GAMES && c.hit >= GT_LINE)
+        add(sd, 'line', ab(sd.team) + ' would have covered today’s line in ' + c.hit + ' of their last ' + c.n, c.hit / c.n);
+      return;
+    }
+    var opp = sd.team === g.home ? g.away : g.home, under = /under$/i.test(sd.side);
+    var t1 = gmCount(sd, last(sd.team)), t2 = gmCount(sd, last(opp), true);
+    if (t1.n >= GT_MIN_GAMES && t2.n >= GT_MIN_GAMES && t1.hit >= GT_TT && t2.hit >= GT_TT)
+      add(sd, 'teamTotal', t1.hit + ' of ' + ab(sd.team) + '’s last ' + t1.n + ', and ' + ab(opp) + ' let teams go ' + (under ? 'under' : 'over') + ' it in ' + t2.hit + ' of ' + t2.n, (t1.hit + t2.hit) / (t1.n + t2.n));
+  });
+  return out.sort(function(x, y){ return y.strength - x.strength; });
+}
+function gmTrendRows(key, g){
+  var gi = (state.sports[key].data.fixture || []).indexOf(g);
+  return gmTrends(key, g).map(function(r){
+    var kind = { run:'Run', total:'Total', line:'Line', teamTotal:'Team total' }[r.type];
+    return '<div class="gmt-row"><button type="button" class="gmt-b" onclick="LAB.gmGo(\'' + key + '\',' + gi + ',\'' + r.id + '\')" aria-label="' + esc(r.label) + ', the record">'
+      + '<span class="gmt-k">' + kind + '</span>'
+      + '<span class="gmt-m"><b>' + esc(r.label) + '</b><i>' + esc(abbrOf(key, g.away) + ' at ' + abbrOf(key, g.home)) + '</i></span>'
+      + '<span class="gmt-t">' + esc(r.text)
+      + (r.base && r.base.n >= 30 ? '<em>On file, ' + esc(r.base.say) + ' ' + Math.round(r.base.hit / r.base.n * 100) + '% of ' + r.base.n + ' times.</em>' : '') + '</span>'
+      + '<span class="gm-p"><b>' + r.price.toFixed(2) + '</b><i>' + esc(r.book || '') + '</i></span></button></div>';
+  });
+}
+/* GAME LEGS IN THE SLIP (staging, 13 Dec 2026).
+   A game bet could be checked on its own and nothing else: it could not sit in the slip beside a
+   player leg, though the grader settles exactly that multi. Game legs are kept in their own list
+   (state.view.gmLegs) rather than among the player legs, because every part of the player
+   machinery - the simulation, the weak-link note, the history strips - reads a player off a leg.
+
+   A multi with a game leg gets NO model chance. Game markets have no model figure, and inventing
+   one to finish the sum would be the one made-up number on the slip. It shows each game leg's
+   record, the legs multiplied, and what that implies. */
+function gmLegs(){ return state.view.gmLegs || []; }
+function gmLegFor(key, g, id){
+  var sd = gmSides(key, g).filter(function(s){ return s.id === id; })[0];
+  if (!sd) return null;
+  var rec = gmRecord(key, g, sd)[0] || null;
+  return { key:key, id:id, home:g.home, away:g.away, date:g.date || String(g.utc || '').slice(0, 10), gid:g.gameId || null,
+           kind:sd.kind, label:sd.label, price:sd.price, book:sd.book,
+           game:abbrOf(key, g.away) + ' at ' + abbrOf(key, g.home),
+           rec:rec ? { who:rec.who, label:rec.label, hit:rec.hit, n:rec.n } : null };
+}
+function gmLegSame(a, b){ return a.key === b.key && a.home === b.home && a.away === b.away && a.date === b.date; }
+// the two sides of one market cannot both be backed; a second pick in the same market replaces the first
+function gmLegMarket(l){ return l.kind === 'teamTotal' ? l.id.replace(/(Over|Under)$/, '') : l.kind; }
+function gmSlipSection(){
+  var gl = gmLegs(); if (!gl.length) return '';
+  var pl = state.view.cmbLegs || [], total = 1, priced = true;
+  pl.forEach(function(l){ if (l.price > 1) total *= l.price; else priced = false; });
+  gl.forEach(function(l){ total *= l.price; });
+  var games = {}; gl.forEach(function(l){ games[l.key + l.home + l.away + l.date] = 1; });
+  var sameGame = Object.keys(games).length < gl.length || pl.some(function(l){
+    return gl.some(function(x){ return x.key === l.key && l.p && (normTeam(l.p.team) === normTeam(x.home) || normTeam(l.p.team) === normTeam(x.away)); }); });
+  return '<div class="gm-slip"><div class="dd-h">Game legs</div>'
+    + gl.map(function(l, i){
+        return '<div class="cmb-leg"><div class="cmb-leg-m"><b>' + esc(l.label) + '</b>'
+          + '<span>' + esc(GM_KINDS[l.kind]) + ' · ' + esc(l.game) + ' · $' + l.price.toFixed(2) + (l.book ? ' ' + esc(l.book) : '') + '</span>'
+          + '<span class="cmb-leg-q">' + (l.rec ? l.rec.hit + ' of ' + l.rec.n + ' ' + esc(l.rec.who) + ', ' + esc(l.rec.label.toLowerCase()) : 'no finished games on file') + '</span></div>'
+          + '<span class="cmb-leg-p">' + Math.round(100 / l.price) + '%<i>implied</i></span>'
+          + '<button class="cmb-leg-x" aria-label="Remove leg" onclick="LAB.gmUnleg(' + i + ')">&times;</button></div>';
+      }).join('')
+    + '<div class="cmb-sum"><div class="cmb-sum-row"><span>All ' + (pl.length + gl.length) + ' legs multiplied</span><b>' + (priced ? '$' + total.toFixed(2) : 'a leg has no price') + '</b></div>'
+    + (priced ? '<div class="cmb-sum-row tot"><span>That price implies</span><b>' + (100 / total < 10 ? (100 / total).toFixed(1) : Math.round(100 / total)) + '%</b></div>' : '')
+    + '</div>'
+    + '<div class="cmb-corr">There is no model chance for a multi with a game leg: game markets have no model figure, so none is made up to finish the sum.'
+    + (pl.length ? ' The figures above this are for the player legs on their own.' : '')
+    + (sameGame ? ' Legs from one game move together, and a book prices a same-game multi as a bundle, not as its legs multiplied.' : '') + '</div></div>';
 }
 function gmPanel(){
   var st = state.view.gm; if (!st) return '';
@@ -6025,6 +6242,8 @@ function gmPanel(){
     + (sd.kind === 'line' ? 'So this is how often they have won by enough, not a record against the spread. ' : '')
     + 'A game that landed exactly on the number counts for neither side. There is no model figure for game markets.</div></div>'
     + books
+    + '<div class="dd-acts"><button type="button" class="sl-chip on" onclick="LAB.gmLeg(\'' + key + '\',\'' + sd.id + '\');LAB.gmOpen(null)">'
+    + (gmLegs().some(function(l){ return l.key === key && l.id === sd.id && l.home === g.home && l.away === g.away; }) ? 'Remove from the slip' : 'Add to the slip') + '</button></div>'
     + '</div></div></div>';
 }
 function moBlock(key, g){
@@ -12955,6 +13174,8 @@ function signalsSection(key, g){
   SIG_QUIET = [];
   var picks = ouTile(key, g, 'over')
     + ouTile(key, g, 'under')
+    + (bkOn(key) ? sigTile('ti-scale', 'Game Trends', 'Runs and patterns in the game markets, against today\u2019s numbers',
+        gmTrendRows(key, g), 'Neither team is on a run of ' + GT_RUN + ' or more, and nothing in their last ' + GT_LAST + ' games leans hard enough against today\u2019s line or total.') : '')
     + sigTile('ti-flame', 'Streakers', 'Cleared the posted line, game after game',
               streakRowsWithDivider(key, rows), why)
     + sigTile('ti-trophy', 'Elite Matchups', 'League\u2019s best against the softest defences',
@@ -16282,7 +16503,7 @@ function cmbPanel(){
             + '</span></div>'
             + '<span class="cmb-leg-p">'+Math.round((l.prob||0)*100)+'%</span>'
             + '<button class="cmb-leg-x" onclick="LAB.cmbDrop('+i+')">&times;</button></div>';
-        }).join('') : '<div class="empty" style="padding:18px">No legs yet. Add one above.</div>')
+        }).join('') : (gmLegs().length ? '' : '<div class="empty" style="padding:18px">No legs yet. Add one above.</div>'))
       + (legs.length ? (function(){
           var vsOpp = cmbTogether(legs, true), allG = cmbTogether(legs, false);
           var pctOf = function(t){ return t && t.n ? Math.round(t.hit/t.n*100)+'%' : '\u2014'; };
@@ -16360,10 +16581,10 @@ function cmbPanel(){
       + '<i class="ti ti-target"></i> Single</button>'
       + '<button class="cmb-tab'+(mode==='multi'?' on':'')+'" onclick="LAB.cmbMode(\'multi\')">'
       + '<i class="ti ti-stack-2"></i> Multi'+(legs.length ? ' ('+legs.length+')' : '')+'</button>'
-    + '</div><div class="cmb-body">'+body+'</div></div></div>';
+    + '</div><div class="cmb-body">'+body+(mode === 'multi' && bkHomeOn() ? gmSlipSection() : '')+'</div></div></div>';
 }
 function cmbFab(){
-  var n = (state.view.cmbLegs || []).length;
+  var n = (state.view.cmbLegs || []).length + (bkHomeOn() ? gmLegs().length : 0);
   return '<button class="cmb-fab" onclick="LAB.cmbOpen()" aria-label="Check My Bet">'
     + '<span class="cmb-ic"><i class="ti ti-checkbox"></i></span>'
     + '<span class="cmb-lbl">Check My Bet</span>'
@@ -18886,7 +19107,7 @@ function sheetPage(){
 var CREW_HOURS_DEFAULT = 168, CREW_HOURS = { mlb:36 }, CREW_SHOW = 8;
 function crewHours(k){ return CREW_HOURS[k] != null ? CREW_HOURS[k] : CREW_HOURS_DEFAULT; }
 var CREW_UNIVERSAL = ['Green Lights','Death Riders','Streakers','Elite Matchups','Let\u2019s Climb',
-                      'Tackle Machines','Bunnies','Bogey','Form Alerts'];
+                      'Tackle Machines','Bunnies','Bogey','Form Alerts','Game Trends'];
 /* hoursOverride: the Cheat Sheet asks the same question over a different window. Passed, the
    window is STRICTLY now + hours - no "or the first game plus a day" floor, because "the next
    24 hours" has to mean that even when the slate is empty. Called with no argument, every line
@@ -21436,12 +21657,25 @@ function loadSignalRecord(){
       SIG_REC.loaded = true; SIG_REC.loading = false;
       sigRecAbsorb(j);
       render();
+      // Game Trends has a ledger of its own (scripts/grade_game_trends.py). Optional: the tile
+      // simply says "Take note" with no rate until this file exists and thirty have settled.
+      return fetch('/data/game_report.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
+        .then(function(g){ if (gmRecAbsorb(g)) render(); });
     })
     .catch(function(){ SIG_REC.loaded = true; SIG_REC.loading = false; });
 }
 /* The report's shape, read in ONE place. This used to be written out twice - once here and once
    in the test probe - and the copies drifted: the probe never learned about the priced count, so
    it rendered dashes for tiles that had perfectly good units and proved nothing. */
+function gmRecAbsorb(j){
+  if (!j || !j.bySport) return false;
+  SIG_REC.byTile = SIG_REC.byTile || {};
+  Object.keys(j.bySport).forEach(function(sp){
+    var b = j.bySport[sp] || {}, decided = (+b.w || 0) + (+b.l || 0);
+    SIG_REC.byTile[sp + '|Game Trends'] = { w:+b.w || 0, l:+b.l || 0, v:+b.v || 0, decided:decided, hit:decided ? (+b.w || 0) / decided : 0, u:0, priced:0 };
+  });
+  return true;
+}
 function sigRecAbsorb(j){
       if (!j || !j.tiles) return;
       SIG_REC.byTile = {};
@@ -21477,7 +21711,7 @@ function sigRecAbsorb(j){
    they are - "take note" - and how often the pattern repeated, with no units and no win/loss
    colour. The count is the same settled record the other tiles use; only what is claimed from it
    changes. */
-var TAKE_NOTE = { 'Streakers':1, 'Bunnies':1, 'Bogey':1 };
+var TAKE_NOTE = { 'Streakers':1, 'Bunnies':1, 'Bogey':1, 'Game Trends':1 };
 function isTakeNote(title){ return !!TAKE_NOTE[title]; }
 function noteTxt(hit, n){ return 'repeated ' + Math.round(hit * 100) + '% of ' + n; }
 function tileRecord(key, title){
@@ -26566,19 +26800,25 @@ function bkWatchSection(){
     + '<div class="mk-grid mk-wg">' + cards + '</div>';
 }
 function bkSlip(){
-  var legs = state.view.cmbLegs || [];
-  var total = 1, priced = legs.length > 0;
+  var legs = state.view.cmbLegs || [], gl = gmLegs(), nAll = legs.length + gl.length;
+  var total = 1, priced = nAll > 0;
   legs.forEach(function(l){ if (l.price > 1) total *= l.price; else priced = false; });
-  var slip = '<div class="mk-box"><div class="mk-bh' + (legs.length ? '' : ' none') + '"><span>Check My Bet</span><span>' + legs.length + ' leg' + (legs.length === 1 ? '' : 's') + '</span></div><div class="mk-bb">'
-    + (legs.length ? legs.map(function(l, i){
+  gl.forEach(function(l){ total *= l.price; });
+  var gRows = gl.map(function(l, i){
+    return '<div class="mk-leg"><span><b>' + esc(l.label) + '</b>'
+      + '<small>' + esc(l.game) + (l.rec ? ' · ' + l.rec.hit + ' of ' + l.rec.n + ' ' + esc(l.rec.label.toLowerCase()) : '') + (l.book ? ' · ' + esc(l.book) : '') + '</small></span>'
+      + '<span><em>' + l.price.toFixed(2) + '</em>'
+      + '<button type="button" aria-label="Remove leg" onclick="LAB.gmUnleg(' + i + ')">×</button></span></div>'; }).join('');
+  var slip = '<div class="mk-box"><div class="mk-bh' + (legs.length ? '' : ' none') + '"><span>Check My Bet</span><span>' + nAll + ' leg' + (nAll === 1 ? '' : 's') + '</span></div><div class="mk-bb">'
+    + (nAll ? legs.map(function(l, i){
         var n = (l.last || []).length;
         return '<div class="mk-leg"><span><b>' + esc(l.p.name) + '</b> ' + esc(cmbLegLabel(l))
           + '<small>' + (n ? l.hits + ' of his last ' + n : '') + (l.book ? (n ? ' · ' : '') + esc(l.book) : '') + '</small></span>'
           + '<span><em>' + (l.price > 1 ? (+l.price).toFixed(2) : '—') + '</em>'
           + '<button type="button" aria-label="Remove leg" onclick="LAB.bkUnleg(' + i + ')">×</button></span></div>';
-      }).join('')
+      }).join('') + gRows
       // one leg is a single bet and is checked as one; the multi check is for two or more
-      + (legs.length === 1
+      + (nAll === 1
         ? '<button type="button" class="mk-go" onclick="LAB.bkCheck()">Check this bet</button>'
           + '<div class="mk-dim">Shows the history behind this one bet. Add another price and it becomes a multi.</div>'
         : '<div class="mk-tot"><span>Legs multiplied</span><b>' + (priced ? total.toFixed(2) : '—') + '</b></div>'
@@ -33688,6 +33928,30 @@ window.LAB = {
   },
   deepClose: function(){ state.view.deep = null; render(); },
   gmOpen: function(key, id){ state.view.gm = key ? { key:key, id:id } : null; render(); },
+  /* Add a game leg to the slip, or take it out if it is already there. A second side of the same
+     market in the same game replaces the first: nobody backs the over and the under. */
+  gmLeg: function(key, id){
+    var f = state.view.focus; if (!f || f.sport !== key) return;
+    var leg = gmLegFor(key, f.g, id); if (!leg) return;
+    var cur = gmLegs(), had = cur.some(function(l){ return gmLegSame(l, leg) && l.id === id; });
+    cur = cur.filter(function(l){ return !(gmLegSame(l, leg) && gmLegMarket(l) === gmLegMarket(leg)); });
+    if (!had) cur.push(leg);
+    state.view.gmLegs = cur; state.view.cmbMode = 'multi'; render();
+  },
+  // from Degen Crew a trend row has no game open: open its game on the Game tab, then the check
+  gmGo: function(key, gi, id){
+    var f = state.view.focus;
+    if (!f || f.sport !== key || (state.sports[key].data.fixture || []).indexOf(f.g) !== gi){
+      LAB.focus(key, gi); state.view.bkMode = 'markets'; state.view.nerd = false; state.view.bkTab = 'game';
+    }
+    LAB.gmOpen(key, id);
+  },
+  gmTrendProbe: function(key, g){ return gmTrends(key, g); },
+  gmRecSet: function(j){ gmRecAbsorb(j); render(); },
+  tileRecProbe: function(k, title){ return tileRecord(k, title); },
+  gmRunProbe: function(key){ return gmRunBase(key); },
+  gmUnleg: function(i){ var l = gmLegs().slice(); l.splice(i, 1); state.view.gmLegs = l; render(); },
+  gmSlipProbe: function(){ return gmLegs().map(function(l){ return JSON.parse(JSON.stringify(l)); }); },
   gmProbe: function(key, g){ return gmSides(key, g).map(function(s){ return { id:s.id, kind:s.kind, side:s.side, label:s.label, point:s.point, price:s.price, book:s.book, books:s.books, rec:gmRecord(key, g, s) }; }); },
   gmLandsProbe: function(sd, r, forOpp){ return gmLands(sd, r, forOpp); },
   deepShare: function(){
@@ -34984,7 +35248,14 @@ window.LAB = {
   },
   /* The slip's button: the single check for one leg, the multi check for more. */
   bkCheck: function(){
-    var legs = state.view.cmbLegs || [];
+    var legs = state.view.cmbLegs || [], gl = gmLegs();
+    // one game leg and nothing else is a single game bet: its own check
+    if (!legs.length && gl.length === 1){
+      var f0 = state.view.focus, l0 = gl[0];
+      if (f0 && f0.sport === l0.key && f0.g.home === l0.home && f0.g.away === l0.away){ LAB.gmOpen(l0.key, l0.id); return; }
+      state.view.cmbMode = 'multi'; LAB.cmbOpen(); return;
+    }
+    if (gl.length){ state.view.cmbMode = 'multi'; LAB.cmbOpen(); return; }
     if (legs.length === 1){
       bkSingle(state.view.bkLegQ || (legs[0].p.name + ' ' + cmbLegLabel(legs[0])));
       state.view.cmbOpen = true; render();

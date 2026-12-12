@@ -62,6 +62,12 @@ const PAGE       = path.resolve(arg('page', 'index.html'));
  * lives on the staging page - so this pass is run with --page tests/index.html. It is kept out
  * of signal_log.json so the published record of the tiles is not diluted by it. */
 const NERD       = process.argv.indexOf('--nerd') > 0;
+/* --games: record the Game Trends tile's rows, into a ledger of their own (data/game_log.json).
+ * A row there is a GAME leg - head to head, line, total, team total - in the same shape the bet
+ * grader settles, so scripts/grade_game_trends.py grades it from the final score with the very
+ * function that settles a published tip. Kept apart from signal_log.json because that ledger is
+ * player bets against game logs and its grader would have nothing to grade these on. */
+const GAMES      = process.argv.indexOf('--games') > 0;
 
 const localPath = u => path.join(ROOT, String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
 const readLocal = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
@@ -106,6 +112,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   if (NERD) {
     if (typeof L.nerdProbe !== 'function') { console.error('--nerd needs a page with LAB.nerdProbe (tests/index.html)'); process.exit(1); }
     if (L.bkForce) L.bkForce(true);          // the probe reads the new layout's rules
+  }
+  if (GAMES) {
+    if (typeof L.gmTrendProbe !== 'function') { console.error('--games needs a page with LAB.gmTrendProbe (tests/index.html)'); process.exit(1); }
+    if (L.bkForce) L.bkForce(true);
   }
 
   // --now pins the clock, so a pass can be replayed against a slate that has already happened and
@@ -220,7 +230,24 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
           });
         });
       }
-      (NERD ? [] : tiles).forEach(tile => {
+      if (GAMES) {
+        let got = [];
+        try { got = L.gmTrendProbe(key, g) || []; } catch (e) { console.error('game trend probe failed for ' + fixture + ': ' + e.message); }
+        got.forEach(r => {
+          if (!r || !r.leg || !r.leg.market || !(r.price > 1)) return;
+          const k = [key, fixture, 'Game Trends', r.type, r.id].join('|');
+          if (mine.has(k)) return;
+          mine.add(k);
+          fresh.push({
+            k, at: stamp, sport: key, fixture, start: new Date(t).toISOString().slice(0, 16) + 'Z',
+            lead: Math.round(lead), matchId: mid,
+            tile: 'Game Trends', type: r.type, label: r.label, text: r.text,
+            leg: r.leg, price: r.price, book: r.book || null,
+            result: null, actual: null
+          });
+        });
+      }
+      ((NERD || GAMES) ? [] : tiles).forEach(tile => {
         const title = ((tile.querySelector('.sig-ttl') || {}).textContent || '').trim();
         if (!title) return;
         // every row type the tool renders, each keeping its own class

@@ -239,6 +239,11 @@ SPORTS = {
     'NFL': {
         'player_passing_yds': 'passYds', 'player_passing_tds': 'passTds',
         'player_passing_attempts': 'passAtt', 'player_rushing_yds': 'rushYds',
+        # 13 Dec 2026: the feed has carried completions all along and the game logs have the
+        # column (passComp); it was simply never asked for. About 4 credits on an 84-credit pull.
+        # Its sibling, pass + rush yards, is NOT asked for: the logs have no such column, so a
+        # price for it could not be joined to a stat or graded.
+        'player_passing_completions': 'passComp',
         'player_rushing_attempts': 'rushAtt', 'player_receptions': 'receptions',
         'player_receiving_yds': 'recYds', 'player_rushing_receiving_yds': 'rushRecYds',
         'player_touchdowns': 'anytimeTd', 'player_tackles_assists': 'tackles',
@@ -467,6 +472,9 @@ def transform(resp, mkmap, sport, ref=False):
         # fixture.json). Converting before matching silently killed h2h and spreads.
         home, away = team_code(home_raw, sport), team_code(away_raw, sport)
         mo = {'home': home, 'away': away}
+        # when the game starts, so the page can tell this game from the same two teams' next one
+        if game.get('commence_time'):
+            mo['start'] = str(game.get('commence_time'))
         totals = {}
         spreads = {}       # (book) -> {'home':{point,price}, 'away':{point,price}}
         spreads1h = {}     # same shape, for the 1st-half line
