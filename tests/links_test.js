@@ -75,7 +75,7 @@ function ok(what, cond, extra) {
   ok('…/report opens the match report as a view of that game', !!V.focus && V.bkMode === 'report' && /\/report$/.test(hash()) && /class="mk-sec mk-report"/.test(t.app().innerHTML) && !t.w.document.querySelector('.cmb-overlay'), hash());
   {
     const sw = t.w.document.querySelector('.mk-mode'), btns = sw ? [...sw.querySelectorAll('button')].map(b => b.textContent + (b.className === 'on' ? '*' : '')) : [];
-    ok('the view switch is Markets / Research / Match report / Nerd mode, with the one in view marked', btns.join('|') === 'Markets|Research|Match report*|Nerd mode', btns.join('|'));
+    ok('the view switch is Markets / Research / Match report / Nerd mode / Multi builder, with the one in view marked', btns.join('|') === 'Markets|Research|Match report*|Nerd mode|Multi builder', btns.join('|'));
     ok('and there is no separate Nerd Mode button beside it', !t.w.document.querySelector('.fx-nerd'));
     // every view sits in the same full-width frame: fixtures rail, the view, the slip
     for (const m of ['research', 'nerd', 'report', 'markets']) {

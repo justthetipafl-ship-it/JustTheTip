@@ -57,7 +57,8 @@ function ok(what, cond, extra) {
   ok('NBA Scoring: no second player page, and it opens on a board, not The Floor', !sc.includes('Player') && sc[0] !== 'The Floor' && sc.indexOf('The Floor') === sc.length - 1, sc.join(', '));
   const html = t.app().innerHTML;
   ok('the signal tiles are not repeated under the Research cards', !/class="sig-ttl">Streakers</.test(html) && !/class="sig-ttl">Elite Matchups</.test(html));
-  ok('the build card is still there', /id="build-panel"/.test(html));
+  // the Multi builder is its own view in the new layout (12 Dec 2026), so Research no longer ends on it
+  ok('the build card is not at the foot of Research in the new layout', !/id="build-panel"/.test(html));
   ok('the strip is at the top of Research', /class="rb"/.test(html) && html.indexOf('class="rb"') < html.indexOf('id="match-panel"'));
 
   // ---- the strip -------------------------------------------------------------------------------
