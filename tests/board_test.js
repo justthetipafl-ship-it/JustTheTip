@@ -56,7 +56,13 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
       .slice().sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
     const avg = logs.reduce((a, x) => a + (+x.points || 0), 0) / logs.length;
     const l5 = logs.slice(0, 5).reduce((a, x) => a + (+x.points || 0), 0) / Math.min(5, logs.length);
-    ok(r.name + ': the average is every game on file (' + avg.toFixed(1) + ')', near(r.avg, avg));
+    // 13 Dec 2026: the average is this season's once he has five games of it, the longer record before that
+    const cs = Math.max(...logs.map((x) => +(x.Year || x.year) || 0));
+    const szn = logs.filter((x) => +(x.Year || x.year) === cs && (x.st == null || +x.st === 2));
+    const want = szn.length >= 5 ? szn.reduce((a, x) => a + (+x.points || 0), 0) / szn.length : avg;
+    ok(r.name + ': the average is this season (' + want.toFixed(1) + ' over ' + szn.length + '), not every game on file (' + avg.toFixed(1) + ')', near(r.avg, want), String(r.avg));
+    if (r.ln && szn.length >= 5) ok(r.name + ': the season count is his games over the line this season',
+      r.overSzn === szn.filter((x) => (+x.points || 0) > r.ln.line).length && r.nSzn === szn.length);
     ok('his last five is his last five (' + l5.toFixed(1) + ')', near(r.l5, l5));
     const over = logs.slice(0, 10).filter((x) => (+x.points || 0) > r.ln.line).length;
     ok('"over L10" is a plain count against tonight\'s line (' + over + '/' + r.n10 + ' over ' + r.ln.line + ')',
@@ -98,7 +104,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     ok('doubles: the price shown is on the 10+ rung of the deciding leg',
        Bd.rows.every((r) => !r.od || Math.ceil(r.od.line) === 10));
     ok('doubles: the board never calls it a double-double price',
-       /no double-double market/.test(text(LAB.boardProbe('nba', g, 'dd'))));
+       /double-double market itself is not pulled/.test(text(LAB.boardProbe('nba', g, 'dd'))));
   } else ok('(nobody in range for double-doubles in this game)', true);
   const Bs = LAB.boardRowsProbe('nba', g, 'stk');
   ok('steals and blocks: rows carry both stats from the file',
@@ -122,7 +128,31 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
   ok('closed again, it is just the board', LAB.cardPaneProbe('score', 'nba', g, 'pts').indexOf('nb-verdict') < 0);
 
   const bt = text(LAB.boardProbe('nba', g, 'pts'));
-  ok('the board explains its two count columns', /Over L10 and Over all are how often/.test(bt));
+  ok('the board explains its two count columns', /Avg is this season/.test(bt) && /Over L10 and Over season are how often/.test(bt));
+  ok('the opponent line names what is being ranked', /give up the \d+(st|nd|rd|th)-most points of 30/.test(bt), bt.slice(0, 300));
+  ok('threes are ranked on attempts and say so', /-most three-point attempts of/.test(text(LAB.boardProbe('nba', g, 'deep'))));
+
+  /* COMBOS (13 Dec 2026): priced for nearly every starter, and had no board. */
+  {
+    const Bc = LAB.boardRowsProbe('nba', g, 'combo');
+    ok('combos: there is a board', !!Bc && Bc.rows.length > 0);
+    const pr = Bc.rows.filter((r) => r.ln)[0];
+    if (pr) {
+      const lg = (S.idx.logsByName[pr.name] || []).filter((x) => (+x.minutes || 0) > 0).slice().sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
+      const sum = (x) => (+x.points || 0) + (+x.rebounds || 0) + (+x.assists || 0);
+      ok(pr.name + ': his last five is points, rebounds and assists added up', Math.abs(pr.l5 - lg.slice(0, 5).reduce((a, x) => a + sum(x), 0) / Math.min(5, lg.length)) < 1e-6, String(pr.l5));
+      ok(pr.name + ': and the count over his line uses the same sum', pr.over10 === lg.slice(0, 10).filter((x) => sum(x) > pr.ln.line).length);
+    } else ok('(no combo lines posted in this game)', true);
+    LAB.state.view.nbCombo = 'ra';
+    const Br = LAB.boardRowsProbe('nba', g, 'combo'), rr = Br.rows.filter((r) => r.ln)[0];
+    if (rr) {
+      const lg = (S.idx.logsByName[rr.name] || []).filter((x) => (+x.minutes || 0) > 0).slice().sort((a, b) => String(b.Date).localeCompare(String(a.Date)));
+      ok(rr.name + ': switching to rebounds + assists changes the sum', Math.abs(rr.l5 - lg.slice(0, 5).reduce((a, x) => a + (+x.rebounds || 0) + (+x.assists || 0), 0) / Math.min(5, lg.length)) < 1e-6);
+    }
+    LAB.state.view.nbCombo = null;
+    const ch = LAB.boardProbe('nba', g, 'combo');
+    ok('combos: four sums to switch between, and a row opens the player page', (ch.match(/class="nbb-swb/g) || []).length === 4 && /onclick="LAB\.player\(/.test(ch) && !/LAB\.nbPick/.test(ch));
+  }
   ok('the opponent is stated once per team, in the head, not on every row',
      (LAB.boardProbe('nba', g, 'pts').match(/give up the \d+(st|nd|rd|th)-most/g) || []).length <= 2);
   if (havePrices) {

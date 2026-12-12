@@ -54,7 +54,34 @@ function ok(what, cond, extra) {
   ok('NBA Players: no "Everyone" tab', !tabs('player').includes('Everyone'), tabs('player').join(', '));
   ok('NBA Team: Pace and Rest are one tab', tabs('team').includes('Pace & rest') && !tabs('team').includes('Rest'), tabs('team').join(', '));
   const sc = tabs('score');
-  ok('NBA Scoring: no second player page, and it opens on a board, not The Floor', !sc.includes('Player') && sc[0] !== 'The Floor' && sc.indexOf('The Floor') === sc.length - 1, sc.join(', '));
+  ok('NBA Scoring: no second player page, and it opens on a board, not The Floor', !sc.includes('Player') && sc[0] === 'Points', sc.join(', '));
+  // 13 Dec 2026: the card was ten tabs, four of them not about points; it is two cards now
+  ok('NBA Scoring holds only what is about points, in this order', sc.join(', ') === 'Points, Threes, Shot types, The Floor, First quarter, First basket', sc.join(', '));
+  const stt = tabs('stat');
+  ok('NBA Stat lines holds the rest, with a Combos board', stt.join(', ') === 'Assists, Rebounds, Combos, Doubles, Steals & blocks', stt.join(', '));
+  {
+    const h0 = t.app().innerHTML;
+    ok('both cards are on the page, Scoring first', /id="score-panel"/.test(h0) && /id="stat-panel"/.test(h0) && h0.indexOf('id="score-panel"') < h0.indexOf('id="stat-panel"'));
+    LAB.cardSrc('score', 'q1'); await t.wait(400);
+    const q = t.w.document.querySelector('#score-panel .nbb-q1');
+    ok('First quarter is a board, one row a player, with no chips', !!q && q.querySelectorAll('.nbb-row:not(.nbb-hd)').length >= 4 && !t.w.document.querySelector('#score-panel .gl-chip'));
+    ok('its share is not coloured', !!q && !q.querySelector('.pos, .neg, .good, .bad'));
+    LAB.cardSrc('score', 'first'); await t.wait(400);
+    const fb = t.w.document.querySelectorAll('#score-panel .nbb-fb');
+    ok('First basket is a board for each team, with no bars', fb.length === 2 && !t.w.document.querySelector('#score-panel .pa-bar'));
+    LAB.cardSrc('score', 'acts'); await t.wait(400);
+    const sel = t.w.document.querySelector('#score-panel select.gg-sel');
+    ok('Shot types opens on a priced player', !sel || / priced$/.test(sel.options[sel.selectedIndex].textContent), sel ? sel.options[sel.selectedIndex].textContent : '');
+    LAB.cardSrc('stat', 'play'); await t.wait(300);
+    const row = t.w.document.querySelector('#stat-panel .nbb-row:not(.nbb-hd)');
+    row.click(); await t.wait(500);
+    ok('tapping a row on Stat lines opens his profile under that board', /Tap the row again to close/.test(t.w.document.querySelector('#stat-panel').textContent) && !!t.w.document.querySelector('#stat-panel .nbb-row.on'));
+    LAB.state.view.nbSel = null; LAB.cardSrc('score', 'pts'); await t.wait(300);
+    LAB.bkForce(false); await t.wait(500);
+    const old = LAB.resTabsProbe('score', 'nba');
+    ok('the old layout keeps its one Scoring card and its tab names', !t.w.document.querySelector('#stat-panel') && old.includes('Playmaking') && old.includes('Steals & Blocks') && old.includes('From Deep') && !old.includes('Combos'), old.join(', '));
+    LAB.bkForce(true); LAB.bkMode('research'); await t.wait(600);
+  }
   const html = t.app().innerHTML;
   ok('the signal tiles are not repeated under the Research cards', !/class="sig-ttl">Streakers</.test(html) && !/class="sig-ttl">Elite Matchups</.test(html));
   // the Multi builder is its own view in the new layout (12 Dec 2026), so Research no longer ends on it
