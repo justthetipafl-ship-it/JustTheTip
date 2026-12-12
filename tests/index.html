@@ -18934,6 +18934,7 @@ function betSportKey(s){
   return state.sports[k] ? k : null;
 }
 function betLegRow(leg){
+  if (leg && leg.kind === 'team') return betTeamRow(leg);     // a game leg points at a scoreline, not a player's row
   var key = leg && betSportKey(leg.sport);
   var S = key && state.sports[key];
   if (!S || S.status !== 'ready') return { state:'nodata' };
@@ -18985,7 +18986,74 @@ function betLegRow(leg){
   return { state:'notyet' };
 }
 
+/* ---- GAME LEGS (12 Dec 2026): head to head, line, total, team total ------------------------------
+   A leg on the game rather than a player, settled from the scoreline in results.json. The rules
+   and the way a game is pinned are scripts/grade_bets.py's, line for line, and
+   tests/grader_test.js runs both over the same bets. See the note there for each market. */
+var BET_TEAM_MARKETS = { h2h:1, line:1, total:1, teamTotal:1 };
+function betResultId(key, r){
+  if (r.gameId != null) return String(r.gameId);
+  if (key === 'nfl' && r.season != null && r.week != null) return r.season + '_' + ('0' + parseInt(r.week, 10)).slice(-2) + '_' + r.away + '_' + r.home;
+  return null;
+}
+function betTeamRow(leg){
+  var key = leg && betSportKey(leg.sport), S = key && state.sports[key];
+  if (!S || S.status !== 'ready') return { state:'nodata' };
+  var raw = S.data.results, rows = Array.isArray(raw) ? raw : ((raw && (raw.results || raw.rows || raw.games)) || []);
+  if (!rows.length) return { state:'nodata' };
+  var wantId = leg.matchId == null ? null : String(leg.matchId), wantDate = leg.date ? String(leg.date).slice(0, 10) : null;
+  if (!leg.home || !leg.away || (wantId == null && !wantDate)) return { state:'unpinned' };
+  var score = function(r){
+    var hs = r.hs != null ? r.hs : r.homeScore, as = r.as != null ? r.as : r.awayScore;
+    hs = (hs == null || hs === '') ? NaN : +hs; as = (as == null || as === '') ? NaN : +as;
+    return (!isFinite(hs) || !isFinite(as)) ? { state:'notyet' } : { state:'played', hs:hs, as:as };
+  };
+  var byDate = [];
+  for (var i = 0; i < rows.length; i++){
+    var r = rows[i]; if (!r || typeof r !== 'object') continue;
+    if (wantId != null && betResultId(key, r) === wantId) return score(r);
+    if (wantDate && String(r.date || '').slice(0, 10) === wantDate && r.home === leg.home && r.away === leg.away) byDate.push(r);
+  }
+  // no row carries that id (or the leg has none): the date and both teams, but only when that
+  // names ONE game - a double-header is two, and picking one would be a guess
+  if (byDate.length === 1) return score(byDate[0]);
+  return { state:'notyet' };
+}
+function betSettleTeamLeg(leg){
+  if (!BET_TEAM_MARKETS[leg.market]) return { res:'pending', why:'unverifiable', have:null, team:true };
+  var f0 = betTeamRow(leg);
+  if (f0.state !== 'played') return { res:'pending', why:f0.state, team:true };
+  var hs = f0.hs, as = f0.as, under = String(leg.side || 'over') === 'under';
+  var show = hs + '–' + as, done = function(o){ o.team = true; o.show = show; return o; };
+  var line = (leg.line == null || leg.line === '') ? NaN : +leg.line;
+  if (leg.market === 'total'){
+    if (!isFinite(line)) return done({ res:'pending', why:'noline', have:hs + as });
+    var t = hs + as;
+    if (t === line) return done({ res:'void', why:'push', have:t });
+    return done({ res:(under ? t < line : t > line) ? 'win' : 'loss', have:t });
+  }
+  if (leg.team !== leg.home && leg.team !== leg.away) return { res:'pending', why:'unpinned', team:true };
+  var f = leg.team === leg.home ? hs : as, a = leg.team === leg.home ? as : hs;
+  if (leg.market === 'h2h'){
+    if (f === a) return done({ res:'void', why:'push', have:0 });
+    return done({ res:f > a ? 'win' : 'loss', have:f - a });
+  }
+  if (!isFinite(line)) return done({ res:'pending', why:'noline', have:f });
+  if (leg.market === 'line'){
+    var d = f + line - a;
+    if (d === 0) return done({ res:'void', why:'push', have:f - a });
+    return done({ res:d > 0 ? 'win' : 'loss', have:f - a });
+  }
+  if (f === line) return done({ res:'void', why:'push', have:f });
+  return done({ res:(under ? f < line : f > line) ? 'win' : 'loss', have:f });
+}
+/* What a game leg is called where a player's name would go. */
+function betTeamName(l){
+  if (l.market === 'total') return l.game || ((l.away || '') + ' @ ' + (l.home || ''));
+  return l.team || l.game || '';
+}
 function betSettleLeg(leg){
+  if (leg && leg.kind === 'team') return betSettleTeamLeg(leg);
   var f = betLegRow(leg);
   if (f.state !== 'played') return { res:'pending', why:f.state };
   var key = betSportKey(leg.sport);
@@ -19059,14 +19127,14 @@ function betLegLabel(l){
 }
 function betToCardish(b){
   var legs = (b.legs || []).map(function(l){
-    return { key:betSportKey(l.sport) || l.sport || '', name:l.player || '', mkt:l.market || '',
+    return { key:betSportKey(l.sport) || l.sport || '', name:l.player || (l.kind === 'team' ? betTeamName(l) : ''), mkt:l.market || '', team:l.kind === 'team',
              label:betLegLabel(l), line:l.line, side:l.side || 'over' };
   });
   // a single is emitted as a single, so the tracker does not print the bet's own text under its
   // one and only leg as if it were a parent multi
   if (legs.length === 1){
     var l0 = legs[0];
-    return { id:b.id, type:'single', key:l0.key, name:l0.name, mkt:l0.mkt, label:l0.label,
+    return { id:b.id, type:'single', key:l0.key, name:l0.name, mkt:l0.mkt, label:l0.label, team:l0.team,
              line:l0.line, side:l0.side, odds:b.odds, stake:b.stake, bet:b };
   }
   return { id:b.id, type:'multi', title:b.bet || (legs.length + '-leg multi'), legs:legs,
@@ -19339,6 +19407,8 @@ function pendingBetsSection(unit, sport, only){
       if (r.have != null || !sl || sl.have == null) return;
       r.have = sl.have; r.final = true;
       r.pct = r.need ? Math.max(0, Math.min(1, r.have / r.need)) : 0;
+      // a game leg has a scoreline, not a count on the way to a number: show the score, fill the bar by the result
+      if (sl.team){ r.have = sl.show; r.pct = sl.res === 'win' ? 1 : 0; }
       // the grade is authoritative here, which also gets unders right - a bar alone cannot
       if (sl.res === 'win') r.state = 'cashed';
       else if (sl.res === 'loss') r.state = 'busted';
@@ -19367,7 +19437,7 @@ function pendingBetsSection(unit, sport, only){
                : r.have == null ? 'not started'
                : r.have + (r.final ? ' final' : ' so far')) + '</span>'
             + '<span class="lt-tag">' + (r.state === 'cashed' ? 'LANDED' : r.state === 'busted' ? 'GONE'
-               : r.state === 'untracked' ? 'NOT TRACKED'
+               : r.state === 'untracked' ? (r.team ? 'FINAL SCORE' : 'NOT TRACKED')
                : r.have == null ? '—' : r.have + ' / ' + r.need) + '</span></div></div>';
         }).join('') + '</div>'
       + (un && un.why ? '<div class="pb-why">' + esc(un.why) + '</div>' : '')
@@ -21585,7 +21655,11 @@ function liveLegRows(src){
     else legs.push({ e:e, l:e, multi:null });
   });
   return legs.map(function(x){
-    var l = x.l, st = l.key ? liveStatFor(l.key, l.name, l.mkt) : null;
+    var l = x.l;
+    // a game leg has no player to follow in the feed: it waits for the final score and says so
+    if (l.team) return { name:l.name, label:l.label || l.mkt, have:null, need:0, side:l.side || 'over', state:'untracked',
+                         multi:x.multi, why:'settles from the final score', pct:0, team:true };
+    var st = l.key ? liveStatFor(l.key, l.name, l.mkt) : null;
     var line = parseFloat(l.line), need = Math.ceil(line), side = l.side || 'over';
     var have = st ? st.v : null;
     // a market the feed cannot see is NOT "not started" - say so, or it looks like he simply

@@ -97,12 +97,28 @@
     <div><label>Sport</label><select id="lgSport"></select></div>
     <div><label>Game</label><select id="lgGame"><option value="">—</option></select></div>
   </div>
-  <div class="row">
-    <div><label>Player</label><select id="lgPlayer"><option value="">—</option></select></div>
+  <label>This leg is on</label>
+  <div class="chips" id="lgKindChips" style="margin-bottom:10px"></div>
+  <div id="lgPlayerBox">
+    <div class="row">
+      <div><label>Player</label><select id="lgPlayer"><option value="">—</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Market</label><select id="lgMkt"><option value="">—</option></select></div>
+      <div style="flex:0 0 86px"><label>Line</label><input id="lgLine" inputmode="decimal" placeholder="24.5"></div>
+    </div>
   </div>
-  <div class="row">
-    <div><label>Market</label><select id="lgMkt"><option value="">—</option></select></div>
-    <div style="flex:0 0 86px"><label>Line</label><input id="lgLine" inputmode="decimal" placeholder="24.5"></div>
+  <div id="lgGameBox" style="display:none">
+    <div class="row">
+      <div><label>Market</label><select id="lgGmkt">
+        <option value="h2h">Head to head</option><option value="line">Line</option>
+        <option value="total">Total</option><option value="teamTotal">Team total</option></select></div>
+      <div id="lgTeamWrap"><label>Team</label><select id="lgTeam"><option value="">pick a game first</option></select></div>
+    </div>
+    <div class="row" id="lgGlineWrap" style="display:none">
+      <div style="flex:0 0 120px"><label id="lgGlineLab">Line</label><input id="lgGline" inputmode="text" placeholder="-4.5"></div>
+      <div><label>&nbsp;</label><div class="note" id="lgGnote"></div></div>
+    </div>
   </div>
   <div class="chips" id="lgSideChips"></div>
   <div id="lgWholeBox" style="display:none;margin-top:9px">
@@ -122,6 +138,16 @@
     <button class="ghost" id="clear" style="margin-left:auto">Clear</button></div>
   <div id="batch"></div>
   <button class="go" id="save" style="margin-top:11px">Save to GitHub</button>
+</div>
+
+<!-- WHAT IS ALREADY ON FILE. Until 12 Dec 2026 this page could add a bet and do nothing else: a tip
+     without legs could only be settled, corrected or removed by editing the JSON on GitHub. -->
+<div class="card">
+  <div style="display:flex;align-items:baseline"><b style="font-size:13px">On file</b>
+    <button class="ghost" id="ldLoad" style="margin-left:auto">Load the ledger</button></div>
+  <div class="note" style="margin:3px 0 0">Every bet still pending, and the most recent settled ones. Settle, change or remove
+    one here; nothing is written until you press Save.</div>
+  <div id="ldList"></div>
 </div>
 
 <div class="card">
@@ -152,12 +178,12 @@ var DEPLOY = 'pages.yml';     // the "Deploy site" job: a save is not on the sit
 // NBA was missing here while SPORT_ALIAS below already mapped it, so an NBA bet could be imported
 // from the spreadsheet but not typed in by hand.
 var SPORTS = ['AFL','NFL','EPL','MLB','NBL','NHL','NBA','Other'];
-var TYPES  = ['Prop','Multi','SGM','Ladder','Futures','Other'];
+var TYPES  = ['Prop','Multi','SGM','Head to head','Line','Total','Ladder','Futures','Other'];
 var RESULTS = [['win','Win'],['loss','Loss'],['void','Void / push'],['pending','Pending']];
 /* A NEW ENTRY STARTS AS PENDING (12 Dec 2026). It started as Win, so a tip logged before its game
    was published as a win unless the Pending chip was remembered - on the one screen where the
    record is written. */
-var sel = { sport:'AFL', type:'Prop', result:'pending', lgSide:'over', lgWhole:'plus' };
+var sel = { sport:'AFL', type:'Prop', result:'pending', lgSide:'over', lgWhole:'plus', lgKind:'player' };
 /* TODAY, IN BRISBANE. new Date().toISOString() is the UTC date: before 10am here that is
    yesterday, and a bet with no legs kept it. */
 function todayHere(){
@@ -170,6 +196,8 @@ function todayHere(){
 }
 var unitSize = 25;                                 // dollars per unit; the dashboard shows units only
 var batch = [];
+var ops = [];                                       // changes to bets already on file: settle and delete
+var editing = null;                                 // the on-file bet loaded into the form, if any
 var $ = function(id){ return document.getElementById(id); };
 function chips(box, items, key, cls){
   $(box).innerHTML = items.map(function(it){
@@ -202,9 +230,15 @@ function calc(){
 ['stake','odds','ret','unit'].forEach(function(id){ $(id).oninput = calc; });
 $('unit').onchange = function(){ var u = num('unit'); if (u > 0){ unitSize = u; try { localStorage.setItem('jtt_unit', String(u)); } catch(e){} } };
 function msg(kind, text){ $('msg').innerHTML = text ? '<div class="msg '+kind+'">'+text+'</div>' : ''; }
+function opText(o){
+  return o.op === 'delete' ? 'REMOVE' : 'SETTLE AS ' + String(o.result).toUpperCase();
+}
 function drawBatch(){
-  $('batchCard').style.display = batch.length ? '' : 'none';
-  $('batch').innerHTML = batch.map(function(b, i){
+  $('batchCard').style.display = (batch.length || ops.length) ? '' : 'none';
+  $('batch').innerHTML = ops.map(function(o, i){
+    return '<div class="pend"><b style="color:var(--warn)">' + opText(o) + '</b><span>' + esc(String(o.bet || o.id).slice(0, 46))
+      + '</span><button class="p-x" data-o="' + i + '">&times;</button></div>';
+  }).join('') + batch.map(function(b, i){
     return '<div class="pend"><b>'+b.sport+'</b><span>'+b.bet.replace(/</g,'&lt;').slice(0, 42)
       // imported rows are already in units; typed ones are in dollars. Showing "$undefined" for
       // the first kind was just this line reaching for the wrong field.
@@ -213,34 +247,52 @@ function drawBatch(){
       // and there is nothing else on the row to show it
       + (b.legs && b.legs.length ? ' <span style="color:var(--accent)">' + b.legs.length + ' leg'
           + (b.legs.length === 1 ? '' : 's') + '</span>' : '')
+      + (b._replaces ? ' <span style="color:var(--warn)">replaces</span>' : '')
       + '</span><button class="p-x" data-i="'+i+'">&times;</button></div>';
   }).join('');
   Array.prototype.forEach.call($('batch').querySelectorAll('.p-x'), function(x){
-    x.onclick = function(){ batch.splice(+x.dataset.i, 1); saveDraft(); drawBatch(); };
+    x.onclick = function(){
+      if (x.dataset.o != null) ops.splice(+x.dataset.o, 1); else batch.splice(+x.dataset.i, 1);
+      saveDraft(); drawBatch(); ldDraw();
+    };
   });
 }
-function saveDraft(){ try { localStorage.setItem('jtt_batch', JSON.stringify(batch)); } catch(e){} }
+function saveDraft(){ try { localStorage.setItem('jtt_batch', JSON.stringify(batch)); localStorage.setItem('jtt_ops', JSON.stringify(ops)); } catch(e){} }
 $('add').onclick = function(){
   var st = num('stake'), od = num('odds'), bet = $('bet').value.trim();
   if (!bet) return msg('err', 'Type the bet first.');
   if (st == null) return msg('err', 'Stake is missing.');
   if (od == null && sel.result !== 'void' && num('ret') == null) return msg('err', 'Odds are missing (or fill in Returned).');
-  var row = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+  var row = { id: editing ? editing.id : Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
               date: $('date').value || todayHere(),
               sport: sel.sport, type: sel.type, bet: bet, stake: st, odds: od,
               // Frozen at entry: the dashboard reads these and never divides by a file-wide unit
               // size again. That division is what let one change to the unit field rescale every
               // bet ever logged - a 0.5u bet reading as 1u, and the whole profit curve doubling.
-              units: (num('unit') || unitSize) > 0 ? +(st / (num('unit') || unitSize)).toFixed(4) : null,
+              // a bet being corrected keeps ITS OWN dollars-per-unit, not whatever this device's unit field says
+              units: (editing ? editing.unit : (num('unit') || unitSize)) > 0 ? +(st / (editing ? editing.unit : (num('unit') || unitSize))).toFixed(4) : null,
               result: sel.result, returned: payout() };
   // Legs are what make a pending bet track live and settle itself. A row without them is exactly
   // what it always was, so nothing already in the file changes shape.
   if (lgLegs.length) row.legs = lgLegs.slice();
+  if (editing){
+    // a correction keeps everything about the bet that this form does not show
+    var keep = editing.row;
+    if (!row.legs && keep.legs) row.legs = keep.legs;
+    Object.keys(keep).forEach(function(k){ if (!(k in row) && k !== 'returnedUnits' && k !== 'returned') row[k] = keep[k]; });
+    var uu = editing.unit;
+    if (row.returned != null && uu > 0) row.returnedUnits = +(row.returned / uu).toFixed(4);
+    row._replaces = true;
+    batch = batch.filter(function(b){ return b.id !== row.id; });
+    ops = ops.filter(function(o){ return o.id !== row.id; });
+  }
   batch.push(row);
-  saveDraft(); drawBatch(); msg('ok', 'Added. It is not saved to GitHub until you press Save.');
-  $('bet').value = ''; $('ret').value = ''; lgLegs = []; lgBetTextPrev = ''; lgDrawLegs(); calc();
+  saveDraft(); drawBatch();
+  msg('ok', (editing ? 'Change queued. ' : 'Added. ') + 'It is not saved to GitHub until you press Save.');
+  editing = null; $('add').textContent = 'Add to the batch';
+  $('bet').value = ''; $('ret').value = ''; lgLegs = []; lgBetTextPrev = ''; lgDrawLegs(); calc(); ldDraw();
 };
-$('clear').onclick = function(){ batch = []; saveDraft(); drawBatch(); };
+$('clear').onclick = function(){ batch = []; ops = []; saveDraft(); drawBatch(); ldDraw(); };
 $('savetok').onclick = function(){ try { localStorage.setItem('jtt_tok', $('tok').value.trim()); msg('ok', 'Token remembered on this device.'); } catch(e){ msg('err', 'Could not store the token.'); } };
 $('forgettok').onclick = function(){ try { localStorage.removeItem('jtt_tok'); $('tok').value = ''; msg('ok', 'Token forgotten.'); } catch(e){} };
 
@@ -541,6 +593,9 @@ function lgWarn(){
 }
 function lgDrawLegs(){
   $('lgList').innerHTML = !lgLegs.length ? '' : lgLegs.map(function(l, i){
+    if (l.kind === 'team') return '<div class="pend"><b>' + esc(lgGameText(l)) + '</b>'
+      + '<span>' + esc(l.game) + '</span><span class="mono">' + esc(String(l.sport).toUpperCase()) + ' ' + esc(String(l.date || '').slice(5)) + '</span>'
+      + '<button class="p-x" data-i="' + i + '">&times;</button></div>';
     return '<div class="pend"><b>' + esc(l.player) + '</b>'
       + '<span>' + (l.side === 'under' ? 'Under ' : 'Over ') + l.line + ' ' + esc(l.label)
       + (l.side !== 'under' && +l.line === Math.floor(+l.line) ? ' <i style="color:var(--warn);font-style:normal">push on ' + l.line + '</i>' : '') + '</span>'
@@ -555,6 +610,14 @@ function lgDrawLegs(){
 // the bet's own text, composed from the legs, so the published line reads the way the card does
 // how a leg reads: "25+" for over 24.5, "o25" for a true over 25, "u24.5", and "25 or fewer" never
 // needs its own word because under 25.5 says it
+function lgSigned(n){ return (n > 0 ? '+' : n < 0 ? '\u2212' : '') + Math.abs(n); }
+// a game leg in words: "CLE to win", "CLE −4.5", "ATL @ CLE over 41.5", "CLE over 20.5 team total"
+function lgGameText(l){
+  if (l.market === 'h2h') return l.team + ' to win';
+  if (l.market === 'line') return l.team + ' ' + lgSigned(+l.line);
+  var ou = (l.side === 'under' ? 'under ' : 'over ') + l.line;
+  return l.market === 'total' ? l.game + ' ' + ou : l.team + ' ' + ou + ' team total';
+}
 function lgLineText(l){
   var n = +l.line, whole = n === Math.floor(n);
   if (l.side === 'under') return 'u' + n;
@@ -562,7 +625,7 @@ function lgLineText(l){
 }
 function lgBetText(){
   return lgLegs.map(function(l){
-    return l.player + ' ' + lgLineText(l) + ' ' + l.label;
+    return l.kind === 'team' ? lgGameText(l) : l.player + ' ' + lgLineText(l) + ' ' + l.label;
   }).join(' / ');
 }
 $('lgSport').innerHTML = Object.keys(LG_DIRS).map(function(k){
@@ -570,9 +633,40 @@ $('lgSport').innerHTML = Object.keys(LG_DIRS).map(function(k){
 }).join('');
 $('lgSport').onchange = function(){
   lgSport = $('lgSport').value;
-  lgLoad(lgSport).then(function(){ lgDrawGames(); lgWarn(); });
+  lgLoad(lgSport).then(function(){ lgDrawGames(); lgWarn(); lgGameDraw(); });
 };
-$('lgGame').onchange = lgDrawPlayers;
+/* A LEG ON THE GAME (12 Dec 2026): head to head, line, total, team total. These settle from the
+   final score in results.json, so a match tip no longer has to be typed as free text and settled
+   by hand. The game is pinned exactly as a player leg's is. A whole number here is left alone:
+   a total of 44 really does push on 44. */
+function lgGameDraw(){
+  var g = lgGame(), mk = $('lgGmkt').value, game = sel.lgKind === 'game';
+  $('lgPlayerBox').style.display = game ? 'none' : '';
+  $('lgGameBox').style.display = game ? '' : 'none';
+  // redrawn on every keystroke in the line box, so the team already picked has to survive it
+  var had = $('lgTeam').value;
+  $('lgTeam').innerHTML = g ? [g.home, g.away].map(function(t){ return '<option value="' + esc(t) + '"' + (t === had ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('')
+    : '<option value="">pick a game first</option>';
+  $('lgTeamWrap').style.display = mk === 'total' ? 'none' : '';
+  $('lgGlineWrap').style.display = mk === 'h2h' ? 'none' : '';
+  $('lgGlineLab').textContent = mk === 'line' ? 'Line (with its sign)' : 'Line';
+  $('lgGline').placeholder = mk === 'line' ? '-4.5' : mk === 'total' ? '41.5' : '20.5';
+  $('lgSideChips').style.display = (game && (mk === 'h2h' || mk === 'line')) ? 'none' : '';
+  if (game) $('lgWholeBox').style.display = 'none'; else lgWholeDraw();
+  var n = parseFloat($('lgGline').value);
+  $('lgGnote').textContent = !game || mk === 'h2h' || !isFinite(n) ? ''
+    : mk === 'line' ? (n === 0 ? 'A line of 0 is a head to head with a push on a level score.' : (n < 0 ? 'Giving ' : 'Getting ') + Math.abs(n) + '.'
+        + (n === Math.floor(n) ? ' Landing exactly on it is a push.' : ''))
+    : (n === Math.floor(n) ? 'Landing exactly on ' + n + ' is a push.' : '');
+}
+function lgKindDraw(){
+  chips('lgKindChips', [['player','A player'],['game','The game']], 'lgKind');
+  Array.prototype.forEach.call($('lgKindChips').children, function(b){
+    var was = b.onclick; b.onclick = function(){ was(); lgKindDraw(); lgGameDraw(); }; });
+}
+lgKindDraw();
+$('lgGmkt').onchange = lgGameDraw; $('lgGline').oninput = lgGameDraw;
+$('lgGame').onchange = function(){ lgDrawPlayers(); lgGameDraw(); };
 /* A WHOLE-NUMBER LINE IS TWO DIFFERENT BETS (12 Dec 2026).
    "60+ receiving yards" wins on exactly 60. "Over 60" pushes on 60. A leg is graded as over its
    line, so a 60+ typed as line 60 was a push on 60: a single refunded, a multi held for settling
@@ -609,7 +703,43 @@ function lgSideChipsDraw(){
 }
 lgSideChipsDraw();
 $('lgLine').oninput = lgWholeDraw;
+function lgAfterAdd(leg){
+  lgLegs.push(leg); lgDrawLegs();
+  if (LG_NAMES[lgSport]){ sel.sport = LG_NAMES[lgSport]; chips('sportChips', SPORTS, 'sport'); }
+  if (lgLegs.length > 1){
+    var ids = lgLegs.map(function(x){ return x.matchId || x.date || ''; });
+    sel.type = ids.every(function(x){ return x && x === ids[0]; }) ? 'SGM' : 'Multi';
+  } else if (leg.kind === 'team'){
+    sel.type = leg.market === 'h2h' ? 'Head to head' : leg.market === 'line' ? 'Line' : 'Total';
+  }
+  chips('typeChips', TYPES, 'type');
+  if (leg.date) $('date').value = leg.date;
+  msg('ok', 'Leg added. It goes on the bet when you add it to the batch.');
+  if (!$('bet').value.trim() || $('bet').value.trim() === lgBetTextPrev){
+    $('bet').value = lgBetText(); lgBetTextPrev = lgBetText();
+  }
+}
+function lgAddGame(){
+  var g = lgGame(), mk = $('lgGmkt').value, team = $('lgTeam').value, line = parseFloat($('lgGline').value);
+  if (!g) return msg('err', 'Pick the game first.');
+  if (mk !== 'total' && team !== g.home && team !== g.away) return msg('err', 'Pick the team.');
+  if (mk !== 'h2h' && !isFinite(line)) return msg('err', 'The line is missing.');
+  if (mk === 'line' && !/^[+\-\u2212]/.test($('lgGline').value.trim()) && line !== 0)
+    return msg('err', 'Put the sign on the line: -4.5 if they are giving it, +4.5 if they are getting it.');
+  if (mk === 'line' && /^\u2212/.test($('lgGline').value.trim())) line = -Math.abs(parseFloat($('lgGline').value.trim().slice(1)));
+  var leg = { kind:'team', sport:lgSport, market:mk, home:g.home, away:g.away, date:lgGameDate(g), game:g.away + ' @ ' + g.home };
+  var id = lgMatchId(lgSport, g); if (id) leg.matchId = id;
+  if (mk !== 'total') leg.team = team;
+  if (mk !== 'h2h') leg.line = line;
+  if (mk === 'total' || mk === 'teamTotal') leg.side = sel.lgSide || 'over';
+  // the words the site shows beside the team or the game
+  leg.label = mk === 'h2h' ? 'to win' : mk === 'line' ? lgSigned(line) + ' line'
+    : (leg.side === 'under' ? 'Under ' : 'Over ') + line + (mk === 'total' ? ' total' : ' team total');
+  $('lgGline').value = ''; lgGameDraw();
+  lgAfterAdd(leg);
+}
 $('lgAdd').onclick = function(){
+  if (sel.lgKind === 'game') return lgAddGame();
   var g = lgGame(), p = $('lgPlayer').value, mk = $('lgMkt').value, line = lgStoredLine(lgLineNum(), sel.lgSide || 'over');
   if (!p) return msg('err', 'Pick the player from the list — a typed name will not match the game logs.');
   if (!mk) return msg('err', 'Pick the market.');
@@ -650,7 +780,7 @@ $('lgAdd').onclick = function(){
     $('bet').value = lgBetText(); lgBetTextPrev = lgBetText();
   }
 };
-lgLoad(lgSport).then(function(){ lgDrawGames(); lgWarn(); });
+lgLoad(lgSport).then(function(){ lgDrawGames(); lgWarn(); lgGameDraw(); });
 
 function rowKeyId(str){
   var h = 0;
@@ -693,9 +823,109 @@ function b64(str){
 }
 function unb64(s){ return new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\n/g, '')), function(c){ return c.charCodeAt(0); })); }
 
+/* ---- ON FILE ------------------------------------------------------------------------------------
+   Read the ledger, show what is pending and what was settled lately, and queue a change to any of
+   it. A change is stored as an INSTRUCTION (settle this id as a win; remove this id), not as a
+   copy of the row, and is applied to the file as it stands at the moment of saving - so a bet the
+   grader settled in the meantime is not overwritten with a stale copy of itself. */
+var ledger = null;
+function ldRead(){
+  var tok = $('tok').value.trim();
+  if (tok) return api('/contents/' + FILE + '?ref=' + BRANCH).then(function(res){
+    if (!res.ok || !res.body || !res.body.content) throw new Error('Could not read the ledger: ' + res.status);
+    return JSON.parse(unb64(res.body.content));
+  });
+  return lgFetch('https://raw.githubusercontent.com/' + REPO + '/' + BRANCH + '/' + FILE + '?cb=' + Date.now()).then(function(j){
+    if (!j) throw new Error('Could not read the ledger. Add the token and try again.');
+    return j;
+  });
+}
+function ldDraw(){
+  if (!ledger){ $('ldList').innerHTML = ''; return; }
+  var opOf = {}; ops.forEach(function(o){ opOf[o.id] = o; });
+  var pend = ledger.filter(function(b){ return b.result === 'pending'; });
+  var done = ledger.filter(function(b){ return b.result !== 'pending'; }).slice(-15).reverse();
+  var row = function(b){
+    var o = opOf[b.id], hasLegs = b.legs && b.legs.length;
+    var u = b.units != null ? b.units + 'u' : (b.stake != null ? '$' + b.stake : '');
+    return '<div class="pend" style="flex-wrap:wrap' + (o && o.op === 'delete' ? ';opacity:.45' : '') + '">'
+      + '<b>' + esc(String(b.date || '').slice(5)) + ' ' + esc(b.sport || '') + '</b><span style="flex:1;min-width:150px">' + esc(String(b.bet || '').slice(0, 80)) + '</span>'
+      + '<span class="mono">' + esc(u) + (b.odds ? ' @ ' + b.odds : '') + ' \u00b7 ' + esc(o && o.op === 'settle' ? o.result + ' (queued)' : b.result) + '</span>'
+      + '<span style="display:flex;gap:6px;flex-wrap:wrap;width:100%">'
+      + (b.result === 'pending' ? ['win', 'loss', 'void'].map(function(r){
+          return '<button class="ghost" data-id="' + esc(b.id) + '" data-set="' + r + '">' + (r === 'void' ? 'Void' : r === 'win' ? 'Win' : 'Loss') + '</button>'; }).join('') : '')
+      + '<button class="ghost" data-id="' + esc(b.id) + '" data-edit="1">Change</button>'
+      + '<button class="ghost" data-id="' + esc(b.id) + '" data-del="1">Remove</button></span>'
+      + (b.result === 'pending' && hasLegs ? '<span class="note" style="width:100%">Has legs, so it settles itself once the game is in the logs. Settle it by hand only if it is stuck.</span>' : '')
+      + '</div>';
+  };
+  $('ldList').innerHTML = '<div class="note" style="margin-top:9px"><b>' + pend.length + ' pending</b> of ' + ledger.length + ' on file</div>'
+    + (pend.length ? pend.map(row).join('') : '<div class="note">Nothing is pending.</div>')
+    + '<div class="note" style="margin-top:12px"><b>Last ' + done.length + ' settled</b></div>' + done.map(row).join('');
+  Array.prototype.forEach.call($('ldList').querySelectorAll('button[data-id]'), function(x){
+    x.onclick = function(){
+      var id = x.dataset.id, b = ledger.filter(function(r){ return String(r.id) === id; })[0];
+      if (!b) return;
+      if (x.dataset.edit) return ldEdit(b);
+      ops = ops.filter(function(o){ return o.id !== b.id; });
+      ops.push(x.dataset.del ? { op:'delete', id:b.id, bet:b.bet } : { op:'settle', id:b.id, bet:b.bet, result:x.dataset.set });
+      saveDraft(); drawBatch(); ldDraw();
+      msg('ok', 'Queued. Nothing changes on the site until you press Save.');
+    };
+  });
+}
+// load a bet into the form above; "Add to the batch" then replaces it rather than adding a second
+function ldEdit(b){
+  var u = num('unit') || unitSize;
+  // dollars per unit for THIS bet, from its own two figures where it has both
+  var own = (+b.stake > 0 && +b.units > 0) ? +b.stake / +b.units : u;
+  editing = { id:b.id, row:b, unit:own };
+  u = own;
+  $('date').value = String(b.date || '').slice(0, 10);
+  $('stake').value = b.stake != null ? b.stake : (b.units != null ? +(b.units * u).toFixed(2) : '');
+  $('odds').value = b.odds != null ? b.odds : '';
+  $('ret').value = '';
+  $('bet').value = b.bet || '';
+  if (SPORTS.indexOf(b.sport) < 0) SPORTS.push(b.sport);
+  if (TYPES.indexOf(b.type) < 0) TYPES.push(b.type);
+  sel.sport = b.sport; sel.type = b.type; sel.result = b.result;
+  chips('sportChips', SPORTS, 'sport'); chips('typeChips', TYPES, 'type'); chips('resChips', RESULTS, 'result', true);
+  lgLegs = []; lgBetTextPrev = ''; lgDrawLegs(); calc();
+  $('add').textContent = 'Queue this change';
+  msg('ok', 'Loaded into the form. Change what is wrong, then press "Queue this change". Its legs are kept unless you add new ones.');
+  try { window.scrollTo(0, 0); } catch(e){}
+}
+$('ldLoad').onclick = function(){
+  $('ldLoad').disabled = true;
+  ldRead().then(function(doc){
+    ledger = Array.isArray(doc) ? doc : ((doc && doc.bets) || []);
+    ldDraw();
+  }).catch(function(e){ msg('err', e.message); }).then(function(){ $('ldLoad').disabled = false; });
+};
+// one queued instruction, applied to the row as the file has it now
+function applyOp(o, byId){
+  var b = byId[o.id];
+  if (!b) return 'gone';
+  if (o.op === 'delete'){ delete byId[o.id]; return 'removed'; }
+  var st = parseFloat(b.stake), u = parseFloat(b.units), od = parseFloat(b.odds);
+  b.result = o.result;
+  if (o.result === 'win'){
+    if (isFinite(st) && isFinite(od)) b.returned = +(st * od).toFixed(2);
+    if (isFinite(u) && isFinite(od)) b.returnedUnits = +(u * od).toFixed(4);
+  } else if (o.result === 'void'){
+    if (isFinite(st)) b.returned = st;
+    if (isFinite(u)) b.returnedUnits = u;
+  } else {
+    if (isFinite(st)) b.returned = 0;
+    if (isFinite(u)) b.returnedUnits = 0;
+  }
+  b.settledBy = 'hand';                                // the record says which outcomes a person entered
+  return 'settled';
+}
+
 $('save').onclick = function(){
   if (!$('tok').value.trim()) return msg('err', 'Add your GitHub token first.');
-  if (!batch.length) return;
+  if (!batch.length && !ops.length) return;
   $('save').disabled = true; msg('', '');
   api('/contents/' + FILE + '?ref=' + BRANCH).then(function(res){
     var existing = [], sha = null, fileUnit = null;
@@ -743,19 +973,25 @@ $('save').onclick = function(){
       });
     }
     var byId = {}; existing.forEach(function(b){ byId[b.id] = b; });
-    batch.forEach(function(b){ byId[b.id] = b; });
+    batch.forEach(function(b){ var c = Object.assign({}, b); delete c._replaces; byId[b.id] = c; });
+    var did = { settled:0, removed:0, gone:0 };
+    ops.forEach(function(o){ did[applyOp(o, byId)]++; });
     var all = Object.keys(byId).map(function(k){ return byId[k]; })
       .sort(function(a, b){ return String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)); });
     return api('/contents/' + FILE, { method:'PUT', body: JSON.stringify({
-      message: 'results: +' + batch.length + ' bet' + (batch.length === 1 ? '' : 's'),
+      message: 'results: +' + batch.length + ' bet' + (batch.length === 1 ? '' : 's')
+        + (did.settled ? ', ' + did.settled + ' settled by hand' : '') + (did.removed ? ', ' + did.removed + ' removed' : ''),
       content: b64(JSON.stringify({ unitSize: (fileUnit || num('unit') || unitSize),
                                     updated: new Date().toISOString().slice(0, 19) + 'Z',
                                     bets: all }, null, 1)),
       branch: BRANCH, sha: sha || undefined }) })
       .then(function(put){
         if (!put.ok) throw new Error('Save failed: ' + put.status + ' ' + ((put.body && put.body.message) || ''));
-        var said = 'Saved ' + batch.length + ' bet' + (batch.length === 1 ? '' : 's') + '. ' + all.length + ' on file.';
-        batch = []; saveDraft(); drawBatch();
+        var said = 'Saved ' + batch.length + ' bet' + (batch.length === 1 ? '' : 's')
+          + (did.settled ? ', settled ' + did.settled : '') + (did.removed ? ', removed ' + did.removed : '')
+          + (did.gone ? ' (' + did.gone + ' queued change' + (did.gone === 1 ? '' : 's') + ' skipped: that bet is no longer on file)' : '')
+          + '. ' + all.length + ' on file.';
+        batch = []; ops = []; saveDraft(); drawBatch(); ledger = all; ldDraw();
         /* A commit to the data branch does not publish itself, so ask for a deploy. That needs
            the token to have Actions: read and write. Without it the save still stands and the
            site picks it up at its next refresh - say which happened, never just "Saved". */
@@ -809,6 +1045,7 @@ $('parse').onclick = function(){
 $('date').value = todayHere();
 try { $('tok').value = localStorage.getItem('jtt_tok') || ''; } catch(e){}
 try { batch = JSON.parse(localStorage.getItem('jtt_batch') || '[]') || []; } catch(e){ batch = []; }
+try { ops = JSON.parse(localStorage.getItem('jtt_ops') || '[]') || []; } catch(e){ ops = []; }
 try { var us = parseFloat(localStorage.getItem('jtt_unit')); if (us > 0){ unitSize = us; } } catch(e){}
 $('unit').value = unitSize;
 chips('sportChips', SPORTS, 'sport'); chips('typeChips', TYPES, 'type'); chips('resChips', RESULTS, 'result', true);
@@ -827,7 +1064,8 @@ window.JTT_ADMIN = { legs: function(){ return lgLegs; }, batch: function(){ retu
      all before - the page is a single IIFE - which is how an unguarded r.json() sat here
      unnoticed. Adds no reach a script on this page did not already have: api() reads the same
      token field the rest of the file does. */
-  api: api, setBatch: function(b){ batch = b; } };
+  api: api, setBatch: function(b){ batch = b; },
+  ops: function(){ return ops; }, applyOp: applyOp, setLedger: function(l){ ledger = l; ldDraw(); }, gameText: lgGameText };
 })();
 </script>
 </body></html>

@@ -181,11 +181,122 @@ def leg_row(leg, by_name, fields):
     return ('notyet', None)
 
 
-def settle_leg(leg, data):
+# ---- GAME LEGS (12 Dec 2026) --------------------------------------------------------------------
+# A leg on the game rather than a player: head to head, line, total, team total. It settles from
+# the scoreline in <sport>/data/results.json, the same file the page's "last 5" reads. Until now
+# such a tip could only be typed as free text and settled by hand - the one kind of bet in the
+# record whose outcome a person chose.
+#
+#   {'kind': 'team', 'sport': 'nfl', 'market': 'line', 'team': 'CLE', 'line': -4.5,
+#    'home': 'CLE', 'away': 'ATL', 'date': '2026-12-13', 'matchId': '2026_15_ATL_CLE'}
+#
+#   h2h        team wins. A level score is a push (a two-way price has no draw to lose to).
+#   line       team's score plus its line beats the other side's. Level after the line: push.
+#   total      both scores added, over or under the line. Exactly on it: push.
+#   teamTotal  that team's own score, over or under the line. Exactly on it: push.
+#
+# WHICH GAME is pinned the way a player leg's is: by the game's own id where the results carry one
+# (NBA, NHL, NBL, MLB gameId; NFL's {season}_{week}_{away}_{home}), otherwise by the date and both
+# teams. A final score is the whole game, overtime and shootout included, which is how books
+# settle these in every sport carried here.
+TEAM_MARKETS = ('h2h', 'line', 'total', 'teamTotal')
+
+
+def results_for(root, sport):
+    doc = load(os.path.join(root, SPORT_DIR.get(sport, sport), 'data', 'results.json'))
+    if isinstance(doc, list):
+        return doc
+    if isinstance(doc, dict):
+        for k in ('results', 'rows', 'games'):
+            if isinstance(doc.get(k), list):
+                return doc[k]
+    return []
+
+
+def result_id(sport, r):
+    if r.get('gameId') is not None:
+        return str(r.get('gameId'))
+    if sport == 'nfl' and r.get('season') is not None and r.get('week') is not None:
+        return '%s_%02d_%s_%s' % (r.get('season'), int(r.get('week')), r.get('away'), r.get('home'))
+    return None
+
+
+def team_row(leg, sport, rows):
+    """Which result row this leg is about. Mirrors betTeamRow() in index.html."""
+    if not rows:
+        return ('nodata', None)
+    home, away = leg.get('home'), leg.get('away')
+    want_id = None if leg.get('matchId') is None else str(leg.get('matchId'))
+    want_date = str(leg.get('date'))[:10] if leg.get('date') else None
+    if not home or not away or (want_id is None and not want_date):
+        return ('unpinned', None)
+    def score(r):
+        hs = num(r.get('hs') if r.get('hs') is not None else r.get('homeScore'))
+        as_ = num(r.get('as') if r.get('as') is not None else r.get('awayScore'))
+        return ('notyet', None) if hs is None or as_ is None else ('played', (hs, as_))
+
+    by_date = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        if want_id is not None and result_id(sport, r) == want_id:
+            return score(r)
+        if want_date and str(r.get('date') or '')[:10] == want_date \
+                and r.get('home') == home and r.get('away') == away:
+            by_date.append(r)
+    # No row carries that id (or the leg has none): the date and both teams, but only when that
+    # names ONE game - a double-header is two, and picking one would be a guess.
+    if len(by_date) == 1:
+        return score(by_date[0])
+    return ('notyet', None)
+
+
+def settle_team_leg(leg, sport, rows):
+    """One game leg's outcome. Mirrors betSettleTeamLeg() in index.html."""
+    market = leg.get('market')
+    if market not in TEAM_MARKETS:
+        return {'res': 'pending', 'why': 'unverifiable', 'have': None}
+    state, sc = team_row(leg, sport, rows)
+    if state != 'played':
+        return {'res': 'pending', 'why': state}
+    hs, as_ = sc
+    under = str(leg.get('side') or 'over') == 'under'
+    if market == 'total':
+        line = num(leg.get('line'))
+        if line is None:
+            return {'res': 'pending', 'why': 'noline', 'have': hs + as_}
+        v = hs + as_
+        if v == line:
+            return {'res': 'void', 'why': 'push', 'have': v}
+        return {'res': 'win' if (v < line if under else v > line) else 'loss', 'have': v}
+    team = leg.get('team')
+    if team not in (leg.get('home'), leg.get('away')):
+        return {'res': 'pending', 'why': 'unpinned'}
+    f, a = (hs, as_) if team == leg.get('home') else (as_, hs)
+    if market == 'h2h':
+        if f == a:
+            return {'res': 'void', 'why': 'push', 'have': 0}
+        return {'res': 'win' if f > a else 'loss', 'have': f - a}
+    line = num(leg.get('line'))
+    if line is None:
+        return {'res': 'pending', 'why': 'noline', 'have': f}
+    if market == 'line':
+        d = f + line - a
+        if d == 0:
+            return {'res': 'void', 'why': 'push', 'have': f - a}
+        return {'res': 'win' if d > 0 else 'loss', 'have': f - a}
+    if f == line:
+        return {'res': 'void', 'why': 'push', 'have': f}
+    return {'res': 'win' if (f < line if under else f > line) else 'loss', 'have': f}
+
+
+def settle_leg(leg, data, results=None):
     """One leg's outcome. Mirrors betSettleLeg() in index.html."""
     sport = str(leg.get('sport') or '').lower()
     if sport not in SPORT_DIR:
         return {'res': 'pending', 'why': 'nodata'}
+    if leg.get('kind') == 'team':
+        return settle_team_leg(leg, sport, results(sport) if results else [])
     by_name, fields = data(sport)
     state, row = leg_row(leg, by_name, fields)
     if state != 'played':
@@ -212,12 +323,12 @@ def settle_leg(leg, data):
     return {'res': 'win' if won else 'loss', 'have': v}
 
 
-def settle(bet, data):
+def settle(bet, data, results=None):
     """A whole bet. Mirrors betSettle() in index.html; returns None for a bet with no legs."""
     legs = bet.get('legs') or []
     if not legs:
         return None
-    out = [settle_leg(l, data) for l in legs]
+    out = [settle_leg(l, data, results) for l in legs]
     pending = [x for x in out if x['res'] == 'pending']
     lost = [x for x in out if x['res'] == 'loss']
     voided = [x for x in out if x['res'] == 'void']
@@ -262,6 +373,13 @@ def grade(root, path, dry_run=False, quiet=False):
             cache[sport] = index_logs(gamelogs_for(root, sport))
         return cache[sport]
 
+    rcache = {}
+
+    def results(sport):
+        if sport not in rcache:
+            rcache[sport] = results_for(root, sport)
+        return rcache[sport]
+
     changed, held, notes = 0, 0, []
     for b in bets:
         if not isinstance(b, dict) or b.get('result') != 'pending':
@@ -271,7 +389,7 @@ def grade(root, path, dry_run=False, quiet=False):
             notes.append('%s  held: typed as free text, so it has to be settled by hand'
                          % (str(b.get('bet'))[:48]))
             continue
-        s = settle(b, data)
+        s = settle(b, data, results)
         if s is None or s['result'] in ('pending', 'review'):
             held += 1
             if s and s['result'] == 'review':
@@ -369,6 +487,50 @@ def selftest():
     chk('a sport we do not carry is held',
         settle(bet([leg(sport='ncaaf')]), data)['legs'][0]['why'] == 'nodata')
 
+    # game legs, from the scoreline
+    res_rows = [{'season': 2026, 'week': 15, 'home': 'CLE', 'away': 'ATL', 'hs': 24, 'as': 20, 'date': '2026-12-13'},
+                {'season': 2026, 'week': 15, 'home': 'GB', 'away': 'BUF', 'hs': 17, 'as': 17, 'date': '2026-12-13'},
+                {'season': 2026, 'week': 16, 'home': 'NE', 'away': 'MIN', 'date': '2026-12-20'}]
+    results = lambda sport: res_rows
+    tl = lambda **kw: dict({'kind': 'team', 'sport': 'nfl', 'home': 'CLE', 'away': 'ATL',
+                            'matchId': '2026_15_ATL_CLE', 'date': '2026-12-13'}, **kw)
+    one = lambda l, **kw: settle(bet([l], **kw), data, results)
+    chk('head to head: the winner wins, the loser loses',
+        one(tl(market='h2h', team='CLE'))['result'] == 'win' and one(tl(market='h2h', team='ATL'))['result'] == 'loss')
+    chk('line -3.5 covers a four-point win, -4.5 does not',
+        one(tl(market='line', team='CLE', line=-3.5))['result'] == 'win'
+        and one(tl(market='line', team='CLE', line=-4.5))['result'] == 'loss')
+    chk('the other side of that line is the mirror',
+        one(tl(market='line', team='ATL', line=4.5))['result'] == 'win'
+        and one(tl(market='line', team='ATL', line=3.5))['result'] == 'loss')
+    chk('a line that lands exactly is a push, refunded',
+        one(tl(market='line', team='CLE', line=-4))['result'] == 'void' and one(tl(market='line', team='ATL', line=4))['ret'] == 10)
+    chk('total 43.5: 44 points is over, not under',
+        one(tl(market='total', line=43.5))['result'] == 'win' and one(tl(market='total', line=43.5, side='under'))['result'] == 'loss')
+    chk('total exactly 44 is a push either side',
+        one(tl(market='total', line=44))['result'] == 'void' and one(tl(market='total', line=44, side='under'))['result'] == 'void')
+    chk('team total is that team\'s own score',
+        one(tl(market='teamTotal', team='ATL', line=20.5))['result'] == 'loss'
+        and one(tl(market='teamTotal', team='ATL', line=20.5, side='under'))['result'] == 'win'
+        and one(tl(market='teamTotal', team='CLE', line=20.5))['result'] == 'win')
+    chk('a level game pushes a head to head',
+        one(tl(market='h2h', team='GB', home='GB', away='BUF', matchId='2026_15_BUF_GB'))['result'] == 'void')
+    chk('a game with no score yet is held',
+        one(tl(market='total', line=40.5, home='NE', away='MIN', matchId='2026_16_MIN_NE', date='2026-12-20'))['legs'][0]['why'] == 'notyet')
+    chk('a game found by date and teams when the leg has no id',
+        one(tl(market='h2h', team='CLE', matchId=None))['result'] == 'win')
+    chk('a game leg that names no game is held and named',
+        one({'kind': 'team', 'sport': 'nfl', 'market': 'h2h', 'team': 'CLE', 'home': 'CLE', 'away': 'ATL'})['legs'][0]['why'] == 'unpinned')
+    chk('a team that is not in the game is held, never guessed',
+        one(tl(market='h2h', team='DAL'))['legs'][0]['why'] == 'unpinned')
+    chk('a game market this grader does not know is held',
+        one(tl(market='firstHalfTotal', line=20.5))['legs'][0]['why'] == 'unverifiable')
+    chk('a player leg and a game leg settle together in one multi',
+        settle(bet([leg(line=40), tl(market='total', line=43.5)], odds=3.5), data, results)['result'] == 'win'
+        and settle(bet([leg(line=40), tl(market='total', line=44.5)], odds=3.5), data, results)['result'] == 'loss')
+    chk('a pushed game leg holds a multi for a human',
+        settle(bet([leg(line=40), tl(market='total', line=44)], odds=3.5), data, results)['result'] == 'review')
+
     print('\nselftest: ' + ('FAILED - ' + ', '.join(fails) if fails else 'ALL PASS ok'))
     return 1 if fails else 0
 
@@ -389,11 +551,18 @@ def emit(root, path):
             cache[sport] = index_logs(gamelogs_for(root, sport))
         return cache[sport]
 
+    rcache = {}
+
+    def results(sport):
+        if sport not in rcache:
+            rcache[sport] = results_for(root, sport)
+        return rcache[sport]
+
     out = {}
     for b in bets:
         if not isinstance(b, dict) or b.get('result') != 'pending':
             continue
-        s = settle(b, data)
+        s = settle(b, data, results)
         out[b.get('id')] = None if s is None else {
             'result': s['result'], 'ret': s.get('ret'),
             'legs': [{'res': x['res'], 'why': x.get('why'), 'have': x.get('have')}

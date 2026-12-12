@@ -31,6 +31,7 @@ const MKT_FIELD = { nfl: { sacks: 'defSacks', anytimeTd: 'totalTds' } };
   const dom = new JSDOM(html, { url: 'http://localhost/tools/log.html', runScripts: 'dangerously', pretendToBeVisual: true,
     resources: new (class extends ResourceLoader { fetch(url) { return Promise.resolve(read(url) || Buffer.from('')); } })(),
     beforeParse(w) {
+      w.scrollTo = () => {};
       w.fetch = url => { const b = read(url); return Promise.resolve({ ok: !!b, status: b ? 200 : 404, text: () => Promise.resolve(b ? b.toString('utf8') : '') }); };
     } });
   const w = dom.window, d = w.document, A = () => w.JTT_ADMIN;
@@ -84,6 +85,68 @@ const MKT_FIELD = { nfl: { sacks: 'defSacks', anytimeTd: 'totalTds' } };
   const idShape = /^\d{4}_\d{2}_[A-Z]{2,3}_[A-Z]{2,3}$/;
   ok('an NFL leg\'s game id has the shape the game logs use', idShape.test(String(A().legs()[0].matchId)) && logs.slice(-200).every(r => idShape.test(String(r.MatchId))), A().legs()[0].matchId + ' v ' + logs[logs.length - 1].MatchId);
   ok('the leg carries the game, date and opponent', !!A().legs()[0].game && /^\d{4}-\d{2}-\d{2}$/.test(A().legs()[0].date) && !!A().legs()[0].opp);
+
+  // ---- a leg on the game
+  await A().load('nfl'); await wait(300);
+  d.getElementById('lgGame').value = '0'; d.getElementById('lgGame').onchange(); await wait(100);
+  const g0 = A().games()[0], before = A().legs().length;
+  [...d.querySelectorAll('#lgKindChips .chip')].find(c => /game/i.test(c.textContent)).onclick();
+  ok('choosing "The game" swaps the player fields for game ones', d.getElementById('lgPlayerBox').style.display === 'none' && d.getElementById('lgGameBox').style.display !== 'none');
+  const gm = d.getElementById('lgGmkt'), gl = d.getElementById('lgGline'), tm = d.getElementById('lgTeam');
+  ok('the team list is the two teams in the game', [...tm.options].map(o => o.value).join() === [g0.home, g0.away].join());
+  gm.value = 'h2h'; gm.onchange();
+  ok('a head to head asks for no line and no over/under', d.getElementById('lgGlineWrap').style.display === 'none' && d.getElementById('lgSideChips').style.display === 'none');
+  tm.value = g0.home; d.getElementById('lgAdd').onclick(); await wait(30);
+  let gleg = A().legs()[before];
+  ok('head to head leg: the team, both teams, the date and the game id', !!gleg && gleg.kind === 'team' && gleg.market === 'h2h' && gleg.team === g0.home && gleg.home === g0.home && gleg.away === g0.away
+    && /^\d{4}-\d{2}-\d{2}$/.test(gleg.date) && idShape.test(String(gleg.matchId)) && gleg.line === undefined, JSON.stringify(gleg));
+  gm.value = 'line'; gm.onchange(); tm.value = g0.away; gl.value = '4.5'; gl.oninput();
+  const nBefore = A().legs().length; d.getElementById('lgAdd').onclick(); await wait(30);
+  ok('a line without its sign is refused, because -4.5 and +4.5 are opposite bets', A().legs().length === nBefore && /sign/.test(d.getElementById('msg').textContent));
+  gl.value = '+4.5'; gl.oninput(); d.getElementById('lgAdd').onclick(); await wait(30);
+  gleg = A().legs()[A().legs().length - 1];
+  ok('line leg: the team and its signed line', gleg.market === 'line' && gleg.team === g0.away && gleg.line === 4.5 && A().gameText(gleg) === g0.away + ' +4.5', JSON.stringify(gleg));
+  gm.value = 'total'; gm.onchange(); gl.value = '44'; gl.oninput();
+  ok('a total hides the team, and a whole number is left as it is with the push spelled out', d.getElementById('lgTeamWrap').style.display === 'none' && /push/.test(d.getElementById('lgGnote').textContent) && d.getElementById('lgWholeBox').style.display === 'none');
+  [...d.querySelectorAll('#lgSideChips .chip')].find(c => /Under/.test(c.textContent)).onclick();
+  d.getElementById('lgGline').value = '44'; d.getElementById('lgAdd').onclick(); await wait(30);
+  gleg = A().legs()[A().legs().length - 1];
+  ok('total leg: no team, the line as typed, the side', gleg.market === 'total' && gleg.team === undefined && gleg.line === 44 && gleg.side === 'under' && /under 44$/.test(A().gameText(gleg)), JSON.stringify(gleg));
+  gm.value = 'teamTotal'; gm.onchange(); d.getElementById('lgTeam').value = g0.home; d.getElementById('lgGline').value = '20.5';
+  [...d.querySelectorAll('#lgSideChips .chip')].find(c => /Over/.test(c.textContent)).onclick();
+  d.getElementById('lgGline').value = '20.5'; d.getElementById('lgAdd').onclick(); await wait(30);
+  gleg = A().legs()[A().legs().length - 1];
+  ok('team total leg: the team, the line, the side', gleg.market === 'teamTotal' && gleg.team === g0.home && gleg.line === 20.5 && gleg.side === 'over' && gleg.label === 'Over 20.5 team total', JSON.stringify(gleg));
+  ok('the bet text reads the game legs in words', d.getElementById('bet').value.indexOf(g0.home + ' to win') >= 0 && d.getElementById('bet').value.indexOf(g0.away + ' +4.5') >= 0, d.getElementById('bet').value);
+  [...d.querySelectorAll('#lgKindChips .chip')].find(c => /player/i.test(c.textContent)).onclick();
+
+  // ---- what is on file: settle, change, remove
+  const file = [
+    { id: 'a1', date: '2026-12-01', sport: 'NFL', type: 'Total', bet: 'Miami Dolphins o8.5 total points', stake: 1, units: 1, odds: 1.74, result: 'pending' },
+    { id: 'a2', date: '2026-12-01', sport: 'NFL', type: 'Prop', bet: 'A typo that should go', units: 0.5, odds: 2, result: 'pending' },
+    { id: 'a3', date: '2026-11-30', sport: 'NBA', type: 'Prop', bet: 'Settled already', stake: 1, units: 1, odds: 1.9, result: 'win', returned: 1.9, returnedUnits: 1.9 }];
+  A().setLedger(JSON.parse(JSON.stringify(file))); await wait(30);
+  const ld = d.getElementById('ldList');
+  ok('the list shows what is pending and what was settled', /2 pending/.test(ld.textContent) && /Miami Dolphins/.test(ld.textContent) && /Settled already/.test(ld.textContent));
+  ok('only a pending bet offers Win, Loss and Void', ld.querySelectorAll('button[data-set]').length === 6);
+  ld.querySelector('button[data-id="a1"][data-set="win"]').onclick();
+  d.getElementById('ldList').querySelector('button[data-id="a2"][data-del]').onclick();
+  ok('a settle and a remove are queued, not written', A().ops().length === 2 && /SETTLE AS WIN/.test(d.getElementById('batch').textContent) && /REMOVE/.test(d.getElementById('batch').textContent));
+  const byId = {}; JSON.parse(JSON.stringify(file)).forEach(b => { byId[b.id] = b; });
+  byId.a1.note = 'changed on file since the list was loaded';
+  const did = A().ops().map(o => A().applyOp(o, byId));
+  ok('settling pays stake x odds in dollars and in units, and says a person did it', did.join() === 'settled,removed' && byId.a1.result === 'win' && byId.a1.returned === 1.74 && byId.a1.returnedUnits === 1.74 && byId.a1.settledBy === 'hand');
+  ok('it is applied to the row as the file has it now, not to a stale copy', byId.a1.note === 'changed on file since the list was loaded');
+  ok('removing takes the bet out', !byId.a2 && !!byId.a3);
+  ok('an instruction for a bet no longer on file is skipped, not invented', A().applyOp({ op: 'settle', id: 'zz', result: 'win' }, byId) === 'gone' && !byId.zz);
+  const v = { v1: { id: 'v1', units: 0.75, odds: 2, result: 'pending' }, v2: { id: 'v2', stake: 2, units: 2, odds: 3, result: 'pending' } };
+  A().applyOp({ op: 'settle', id: 'v1', result: 'void' }, v); A().applyOp({ op: 'settle', id: 'v2', result: 'loss' }, v);
+  ok('a void returns the stake, a loss returns nothing', v.v1.returnedUnits === 0.75 && v.v1.returned === undefined && v.v2.returned === 0 && v.v2.returnedUnits === 0);
+  d.getElementById('ldList').querySelector('button[data-id="a3"][data-edit]').onclick();
+  ok('"Change" loads the bet into the form', d.getElementById('bet').value === 'Settled already' && d.getElementById('odds').value === '1.9' && /Queue this change/.test(d.getElementById('add').textContent) && A().sel().result === 'win');
+  d.getElementById('odds').value = '2.1'; d.getElementById('add').onclick(); await wait(30);
+  const rep = A().batch().find(b => b.id === 'a3');
+  ok('queueing it keeps the same id, so it replaces the bet instead of adding a second', !!rep && rep.odds === 2.1 && rep.returned === 2.1 && rep.returnedUnits === 2.1 && A().batch().filter(b => b.id === 'a3').length === 1, JSON.stringify(rep));
 
   // ---- every market offered is a real gamelog column
   for (const key of Object.keys(DIRS)) {

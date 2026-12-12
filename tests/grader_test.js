@@ -60,19 +60,54 @@ function buildBets(sport) {
       add('multi-one-still-to-play', [leg(p, p.v - 0.5, 'over'), leg(q, 1.5, 'over', { matchId: 'not-a-game-id' })]);
     }
   });
+  // ---- game legs, from real scorelines: head to head, line, total, team total
+  let res = JSON.parse(fs.readFileSync(path.join(dir, 'results.json'), 'utf8'));
+  if (!Array.isArray(res)) res = res.results || res.rows || res.games || [];
+  const rid = r => r.gameId != null ? String(r.gameId) : (sport === 'nfl' && r.season != null && r.week != null ? r.season + '_' + ('0' + r.week).slice(-2) + '_' + r.away + '_' + r.home : null);
+  const games = [];
+  for (let i = res.length - 1; i >= 0 && games.length < 16; i -= 11) { const r = res[i]; if (r && r.hs != null && r.as != null && r.home && r.away && rid(r)) games.push(r); }
+  games.forEach((r, i) => {
+    const base = over => Object.assign({ kind: 'team', sport, home: r.home, away: r.away, date: r.date, matchId: rid(r), game: r.away + ' @ ' + r.home }, over);
+    const m = r.hs - r.as, t = r.hs + r.as;
+    add('g-h2h-home', [base({ market: 'h2h', team: r.home })]);
+    add('g-h2h-away', [base({ market: 'h2h', team: r.away })]);
+    [-0.5, 0, 0.5].forEach(d => {
+      add('g-line-home' + d, [base({ market: 'line', team: r.home, line: -m + d })]);
+      add('g-line-away' + d, [base({ market: 'line', team: r.away, line: m + d })]);
+      add('g-total-over' + d, [base({ market: 'total', line: t + d, side: 'over' })]);
+      add('g-total-under' + d, [base({ market: 'total', line: t + d, side: 'under' })]);
+      add('g-tt-home-over' + d, [base({ market: 'teamTotal', team: r.home, line: r.hs + d, side: 'over' })]);
+      add('g-tt-away-under' + d, [base({ market: 'teamTotal', team: r.away, line: r.as + d, side: 'under' })]);
+    });
+    add('g-by-date-only', [base({ market: 'h2h', team: r.home, matchId: undefined })]);
+    add('g-id-unknown-falls-to-date', [base({ market: 'total', line: t - 0.5, matchId: 'no-such-id' })]);
+    if (i < 4) {
+      add('g-team-not-in-game', [base({ market: 'h2h', team: 'ZZZ' })]);
+      add('g-unknown-market', [base({ market: 'firstHalfTotal', line: 20.5 })]);
+      add('g-names-no-game', [{ kind: 'team', sport, market: 'h2h', team: r.home, home: r.home, away: r.away }]);
+      add('g-not-played', [base({ market: 'total', line: 40.5, matchId: 'future-id', date: '2031-01-01' })]);
+      add('g-no-line', [base({ market: 'total' })]);
+      const p = picks[i];
+      add('g-with-a-player-leg', [leg(p, p.v - 0.5, 'over'), base({ market: 'total', line: t - 0.5 })]);
+      add('g-push-with-a-player-leg', [leg(p, p.v - 0.5, 'over'), base({ market: 'total', line: t })]);
+    }
+  });
   return bets;
 }
 const PY = `
 import json, sys
 sys.path.insert(0, sys.argv[1])
 import grade_bets as g
-bets = json.load(open(sys.argv[3])); cache = {}
+bets = json.load(open(sys.argv[3])); cache = {}; rc = {}
 def data(sport):
     if sport not in cache: cache[sport] = g.index_logs(g.gamelogs_for(sys.argv[2], sport))
     return cache[sport]
+def results(sport):
+    if sport not in rc: rc[sport] = g.results_for(sys.argv[2], sport)
+    return rc[sport]
 out = {}
 for b in bets:
-    s = g.settle(b, data)
+    s = g.settle(b, data, results)
     out[b['id']] = None if s is None else {'result': s['result'], 'ret': s.get('ret'), 'legs': [[x['res'], x.get('why')] for x in s['legs']]}
 print(json.dumps(out))
 `;
@@ -90,7 +125,7 @@ print(json.dumps(out))
       if (js) seenRes[js.result] = (seenRes[js.result] || 0) + 1;
       if (JSON.stringify(js) !== JSON.stringify(p)) diffs.push(b.id + ' page ' + JSON.stringify(js) + ' v python ' + JSON.stringify(p));
     });
-    ok(sport + ': ' + bets.length + ' bets built from real game-log rows', bets.length > 150);
+    ok(sport + ': ' + bets.length + ' bets built from real game-log rows and real scorelines', bets.length > 500);
     ok(sport + ': both graders settle every one the same way, leg by leg', diffs.length === 0, diffs.slice(0, 3).join(' || '));
     ok(sport + ': the set exercises win, loss, void, held and still-pending', ['win', 'loss', 'void', 'review', 'pending'].every(k => seenRes[k] > 0), JSON.stringify(seenRes));
     const one = id => py[bets.find(b => b.bet === id).id];
@@ -98,6 +133,27 @@ print(json.dumps(out))
     ok(sport + ': a multi with a pushed leg is held, never paid at its old price', one('multi-one-pushes').result === 'review');
     ok(sport + ': a beaten leg loses the multi even beside a push', one('multi-push-and-miss').result === 'loss');
     ok(sport + ': a market the logs do not carry is held, not refunded', one('market-not-in-logs').result === 'pending' && one('market-not-in-logs').legs[0][1] === 'unverifiable');
+    const g1 = id => py[bets.find(b => b.bet === id).id];
+    ok(sport + ': a game leg settles from the scoreline - one side of a head to head wins and the other loses, or both push',
+      (g1('g-h2h-home').result === 'win' && g1('g-h2h-away').result === 'loss') || (g1('g-h2h-home').result === 'loss' && g1('g-h2h-away').result === 'win') || (g1('g-h2h-home').result === 'void' && g1('g-h2h-away').result === 'void'));
+    ok(sport + ': a line or total exactly on the number is a push, half a point either side is not',
+      g1('g-line-home0').result === 'void' && g1('g-line-home0.5').result === 'win' && g1('g-line-home-0.5').result === 'loss'
+      && g1('g-total-over0').result === 'void' && g1('g-total-over-0.5').result === 'win' && g1('g-total-under-0.5').result === 'loss');
+    ok(sport + ': found by date and teams when the leg has no id, or an id no row carries', g1('g-by-date-only').result !== 'pending' && g1('g-id-unknown-falls-to-date').result === 'win');
+    ok(sport + ': a team that is not in the game, or a game not played, is held', g1('g-team-not-in-game').result === 'pending' && g1('g-not-played').legs[0][1] === 'notyet');
+    ok(sport + ': a player leg and a game leg settle together', g1('g-with-a-player-leg').result === 'win' && g1('g-push-with-a-player-leg').result === 'review');
+    if (sport === 'nfl') {
+      // a running game tip on the page: named by its team or its game, never "not in the game logs"
+      const gb = bets.find(b => b.bet === 'g-total-over-0.5'), hb = bets.find(b => b.bet === 'g-not-played');
+      const live = [Object.assign({}, hb, { id: 'p1', bet: 'A total still to play', date: '2031-01-01' }), Object.assign({}, gb, { id: 'p2', bet: 'A total that has finished' })];
+      t.LAB.state.results = Object.assign({}, t.LAB.state.results || {}, { bets: live });
+      if (t.LAB.bkForce) t.LAB.bkForce(true);            // the live page has no new layout to switch on
+      t.LAB.focus(null); t.LAB.tab('tips'); await t.wait(900);
+      const tx = (t.w.document.querySelector('.mk-main') || t.w.document.getElementById('app') || t.w.document.body).textContent;
+      ok('a running game tip is drawn with its game and its market', /A total still to play/.test(tx) && tx.indexOf(hb.legs[0].game) >= 0 && /settles from the final score/.test(tx), tx.slice(0, 300));
+      ok('and never warns that a "player" is missing', !/is not a name in the/.test(tx) && !/undefined|NaN/.test(tx), (tx.match(/.{40}(undefined|NaN).{40}/) || [''])[0]);
+      ok('a finished one shows the score and that it landed', /\d+\u2013\d+ final/.test(tx) && /LANDED/.test(tx), tx.slice(0, 400));
+    }
     fs.unlinkSync(tmp);
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
