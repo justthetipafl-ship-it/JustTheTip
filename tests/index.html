@@ -3821,6 +3821,28 @@
   body.mk-on .bk .pp-sub{font-size:12.5px;}
   .auth-join-b{border-color:#efe9da;color:#efe9da;background:none;} .auth-join-b:hover{background:rgba(239,233,218,.08);}
   .auth-join-p{font-family:var(--font-body);} .auth-input:focus{border-color:#efe9da;box-shadow:none;}
+
+  /* GAME MARKETS AGAINST THE RECORD (12 Dec 2026) */
+  body.mk-on .gm .gm-blk{border-top:1px solid var(--border);padding:var(--sp-3) 0 var(--sp-2);}
+  body.mk-on .gm .gm-k{font:800 var(--fs-m)/1 var(--font-head);text-transform:uppercase;letter-spacing:.03em;color:var(--text-3);margin-bottom:6px;}
+  body.mk-on .gm-row{display:grid;grid-template-columns:minmax(120px,190px) 1fr auto;gap:var(--sp-3);align-items:center;width:100%;min-height:52px;padding:6px 8px;margin:0 -8px;
+    background:none;border:0;border-radius:8px;color:var(--text);font-family:var(--font-body);text-align:left;cursor:pointer;}
+  body.mk-on .gm-row:hover{background:var(--surface-2);} body.mk-on .gm-row:focus-visible{outline:2px solid var(--paper);outline-offset:-2px;}
+  body.mk-on .gm-l{font-weight:700;font-size:15px;color:var(--paper);}
+  body.mk-on .gm-r{font-size:13px;color:var(--text-3);} body.mk-on .gm-r b{color:var(--text);font-weight:700;}
+  body.mk-on .gm-p{text-align:right;min-width:74px;} body.mk-on .gm-p b{display:block;font-size:16px;font-weight:800;color:var(--price);}
+  body.mk-on .gm-p i{display:block;font-style:normal;font-size:12px;color:var(--text-3);}
+  body.mk-on .gm-note{margin-top:var(--sp-2);font-size:12.5px;}
+  body.mk-on .gm-modal .gm-who{font:800 var(--fs-m)/1 var(--font-head);text-transform:uppercase;color:var(--paper);margin:14px 0 4px;}
+  body.mk-on .gm-modal .dd-rate{font-size:13px;padding:5px 0;} body.mk-on .gm-modal .dd-rate > span:first-child{width:170px;font-size:13px;}
+  body.mk-on .gm-modal .dd-fill{background:var(--paper);} body.mk-on .gm-modal .dd-rate i{font-size:12.5px;width:56px;}
+  body.mk-on .gm-modal .dd-rate b{font-family:var(--font-body);font-size:14px;width:44px;}
+  body.mk-on .gm-bk{display:grid;grid-template-columns:1fr 90px 90px;gap:8px;padding:8px 2px;border-top:1px solid var(--border);font-size:14px;}
+  body.mk-on .gm-bk span:nth-child(n+2){text-align:right;} body.mk-on .gm-bk b{color:var(--price);} body.mk-on .gm-bk.top b{font-weight:800;}
+  body.mk-on .gm-bkh{border-top:0;font-size:12px;color:var(--text-3);}
+  @media (max-width:560px){ body.mk-on .gm-row{grid-template-columns:1fr auto;} body.mk-on .gm-r{grid-column:1 / -1;grid-row:2;} }
+  body.mk-on .mk-sec.gm{padding:var(--sp-4);} body.mk-on .gm > .mk-sech{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-3);padding:0 0 var(--sp-3);}
+  body.mk-on .gm > .mk-sech b{font:800 var(--fs-xl)/1 var(--font-head);color:var(--paper);} body.mk-on .gm > .mk-sech span{font-size:13px;color:var(--text-3);}
 </style>
 </head>
 <body class="auth-locked">
@@ -5239,6 +5261,165 @@ function moNone(key, g){
     : h > 0 ? 'None of the books in the feed has head-to-head, line or total on this game right now, which is unusual this close to the start. Prices are checked every 15 to 20 minutes.'
     : 'The books have taken their match markets down; they do once a game is under way or finished.';
   return '<div class="empty" style="padding:16px"><i class="ti ti-coin-off"></i>' + why + '</div>';
+}
+/* ===== GAME MARKETS AGAINST THE RECORD (staging, 12 Dec 2026) ====================================
+   Everything on the site checked a PLAYER bet. The head-to-head, the line, the total and the two
+   team totals were a strip of prices with nothing beside them, and a tip on one could only be
+   typed as free text. This lays each of them against what the two teams have actually done, the
+   same way a prop is laid against a player's games.
+
+   No model figure and no edge. These are the sharpest markets a bookmaker runs; what is shown is
+   the price, what it implies, and the count.
+
+   One thing the count is NOT: a record "against the spread". Past games are measured against
+   TODAY'S number, because the archive of game lines only starts on 12 Dec 2026. A side that
+   "covers -4.5 in 14 of 22" has won by five or more 14 times, whatever it was asked to give on
+   the day. The panel says so. */
+var GM_KINDS = { h2h:'Head to head', line:'Line', total:'Total', teamTotal:'Team total' };
+function gmBest(list, f, fallback, fbBook){
+  var best = null;
+  (list || []).forEach(function(r){
+    if (!r || r[f] == null || !prefBookOk(r.book)) return;
+    if (!best || +r[f] > best.price) best = { price:+r[f], book:r.book };
+  });
+  if (!best && fallback != null && (!fbBook || prefBookOk(fbBook))) best = { price:+fallback, book:fbBook || '' };
+  return best;
+}
+/* Every side of every game market on this game: [{id, kind, side, team, point, label, price, book, books}] */
+function gmSides(key, g){
+  var m = matchOddsFor(key, g); if (!m) return [];
+  var out = [], H = g.home, A = g.away, ab = function(t){ return abbrOf(key, t); };
+  var sgn = function(v){ return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v); };
+  var push = function(kind, side, team, point, label, best, books, f, of){
+    if (!best) return;
+    out.push({ id:kind + ':' + side, kind:kind, side:side, team:team, point:point, label:label, price:best.price, book:best.book,
+      books:(books || []).filter(function(r){ return r && r[f] != null && prefBookOk(r.book); })
+        .map(function(r){ return { book:r.book, price:+r[f], other:r[of] != null ? +r[of] : null }; })
+        .sort(function(a, b){ return b.price - a.price; }) });
+  };
+  if (m.h2h){
+    push('h2h', 'home', H, null, ab(H) + ' to win', gmBest(m.h2hBooks, 'home', m.h2h.home, m.h2h.book), m.h2hBooks, 'home', 'away');
+    push('h2h', 'away', A, null, ab(A) + ' to win', gmBest(m.h2hBooks, 'away', m.h2h.away, m.h2h.book), m.h2hBooks, 'away', 'home');
+  }
+  if (m.line && m.line.home != null && m.line.away != null){
+    push('line', 'home', H, +m.line.home, ab(H) + ' ' + sgn(+m.line.home), gmBest(m.lineBooks, 'homeOdds', m.line.homeOdds, m.line.book), m.lineBooks, 'homeOdds', 'awayOdds');
+    push('line', 'away', A, +m.line.away, ab(A) + ' ' + sgn(+m.line.away), gmBest(m.lineBooks, 'awayOdds', m.line.awayOdds, m.line.book), m.lineBooks, 'awayOdds', 'homeOdds');
+  }
+  if (m.total && m.total.points != null){
+    push('total', 'over', null, +m.total.points, 'Over ' + m.total.points, gmBest(m.totalBooks, 'over', m.total.over, m.total.book), m.totalBooks, 'over', 'under');
+    push('total', 'under', null, +m.total.points, 'Under ' + m.total.points, gmBest(m.totalBooks, 'under', m.total.under, m.total.book), m.totalBooks, 'under', 'over');
+  }
+  if (m.teamTotal) [['home', H], ['away', A]].forEach(function(x){
+    var t = m.teamTotal[x[0]], bl = (m.teamTotalBooks || {})[x[0]];
+    if (!t || t.points == null) return;
+    push('teamTotal', x[0] + 'Over', x[1], +t.points, ab(x[1]) + ' over ' + t.points, gmBest(bl, 'over', t.over, t.book), bl, 'over', 'under');
+    push('teamTotal', x[0] + 'Under', x[1], +t.points, ab(x[1]) + ' under ' + t.points, gmBest(bl, 'under', t.under, t.book), bl, 'under', 'over');
+  });
+  return out;
+}
+/* Did one past game land this bet? true / false / null for a push, which counts for neither.
+   r is a teamResults() row: f = that team's score, a = the other side's. */
+function gmLands(sd, r, forOpp){
+  var f = r.f, a = r.a, P = sd.point, under = /under$/i.test(sd.side);
+  if (sd.kind === 'h2h') return f === a ? null : f > a;
+  if (sd.kind === 'line'){ var d = f + P - a; return d === 0 ? null : d > 0; }
+  if (sd.kind === 'total'){ var t = f + a; return t === P ? null : (under ? t < P : t > P); }
+  var v = forOpp ? a : f;                                   // team total: his score, or what the opponent let in
+  return v === P ? null : (under ? v < P : v > P);
+}
+function gmCount(sd, rows, forOpp){
+  var hit = 0, n = 0;
+  rows.forEach(function(r){ var x = gmLands(sd, r, forOpp); if (x == null) return; n++; if (x) hit++; });
+  return { hit:hit, n:n };
+}
+/* The record for one side: the team's own rows, then (totals and team totals) the other team's. */
+function gmRecord(key, g, sd){
+  var season = String(curSeason(key)), out = [];
+  var rowsOf = function(team){ return teamResults(key, team).slice().reverse(); };       // newest first
+  var block = function(team, forOpp, atHome, opp, who){
+    var all = rowsOf(team), cur = all.filter(function(r){ return String(r.season) === season; });
+    var add = function(label, rows){ var c = gmCount(sd, rows, forOpp); if (c.n) out.push({ who:who, label:label, hit:c.hit, n:c.n }); };
+    add('This season', cur);
+    add('Last 10', all.slice(0, 10));
+    add(atHome ? 'At home this season' : 'Away this season', cur.filter(function(r){ return !!r.home === !!atHome; }));
+    if (opp) add('v ' + abbrOf(key, opp) + ', all on file', all.filter(function(r){ return normTeam(r.opp) === normTeam(opp); }));
+  };
+  var H = g.home, A = g.away, ab = function(t){ return abbrOf(key, t); };
+  if (sd.kind === 'h2h' || sd.kind === 'line'){
+    var home = sd.side === 'home';
+    block(home ? H : A, false, home, home ? A : H, ab(home ? H : A));
+  } else if (sd.kind === 'total'){
+    block(H, false, true, A, ab(H) + ' games');
+    block(A, false, false, null, ab(A) + ' games');
+  } else {
+    var hm = /^home/.test(sd.side), team = hm ? H : A, other = hm ? A : H;
+    block(team, false, hm, other, ab(team) + ' score');
+    block(other, true, !hm, null, ab(other) + ' concede');
+  }
+  return out;
+}
+/* The one line that sits beside a price on the Game tab. */
+function gmBrief(key, g, sd){
+  var rec = gmRecord(key, g, sd), first = rec[0];
+  if (!first) return 'no finished games on file';
+  var second = rec.filter(function(r){ return r.who !== first.who && r.label === 'This season'; })[0];
+  var say = function(r){ return '<b>' + r.hit + ' of ' + r.n + '</b> ' + esc(r.who); };
+  return say(first) + (second ? ', ' + say(second) : '') + ' this season';
+}
+function gmSection(key, g){
+  var sides = gmSides(key, g);
+  if (!sides.length) return moNone(key, g);
+  var nBooks = {}; sides.forEach(function(s){ s.books.forEach(function(b){ nBooks[b.book] = 1; }); if (s.book) nBooks[s.book] = 1; });
+  var groups = {};
+  sides.forEach(function(s){ var k = s.kind === 'teamTotal' ? 'teamTotal:' + s.team : s.kind; (groups[k] = groups[k] || []).push(s); });
+  var body = Object.keys(groups).map(function(k){
+    var list = groups[k], kind = list[0].kind;
+    return '<div class="gm-blk"><div class="gm-k">' + esc(GM_KINDS[kind]) + (kind === 'teamTotal' ? ', ' + esc(abbrOf(key, list[0].team)) : '') + '</div>'
+      + list.map(function(s){
+          return '<button type="button" class="gm-row" onclick="LAB.gmOpen(\'' + key + '\',\'' + s.id + '\')" aria-label="' + esc(s.label) + ', record and every price">'
+            + '<span class="gm-l">' + esc(s.label) + '</span>'
+            + '<span class="gm-r">' + gmBrief(key, g, s) + '</span>'
+            + '<span class="gm-p"><b>' + s.price.toFixed(2) + '</b><i>' + esc(s.book || '') + '</i></span></button>';
+        }).join('') + '</div>';
+  }).join('');
+  return '<div class="mk-sec gm"><div class="mk-sech"><b>Game markets</b><span>best price across '
+    + Object.keys(nBooks).length + ' book' + (Object.keys(nBooks).length === 1 ? '' : 's') + '</span></div>'
+    + body
+    + '<div class="mk-dim gm-note">The count beside each price is past games measured against today’s number. Tap a row for the full record and every book.</div></div>';
+}
+function gmPanel(){
+  var st = state.view.gm; if (!st) return '';
+  var f = state.view.focus; if (!f || f.sport !== st.key || !bkOn(st.key)) return '';
+  var key = st.key, g = f.g, sd = gmSides(key, g).filter(function(s){ return s.id === st.id; })[0];
+  if (!sd) return '';
+  var rec = gmRecord(key, g, sd), whoSeen = {}, imp = 100 / sd.price;
+  var rows = rec.map(function(r){
+    var head = whoSeen[r.who] ? '' : '<div class="gm-who">' + esc(r.who) + '</div>'; whoSeen[r.who] = 1;
+    var pct = Math.round(r.hit / r.n * 100);
+    return head + '<div class="dd-rate"><span>' + esc(r.label) + '</span><div class="dd-track"><div class="dd-fill" style="width:' + pct + '%"></div></div>'
+      + '<b>' + pct + '%</b><i>' + r.hit + '/' + r.n + '</i></div>';
+  }).join('');
+  var books = sd.books.length ? '<div class="dd-sec"><div class="dd-h">Every book at this ' + (sd.kind === 'h2h' ? 'price' : 'number') + '</div>'
+    + '<div class="gm-bk gm-bkh"><span>Bookmaker</span><span>' + esc(sd.label) + '</span><span>Other side</span></div>'
+    + sd.books.map(function(b, i){
+        return '<div class="gm-bk' + (i === 0 ? ' top' : '') + '"><span>' + esc(b.book) + '</span><span><b>' + b.price.toFixed(2) + '</b></span>'
+          + '<span>' + (b.other != null ? b.other.toFixed(2) : '—') + '</span></div>'; }).join('')
+    + '</div>' : '';
+  var away = abbrOf(key, g.away), home = abbrOf(key, g.home);
+  return '<div class="cmb-overlay open" onclick="if(event.target===this)LAB.gmOpen(null)">'
+    + '<div class="cmb-modal dd-modal gm-modal" role="dialog" aria-modal="true" aria-label="Game bet check">'
+    + cmbHead('ti-scale', 'Check a game bet', away + ' at ' + home, '', 'LAB.gmOpen(null)')
+    + '<div class="cmb-body">'
+    + '<div class="dd-bet"><b>' + esc(sd.label) + '</b><span>' + esc(GM_KINDS[sd.kind]) + ' · $' + sd.price.toFixed(2) + (sd.book ? ' ' + esc(sd.book) : '') + '</span></div>'
+    + '<div class="rd-strip">' + readTile('', (imp < 10 ? imp.toFixed(1) : Math.round(imp)) + '%', 'the price implies', 'the rate it has to land at to break even')
+    + (rec[0] ? readTile('', Math.round(rec[0].hit / rec[0].n * 100) + '%', esc(rec[0].who) + ', ' + esc(rec[0].label.toLowerCase()), rec[0].hit + ' of ' + rec[0].n + ' games') : '') + '</div>'
+    + '<div class="dd-sec"><div class="dd-h">What the record shows</div>'
+    + (rows || '<div class="dd-note">No finished games on file for these two teams yet.</div>')
+    + '<div class="dd-note">Past games are measured against today’s number, not the number each game had on the day: the history of game lines starts on 12 Dec 2026. '
+    + (sd.kind === 'line' ? 'So this is how often they have won by enough, not a record against the spread. ' : '')
+    + 'A game that landed exactly on the number counts for neither side. There is no model figure for game markets.</div></div>'
+    + books
+    + '</div></div></div>';
 }
 function moBlock(key, g){
   var m = matchOddsFor(key, g);
@@ -24586,6 +24767,7 @@ if (typeof document !== 'undefined'){
   document.addEventListener('keydown', function(e){
     // Escape closes the topmost thing: the Deep Dive first, then Check My Bet, then a profile
     if (e.key === 'Escape' && !document.getElementById('dg-pop') && bkHomeOn()){
+      if (state.view.gm){ LAB.gmOpen(null); return; }
       if (state.view.deep){ LAB.deepClose(); return; }
       if (state.view.books){ LAB.books(null); return; }
       if (state.view.settings){ LAB.settings(false); return; }
@@ -26503,7 +26685,7 @@ function bkTabBar(key, g){
 function bkView(key, g){
   var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
   if (tab === 'degen') body = signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
-  else if (tab === 'game') body = bkMovesSection(key, g) + bkMinutesSection(key, g) + moBlock(key, g)
+  else if (tab === 'game') body = gmSection(key, g) + bkMovesSection(key, g) + bkMinutesSection(key, g)
     // who is expected to start, where the sport has a line-up file: it was three taps deep in Research
     + ((asArray(state.sports[key].data.lineups) || []).length ? '<div class="mk-sec mk-report">' + lineupSection(key, g) + '</div>' : '')
     + cardSection('match', key, g) + cardSection('team', key, g);
@@ -32549,7 +32731,7 @@ function render(){
 
   if (state.view.focus){
     h = '' + focusPage();                       // focused fixture replaces the page
-    $('app').innerHTML = configBanner() + h + teamPanel() + playerPanel() + booksPanel() + cmbFab() + cmbPanel() + cardFab() + cardPanel() + livePanel() + deepPanel() + dnaPanel() + mrPanel();
+    $('app').innerHTML = configBanner() + h + teamPanel() + playerPanel() + booksPanel() + cmbFab() + cmbPanel() + cardFab() + cardPanel() + livePanel() + deepPanel() + dnaPanel() + mrPanel() + gmPanel();
     try { document.documentElement.classList.toggle('pp-open', !!(state.view.player || state.view.teamView)); } catch(e){}
     return;
   }
@@ -32585,7 +32767,7 @@ function render(){
       });
     }
   }
-  $('app').innerHTML = configBanner() + h + teamPanel() + playerPanel() + booksPanel() + cmbFab() + cmbPanel() + cardFab() + cardPanel() + livePanel() + deepPanel() + dnaPanel();
+  $('app').innerHTML = configBanner() + h + teamPanel() + playerPanel() + booksPanel() + cmbFab() + cmbPanel() + cardFab() + cardPanel() + livePanel() + deepPanel() + dnaPanel() + gmPanel();
     try { document.documentElement.classList.toggle('pp-open', !!(state.view.player || state.view.teamView)); } catch(e){}
 }
 
@@ -32703,6 +32885,9 @@ window.LAB = {
     try { state.view.deep = JSON.parse(el.getAttribute('data-d')); render(); } catch(e){}
   },
   deepClose: function(){ state.view.deep = null; render(); },
+  gmOpen: function(key, id){ state.view.gm = key ? { key:key, id:id } : null; render(); },
+  gmProbe: function(key, g){ return gmSides(key, g).map(function(s){ return { id:s.id, kind:s.kind, side:s.side, label:s.label, point:s.point, price:s.price, book:s.book, books:s.books, rec:gmRecord(key, g, s) }; }); },
+  gmLandsProbe: function(sd, r, forOpp){ return gmLands(sd, r, forOpp); },
   deepShare: function(){
     var l = shareDeepLines();
     if (!l) return;
