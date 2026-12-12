@@ -48,6 +48,18 @@ function ok(what, cond, extra) {
     const old = (d.querySelector('#app') || d.body).textContent;
     if (/The Train/.test(old)) ok('live layout: the Train keeps its Edge row', /Edge\s*[+\-−]?\d+%/.test(old));
   }
+  // Live Tips, the staging guide and the apricot
+  LAB.bkForce(true); LAB.tab('tips'); await t.wait(700);
+  const tm = d.querySelector('.mk-main');
+  ok('Live Tips is headed "Live tips", without a second wordmark', !!tm && /Live tips/.test((tm.querySelector('.crew-ttl') || {}).textContent || '') && !/JustTheTip/.test(tm.textContent));
+  const fs = require('fs'), path = require('path');
+  const page = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+  ok('staging links to the staging guide', /class="hdr-guide" href="\/tests\/guide\.html"/.test(page) && !/href="\/guide\.html"/.test(page));
+  const guide = fs.readFileSync(path.join(__dirname, 'guide.html'), 'utf8');
+  ok('the staging guide names the five views of a game', ['Markets', 'Research', 'Match report', 'Nerd mode', 'Multi builder'].every(x => guide.includes('<dt>' + x + '</dt>')));
+  ok('and nothing that is gone or off-brand', !/Bet DNA|EPL|\bclubs?\b|\bmen\b|fonts\.googleapis/i.test(guide));
+  ok('it links back to staging, not the live page', /href="\/tests\/"/.test(guide));
+  ok('the "against" text colour is one token, and it is the apricot', /--bad:#f4a66e/.test(page) && !/(^|[^a-z-])color:#f97316/.test(page));
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
