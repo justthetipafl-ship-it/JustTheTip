@@ -105,6 +105,11 @@
     <div style="flex:0 0 86px"><label>Line</label><input id="lgLine" inputmode="decimal" placeholder="24.5"></div>
   </div>
   <div class="chips" id="lgSideChips"></div>
+  <div id="lgWholeBox" style="display:none;margin-top:9px">
+    <label id="lgWholeLab">A whole number: which bet is it?</label>
+    <div class="chips" id="lgWholeChips"></div>
+    <div class="note" id="lgWholeNote" style="margin-top:6px"></div>
+  </div>
   <div id="lgWarn"></div>
   <button class="ghost" id="lgAdd" style="margin-top:10px;width:100%">Add this leg</button>
   <div id="lgList"></div>
@@ -149,7 +154,20 @@ var DEPLOY = 'pages.yml';     // the "Deploy site" job: a save is not on the sit
 var SPORTS = ['AFL','NFL','EPL','MLB','NBL','NHL','NBA','Other'];
 var TYPES  = ['Prop','Multi','SGM','Ladder','Futures','Other'];
 var RESULTS = [['win','Win'],['loss','Loss'],['void','Void / push'],['pending','Pending']];
-var sel = { sport:'AFL', type:'Prop', result:'win', lgSide:'over' };
+/* A NEW ENTRY STARTS AS PENDING (12 Dec 2026). It started as Win, so a tip logged before its game
+   was published as a win unless the Pending chip was remembered - on the one screen where the
+   record is written. */
+var sel = { sport:'AFL', type:'Prop', result:'pending', lgSide:'over', lgWhole:'plus' };
+/* TODAY, IN BRISBANE. new Date().toISOString() is the UTC date: before 10am here that is
+   yesterday, and a bet with no legs kept it. */
+function todayHere(){
+  try {
+    var p = {}; new Intl.DateTimeFormat('en-CA', { timeZone:'Australia/Brisbane', year:'numeric', month:'2-digit', day:'2-digit' })
+      .formatToParts(new Date()).forEach(function(x){ p[x.type] = x.value; });
+    if (p.year && p.month && p.day) return p.year + '-' + p.month + '-' + p.day;
+  } catch(e){}
+  return new Date(Date.now() + 10 * 36e5).toISOString().slice(0, 10);
+}
 var unitSize = 25;                                 // dollars per unit; the dashboard shows units only
 var batch = [];
 var $ = function(id){ return document.getElementById(id); };
@@ -208,7 +226,7 @@ $('add').onclick = function(){
   if (st == null) return msg('err', 'Stake is missing.');
   if (od == null && sel.result !== 'void' && num('ret') == null) return msg('err', 'Odds are missing (or fill in Returned).');
   var row = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-              date: $('date').value || new Date().toISOString().slice(0, 10),
+              date: $('date').value || todayHere(),
               sport: sel.sport, type: sel.type, bet: bet, stake: st, odds: od,
               // Frozen at entry: the dashboard reads these and never divides by a file-wide unit
               // size again. That division is what let one change to the unit field rescale every
@@ -524,7 +542,8 @@ function lgWarn(){
 function lgDrawLegs(){
   $('lgList').innerHTML = !lgLegs.length ? '' : lgLegs.map(function(l, i){
     return '<div class="pend"><b>' + esc(l.player) + '</b>'
-      + '<span>' + (l.side === 'under' ? 'Under ' : 'Over ') + l.line + ' ' + esc(l.label) + '</span>'
+      + '<span>' + (l.side === 'under' ? 'Under ' : 'Over ') + l.line + ' ' + esc(l.label)
+      + (l.side !== 'under' && +l.line === Math.floor(+l.line) ? ' <i style="color:var(--warn);font-style:normal">push on ' + l.line + '</i>' : '') + '</span>'
       + '<span class="mono">' + esc(String(l.sport).toUpperCase())
       + (l.matchId ? '' : l.date ? ' ' + l.date.slice(5) : ' no game') + '</span>'
       + '<button class="p-x" data-i="' + i + '">&times;</button></div>';
@@ -534,10 +553,16 @@ function lgDrawLegs(){
   });
 }
 // the bet's own text, composed from the legs, so the published line reads the way the card does
+// how a leg reads: "25+" for over 24.5, "o25" for a true over 25, "u24.5", and "25 or fewer" never
+// needs its own word because under 25.5 says it
+function lgLineText(l){
+  var n = +l.line, whole = n === Math.floor(n);
+  if (l.side === 'under') return 'u' + n;
+  return whole ? 'o' + n : Math.ceil(n) + '+';
+}
 function lgBetText(){
   return lgLegs.map(function(l){
-    return l.player + ' ' + (l.side === 'under' ? 'u' + l.line : (Math.ceil(+l.line) + '+'))
-      + ' ' + l.label;
+    return l.player + ' ' + lgLineText(l) + ' ' + l.label;
   }).join(' / ');
 }
 $('lgSport').innerHTML = Object.keys(LG_DIRS).map(function(k){
@@ -548,9 +573,44 @@ $('lgSport').onchange = function(){
   lgLoad(lgSport).then(function(){ lgDrawGames(); lgWarn(); });
 };
 $('lgGame').onchange = lgDrawPlayers;
-chips('lgSideChips', [['over','Over'],['under','Under']], 'lgSide');
+/* A WHOLE-NUMBER LINE IS TWO DIFFERENT BETS (12 Dec 2026).
+   "60+ receiving yards" wins on exactly 60. "Over 60" pushes on 60. A leg is graded as over its
+   line, so a 60+ typed as line 60 was a push on 60: a single refunded, a multi held for settling
+   by hand - while the bet's own text, written from the same leg, said "60+". Eight legs went in
+   that way on 11 October; one landed exactly on its number, in a multi that lost anyway.
+   So a whole number now has to say which it is. "60 or more" is stored as over 59.5, which is
+   the same bet and grades correctly everywhere; "over 60" keeps the 60 and its push. The default
+   is the milestone, because that is what a whole number nearly always means on a prop. */
+function lgLineNum(){ return parseFloat($('lgLine').value); }
+function lgWholeDraw(){
+  var n = lgLineNum(), whole = isFinite(n) && n === Math.floor(n), under = sel.lgSide === 'under';
+  $('lgWholeBox').style.display = whole ? '' : 'none';
+  if (!whole) return;
+  var opts = under ? [['plus', n + ' or fewer'], ['strict', 'Under ' + n + ' (push on ' + n + ')']]
+                   : [['plus', n + '+  (' + n + ' or more)'], ['strict', 'Over ' + n + ' (push on ' + n + ')']];
+  $('lgWholeChips').innerHTML = opts.map(function(o){
+    return '<button class="chip ' + (sel.lgWhole === o[0] ? 'on' : '') + '" data-v="' + o[0] + '">' + o[1] + '</button>'; }).join('');
+  Array.prototype.forEach.call($('lgWholeChips').children, function(b){
+    b.onclick = function(){ sel.lgWhole = b.dataset.v; lgWholeDraw(); }; });
+  var stored = lgStoredLine(n, sel.lgSide);
+  $('lgWholeNote').textContent = sel.lgWhole === 'plus'
+    ? 'Saved as ' + (under ? 'under ' : 'over ') + stored + ', which is the same bet and lands on exactly ' + n + '.'
+    : 'Saved as ' + (under ? 'under ' : 'over ') + n + '. Landing on exactly ' + n + ' is a push: a single is refunded and a multi is held for you to settle.';
+}
+// the line a leg is stored with: a milestone at a whole number moves half a point so "over" means it
+function lgStoredLine(n, side){
+  if (!isFinite(n) || n !== Math.floor(n) || sel.lgWhole !== 'plus') return n;
+  return side === 'under' ? n + 0.5 : n - 0.5;
+}
+function lgSideChipsDraw(){
+  chips('lgSideChips', [['over','Over'],['under','Under']], 'lgSide');
+  Array.prototype.forEach.call($('lgSideChips').children, function(b){
+    var was = b.onclick; b.onclick = function(){ was(); lgSideChipsDraw(); lgWholeDraw(); }; });
+}
+lgSideChipsDraw();
+$('lgLine').oninput = lgWholeDraw;
 $('lgAdd').onclick = function(){
-  var g = lgGame(), p = $('lgPlayer').value, mk = $('lgMkt').value, line = parseFloat($('lgLine').value);
+  var g = lgGame(), p = $('lgPlayer').value, mk = $('lgMkt').value, line = lgStoredLine(lgLineNum(), sel.lgSide || 'over');
   if (!p) return msg('err', 'Pick the player from the list — a typed name will not match the game logs.');
   if (!mk) return msg('err', 'Pick the market.');
   if (!isFinite(line)) return msg('err', 'The line is missing.');
@@ -583,7 +643,7 @@ $('lgAdd').onclick = function(){
   // date the bet where the game is played, which is what the dashboard's period filter reads
   if (leg.date) $('date').value = leg.date;
   msg('ok', 'Leg added. It goes on the bet when you add it to the batch.');
-  $('lgLine').value = '';
+  $('lgLine').value = ''; sel.lgWhole = 'plus'; lgWholeDraw();
   // keep the game and sport: a multi is usually several legs out of the same game
   // the bet line writes itself from the legs, but never overwrites something typed by hand
   if (!$('bet').value.trim() || $('bet').value.trim() === lgBetTextPrev){
@@ -746,7 +806,7 @@ $('parse').onclick = function(){
 };
 
 // boot
-$('date').value = new Date().toISOString().slice(0, 10);
+$('date').value = todayHere();
 try { $('tok').value = localStorage.getItem('jtt_tok') || ''; } catch(e){}
 try { batch = JSON.parse(localStorage.getItem('jtt_batch') || '[]') || []; } catch(e){ batch = []; }
 try { var us = parseFloat(localStorage.getItem('jtt_unit')); if (us > 0){ unitSize = us; } } catch(e){}
@@ -761,6 +821,8 @@ drawBatch(); calc();
    console on the night something looks wrong. */
 window.JTT_ADMIN = { legs: function(){ return lgLegs; }, batch: function(){ return batch; },
                      games: function(){ return $('lgGame')._games || []; }, matchId: lgMatchId,
+  sel: function(){ return sel; }, markets: function(key){ return (LGC[key] || {}).mkts || []; }, today: todayHere, storedLine: lgStoredLine, lineText: lgLineText,
+  load: function(key){ lgSport = key; $('lgSport').value = key; return lgLoad(key).then(function(){ lgDrawGames(); lgWarn(); }); },
   /* The network layer, so the one screen that WRITES can be tested. It was not reachable at
      all before - the page is a single IIFE - which is how an unguarded r.json() sat here
      unnoticed. Adds no reach a script on this page did not already have: api() reads the same
