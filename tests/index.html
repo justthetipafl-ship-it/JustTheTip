@@ -3438,6 +3438,36 @@
   .nd-lost[open] > summary{margin-bottom:var(--sp-4);}
   @media (max-width:760px){ .nd-row{grid-template-columns:minmax(0,1fr) auto;padding:10px 14px;} .nd-legs{grid-column:1 / 3;grid-row:2;} .nd-val{grid-column:2;grid-row:1;}
     .nd-th,.nd-none,.nd-rec{padding-left:14px;padding-right:14px;} }
+
+  /* ===== THE MARKETS VIEW, AFTER ITS AUDIT (12 Dec 2026) ========================================
+     Four fifths of a row was 11px. Everything read is 12px or more now, the form figures 13px.
+     On a phone a row is two bands - who he is and his form across the full width, then the line
+     and the prices - where the prices used to share the width and squeeze the form into four
+     wrapped lines with book names spilling out of their boxes. */
+  body.mk-on .mk-main :is(.mk-st,.mk-nm i,.mk-p em,.mk-p small,.mk-cols,.mk-note,.mk-ln small){font-size:12px;letter-spacing:0;}
+  body.mk-on .mk-main .mk-st{font-size:13px;line-height:1.5;color:var(--text-2);} body.mk-on .mk-main .mk-st b{color:var(--text);}
+  body.mk-on .mk-main .mk-c{font-size:13px;min-width:30px;padding:4px 3px;}
+  body.mk-on .mk-main .mk-dg{font-size:12px;}
+  body.mk-on .mk-main .mk-cols{text-transform:none;font-weight:700;color:var(--text-3);}
+  body.mk-on .mk-main .mk-note{font-size:13px;line-height:1.5;max-width:86ch;}
+  body.mk-on .mk-ladder .mk-p small{font-family:var(--font-body);}
+  .mk-allrows{display:block;margin:var(--sp-3) auto var(--sp-4);}
+  .mk-sigt{border:1px solid var(--border);border-radius:10px;padding:10px 12px;} .mk-sigt + .mk-sigt{margin-top:0;}
+  .mk-sigh{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:4px;} .mk-sigh b{font-family:var(--font-head);font-size:17px;font-weight:800;letter-spacing:.012em;}
+  .mk-sigh i{font-style:normal;font-size:12px;color:var(--text-3);}
+  body.mk-on .mk-sigt .mk-sig{display:block;width:100%;text-align:left;background:none;border:0;border-top:1px solid var(--border);border-radius:0;padding:7px 0;cursor:pointer;color:var(--text);font:inherit;font-size:13px;}
+  body.mk-on .mk-sigt .mk-sig:first-of-type{border-top:0;}
+  body.mk-on .mk-sigt .mk-sig b{font-weight:700;} body.mk-on .mk-sigt .mk-sig span{display:block;font-size:12px;color:var(--text-2);}
+  @media (max-width:640px){
+    body.mk-on .mk-main .mk-row.mk-ou{grid-template-columns:1fr 1fr 1fr;row-gap:10px;}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-who{grid-column:1 / 4;}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-ln{text-align:left;font-size:var(--fs-xl);align-self:center;}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-ln::before{content:'Line ';font-family:var(--font-body);font-size:12px;font-weight:500;color:var(--text-3);}
+    body.mk-on .mk-main .mk-cols.mk-ou{display:none;}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-p{min-height:50px;}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-ln + .mk-p::before{content:'Over';} body.mk-on .mk-main .mk-row.mk-ou .mk-ln + .mk-p + .mk-p::before{content:'Under';}
+    body.mk-on .mk-main .mk-row.mk-ou .mk-p::before{display:block;font-size:12px;font-weight:500;color:var(--text-3);font-family:var(--font-body);}
+  }
 </style>
 </head>
 <body class="auth-locked">
@@ -23601,9 +23631,15 @@ function nbLine(key, name, mkt){
   var rows = twoWayRows(state.sports[key].data.odds || {}).filter(function(r){
     return r && r.market === mkt && r.player === nm && r.line != null && (r.over != null || r.under != null); });
   if (!rows.length) return null;
-  var n = {}, best = null;
-  rows.forEach(function(r){ n[r.line] = (n[r.line] || 0) + 1; });
-  Object.keys(n).forEach(function(l){ if (best == null || n[l] > n[best]) best = l; });
+  var n = {}, best = null, even = {};
+  rows.forEach(function(r){ n[r.line] = (n[r.line] || 0) + 1;
+    if (r.over != null && r.under != null){ var gp = Math.abs(+r.over - +r.under); if (even[r.line] == null || gp < even[r.line]) even[r.line] = gp; } });
+  /* THE MAIN LINE is the one most books quote. When that is a tie - one book quoting him at both
+     0.5 and 1.5 - it used to go to whichever came first in the file, so a centre averaging half a
+     point showed "1.5, was 0.5" at $7.00 against $1.07. A tie now goes to the most evenly priced
+     line, which is what a main line is. */
+  var evenOf = function(l){ return even[l] == null ? 1e9 : even[l]; };
+  Object.keys(n).forEach(function(l){ if (best == null || n[l] > n[best] || (n[l] === n[best] && evenOf(l) < evenOf(best))) best = l; });
   var at = rows.filter(function(r){ return String(r.line) === String(best); });
   var o = null, u = null;
   at.forEach(function(r){
@@ -24035,18 +24071,18 @@ function bkWho(key, r, sig, line, xid){
   if (r.min5 != null) bits.push('<b>' + (r.min5 * (pc.scale || 1)).toFixed(pc.dp || 0) + '</b>' + esc(pc.unit || ''));
   if (r.rk) bits.push(esc(abbrOf(key, r.opp)) + ' allow ' + ordinalish(r.rk.rank) + '-most'
     + (r.rk.pos ? ' to ' + esc((BK_POS[key] || {})[r.rk.pos] || r.rk.pos + 's') : ''));
-  var vsLine = r.vs ? '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ' · '
-      + (r.vs.over != null ? '<b>' + r.vs.over + '/' + r.vs.n + '</b> over · ' : '')
+  var vsLine = r.vs ? '<div class="mk-st mk-vs">v ' + esc(abbrOf(key, r.opp)) + ': '
+      + (r.vs.over != null ? '<b>' + r.vs.over + '/' + r.vs.n + '</b> over, ' : '')
       + 'avg <b>' + r.vs.avg.toFixed(1) + '</b>' + (r.vs.over == null ? ' in ' + r.vs.n : '')
       + (r.vs.n === 1 ? ' (one game)' : '') + '</div>'
-    : '<div class="mk-st mk-vs">' + (r.vals.length ? 'v ' + esc(abbrOf(key, r.opp)) + ' · no games on file'
+    : '<div class="mk-st mk-vs">' + (r.vals.length ? 'v ' + esc(abbrOf(key, r.opp)) + ': no games on file'
         : 'The game logs do not record this stat, so there is no form to show.') + '</div>';
   var open = state.view.bkOpen === xid;
   return '<div class="mk-who" role="button" tabindex="0" aria-expanded="' + open + '" onclick="LAB.bkOpen(\'' + jsq(xid) + '\')" title="Open his research here">'
     + '<div class="mk-nm"><b>' + esc(r.name) + '</b><i>' + esc(abbrOf(key, r.team)) + '</i>' + bkStar(key, r.name) + tags
       + '<i class="ti ti-chevron-' + (open ? 'up' : 'down') + '"></i></div>'
     + (chips ? '<div class="mk-l5">' + chips + '</div>' : '')
-    + (bits.length ? '<div class="mk-st">' + bits.join(' · ') + '</div>' : '') + vsLine + '</div>';
+    + (bits.length ? '<div class="mk-st">' + bits.join(bkOn(key) ? ', ' : ' · ') + '</div>' : '') + vsLine + '</div>';
 }
 /* ===== WHAT A PRICE IS WORTH (staging) =========================================================
    A price is worth taking when it pays more than the chance of it landing. The chance used here
@@ -24275,7 +24311,7 @@ function bkOverUnder(key, g, mkt, sig, startShut){
                     bkMove(key, r.name, mkt, r.ln.line, 'under', r.ln.under))
           + '</div>' + (state.view.bkOpen === xid ? bkExpand(key, g, mkt, r) : '');
       }).join('');
-  return bkSection(mkt + '|ou', bkLabel(key, mkt) + ' — Over / Under', rows.length + ' players', body,
+  return bkSection(mkt + '|ou', bkLabel(key, mkt) + ' over/under', rows.length + ' players', body,
     'Green scores cleared tonight’s line; the outlined one is his most recent game. L10 is his last ten; season and average are this season only. '
     + 'The second line is every game on file against tonight’s opponent. '
     + 'Each price is the best of the books that have posted, named under it. '
@@ -24287,11 +24323,34 @@ function bkOverUnder(key, g, mkt, sig, startShut){
     + bkCopyBtn("'ou','" + key + "','" + mkt + "'"), startShut);
 }
 /* The ladder: "To score N+", every rung the books have posted, with how often he has got there. */
+var BK_LAD_SHOW = 15;
+/* "To Score N+ Rebounds" and "N+ Anytime TD" were the code's name for the table, not a punter's.
+   A market with an over/under above it is that market's other lines; one without is just itself. */
+function bkLadTitle(key, mkt){
+  var lab = mkt === 'threes' ? 'Threes' : bkLabel(key, mkt);
+  return lab + ' milestones';
+}
 function bkLadder(key, g, mkt, sig, startShut){
   var rows = bkRows(key, g, mkt);
   var rungs = bkRungs(key, mkt, rows);
   rows = rows.filter(function(r){ return rungs.some(function(N){ return r.rung[N]; }); });
   if (!rows.length || !rungs.length) return '';
+  /* ORDER AND LENGTH (12 Dec 2026). Rows are ordered on a player's main line, and a market with
+     no main line - goals, anytime touchdown - gave every player the same key, so the list came out
+     alphabetical: Adam Edstrom at $6.75 above Filip Forsberg at $3.05. Where fewer than half the
+     players have a main line the list is ordered on the price of the first rung, shortest first.
+     And a touchdown list is 45 players, most at $126: the first BK_LAD_SHOW are drawn, the rest
+     are one tap away. */
+  if (rows.filter(function(r){ return r.ln; }).length * 2 < rows.length){
+    var px = function(r){ for (var i = 0; i < rungs.length; i++){ var o = r.rung[rungs[i]]; if (o) return o.price * Math.pow(1000, i); } return 1e12; };
+    rows = rows.slice().sort(function(a, b){ return px(a) - px(b) || (a.name < b.name ? -1 : 1); });
+  }
+  var allN = rows.length, lid = mkt + '|lad', showAll = !!(state.view.bkAll || {})[lid];
+  if (!showAll && allN > BK_LAD_SHOW + 3){
+    // never hide a row that is open or a player with a Degen badge
+    var keep = rows.slice(0, BK_LAD_SHOW), rest = rows.slice(BK_LAD_SHOW).filter(function(r){ return state.view.bkOpen === mkt + '|lad|' + r.name; });
+    rows = keep.concat(rest);
+  }
   var grid = 'grid-template-columns:minmax(150px,1fr) repeat(' + rungs.length + ',58px)';
   var body = '<div class="mk-scroll mk-ladder"><div class="mk-cols" style="' + grid + '"><span>PLAYER · LAST 5</span>'
     + rungs.map(function(N){ return '<span>' + N + '+</span>'; }).join('') + '</div>'
@@ -24307,9 +24366,11 @@ function bkLadder(key, g, mkt, sig, startShut){
               return bkPrice(key, r, mkt, N, od, hit, 'over', od ? bkEv(key, r.name, mkt, N - 0.5, 'over', od.price) : null);
             }).join('') + '</div>'
           + (state.view.bkOpen === xid ? '<div style="min-width:560px">' + bkExpand(key, g, mkt, r) + '</div>' : '');
-      }).join('') + '</div>';
-  return bkSection(mkt + '|lad', (BK_SPORT[key].hoops ? 'To Score N+ ' : 'N+ ') + (mkt === 'threes' ? 'Threes' : bkLabel(key, mkt)),
-    rows.length + ' players', body,
+      }).join('') + '</div>'
+    + (allN > rows.length || showAll && allN > BK_LAD_SHOW + 3 ? '<button type="button" class="st-more mk-allrows" onclick="LAB.bkAll(\'' + jsq(lid) + '\')">'
+        + (showAll ? 'Show the first ' + BK_LAD_SHOW + ' only' : 'Show all ' + allN + ' players') + '</button>' : '');
+  return bkSection(mkt + '|lad', bkLadTitle(key, mkt),
+    allN + ' players', body,
     'Under each price: how many of his last ten games reached that number. Swipe sideways for more rungs. '
     + 'The books post more rungs than fit here; these are the ones most players have. '
     + 'A green rung pays more than the fair price of the same line (20+ is the over on 19.5), P against Pinnacle, M against the local books’ average; '
@@ -25070,13 +25131,19 @@ function bkRight(key, g){
   var slip = bkSlip();
   loadSignalRecord();
   var sig = bkSignals(key, g);
-  var rows = (sig.list || []).slice(0, 14).map(function(x){
-    var rec = SIG_REC.byTile[key + '|' + x.title];
+  /* A tile's name and record ONCE, with its players under it. Each row repeated both, so a game
+     with eight Streakers was eight boxes reading "Streakers, take note, repeated 72% of 2373". */
+  var order = [], byT = {};
+  (sig.list || []).slice(0, 14).forEach(function(x){ if (!byT[x.title]){ byT[x.title] = []; order.push(x.title); } byT[x.title].push(x); });
+  var rows = order.map(function(title){
+    var rec = SIG_REC.byTile[key + '|' + title];
     var recTxt = rec && rec.decided >= SIG_REC_MIN && rec.hit != null
-      ? (isTakeNote(x.title) ? 'take note \u00b7 ' + noteTxt(rec.hit, rec.decided) : Math.round(rec.hit * 100) + '% of ' + rec.decided)
-      : (isTakeNote(x.title) ? 'take note' : 'record building');
-    return '<div class="mk-sig" onclick="LAB.player(\'' + key + '\',\'' + jsq(x.name) + '\')"><b>' + esc(x.title) + '</b> <i>· ' + recTxt + '</i>'
-      + '<div>' + esc(x.name) + (x.bet ? ' — ' + esc(x.bet) : '') + '</div></div>';
+      ? (isTakeNote(title) ? 'take note, ' + noteTxt(rec.hit, rec.decided) : Math.round(rec.hit * 100) + '% of ' + rec.decided)
+      : (isTakeNote(title) ? 'take note' : 'record building');
+    return '<div class="mk-sigt"><div class="mk-sigh"><b>' + esc(title) + '</b><i>' + recTxt + '</i></div>'
+      + byT[title].map(function(x){
+          return '<button type="button" class="mk-sig" onclick="LAB.player(\'' + key + '\',\'' + jsq(x.name) + '\')"><b>' + esc(x.name) + '</b>'
+            + (x.bet ? '<span>' + esc(x.bet) + '</span>' : '') + '</button>'; }).join('') + '</div>';
   }).join('');
   var degen = '<div class="mk-box"><div class="mk-bb"><div class="mk-rh" style="margin:0">DEGEN SIGNALS · THIS GAME</div>'
     + (rows ? '<div class="mk-dim">Each tile with its graded hit rate, from the signal ledger.</div>' + rows
@@ -33277,6 +33344,7 @@ window.LAB = {
              html: ddNbaQuarters(key, { name:name }, 'points') };
   },
   bkTab: function(t){ state.view.bkTab = t; state.view.bkOpen = null; render(); },
+  bkAll: function(id){ state.view.bkAll = state.view.bkAll || {}; state.view.bkAll[id] = !state.view.bkAll[id]; render(); },
   dgTip: function(el, pinned){ if (!pinned && !(window.matchMedia && window.matchMedia('(hover:hover)').matches)) return; dgTipOpen(el, pinned); },
   dgTipOut: dgTipOut, dgGo: dgGo,
   dgTipProbe: function(key, title, name){ return dgTipFacts(key, title, name); },

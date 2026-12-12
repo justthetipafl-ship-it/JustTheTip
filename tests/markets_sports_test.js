@@ -74,7 +74,7 @@ const WANT = {
        '(' + r.l5.join(' ') + ')');
     ok('the ladder offers rungs the books have posted',
        // drawn or folded: a tab with several markets opens on its first section only
-       Object.keys(r.rung).length > 0 && /<b>(To Score )?N\+ /.test(html));
+       Object.keys(r.rung).length > 0 && /<b>[^<]* milestones</.test(html));
     // a player with no main line has no Over/Under row; his row is on the ladder
     const xid = W.mkt + (r.ln ? '|ou|' : '|lad|') + r.name;
     LAB.bkOpen(xid); await t.wait(250);

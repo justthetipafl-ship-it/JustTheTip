@@ -34,7 +34,7 @@ function ok(what, cond, extra) {
   LAB.focus('nba', (S.data.fixture || []).indexOf(g));
   await t.wait(300);
   let html = t.app().innerHTML;
-  ok('with it on, a game opens on market tabs', /mk-tabs/.test(html) && /Points — Over \/ Under/.test(html), '(' + rows.length + ' players priced)');
+  ok('with it on, a game opens on market tabs', /mk-tabs/.test(html) && /Points over\/under/.test(html), '(' + rows.length + ' players priced)');
   ok('and the Research switch is offered', /LAB\.bkMode\('research'\)/.test(html));
 
   // ---- one row, re-derived ----------------------------------------------------------------------
@@ -91,7 +91,7 @@ function ok(what, cond, extra) {
        r.vs && r.vs.n === vsLogs.length && Math.abs(r.vs.avg - vsLogs.reduce((a, b) => a + b, 0) / vsLogs.length) < 1e-9
        && r.vs.over === vsLogs.filter(v => v > r.ln.line).length, '(' + r.vs.over + '/' + r.vs.n + ' v ' + r.opp + ')');
     ok('and it is printed under his season line',
-       html.indexOf('v ' + r.opp + ' · <b>' + r.vs.over + '/' + r.vs.n + '</b> over · avg <b>' + r.vs.avg.toFixed(1) + '</b>') >= 0);
+       html.indexOf('v ' + r.opp + ': <b>' + r.vs.over + '/' + r.vs.n + '</b> over, avg <b>' + r.vs.avg.toFixed(1) + '</b>') >= 0);
   } else ok('a player with no games against the opponent says so', r.vs === null && /no games on file/.test(html));
 
   // ---- the ladder --------------------------------------------------------------------------------
@@ -100,7 +100,7 @@ function ok(what, cond, extra) {
     .filter(o => o.player === r.name && o.market === 'points' && o.over != null && Math.ceil(+o.line) === N);
   ok('a rung is the best price for N+ across main and alternate lines',
      r.rung[N].price === Math.max(...all.map(o => +o.over)), '(' + N + '+ @ ' + r.rung[N].price + ')');
-  ok('the ladder section is drawn with rung columns', /To Score N\+ Points/.test(html) && /<span>20\+<\/span>/.test(html));
+  ok('the ladder section is drawn with rung columns', /Points milestones/.test(html) && /<span>20\+<\/span>/.test(html));
   ok('with hit counts under the prices', /<small>\d+\/10<\/small>/.test(html));
 
   // ---- degen ------------------------------------------------------------------------------------
