@@ -8,7 +8,7 @@
  *  2. The calibration is fitted on a line near a player's average. Applied to every rung it pulled
  *     everything toward 50%: on 103,588 archived NBA rungs it said 37% where 12% happened and 59%
  *     where 96% did. It is now a shift worked out at his main line and carried along his ladder.
- *  3. The record cap, a patch for (2) that anchored stars to the league's rate, is off.
+ *  3. The record cap anchored stars to the league's rate; it is anchored to the player's own record.
  * The live layout keeps its card.
  */
 const { boot } = require('./harness');
@@ -85,8 +85,22 @@ function ok(what, cond, extra) {
     ok('at his main line the figure is exactly the fitted calibration', n > 0 && same === n, same + ' of ' + n);
     ok('an easier line is more likely than his main line, a harder one less', mono === n, mono + ' of ' + n);
     ok('ten either side of his line is no longer squeezed toward 50%', wide === n && atSpread / n > 0.5, 'was ' + (flatSpread / n).toFixed(2) + ', is ' + (atSpread / n).toFixed(2));
-    const any = Object.keys(by)[0], pr = LAB.calAtProbe('nba', any, 'points', by[any].line - 8);
-    ok('the record cap leaves the figure alone', Math.abs(LAB.capProbe('nba', any, 'points', by[any].line - 8, 'over', pr.at) - pr.at) < 1e-9);
+    // the cap is anchored to his own record: a star's main line is not dragged toward the league's rate
+    let stars = 0, held = 0;
+    Object.keys(by).forEach(name => {
+      const line = by[name].line, logs = S.idx.logsByName[name] || [];
+      const vals = logs.map(r => r.points).filter(v => v != null);
+      if (line < 20 || vals.length < 40) return;
+      const own = vals.filter(v => v > line).length / vals.length;
+      const season = logs.filter(r => String(r.Year || r.year) === String(Math.max(...logs.map(x => +(x.Year || x.year) || 0)))).map(r => r.points).filter(v => v != null);
+      if (season.length < 10) return;
+      stars++;
+      const floor = (season.filter(v => v > line).length + 10 * own) / (season.length + 10) + 0.05;
+      const c = LAB.capProbe('nba', name, 'points', line, 'over', 0.99);
+      if (Math.abs(c - Math.min(0.99, floor)) < 0.011) held++;
+    });
+    if (!stars) console.log('  skip - no 20+ points main line with 40 games on file');
+    else ok('the record cap is his own record, not the league\u2019s', held === stars, held + ' of ' + stars);
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);

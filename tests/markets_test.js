@@ -174,7 +174,8 @@ function ok(what, cond, extra) {
   let home = t.app().innerHTML;
   const hp = LAB.bkHomeProbe();
   const nNba = (hp.sports.live.find(x => x.k === 'nba') || { games: [] }).games.length;
-  ok('the home page is a card per game coming up', /NBA · Coming up/.test(home) && (home.match(/class="mk-card"/g) || []).length >= nNba && nNba > 0, '(' + nNba + ' NBA games)');
+  // with every sport on, a sport shows its next six and a button to the rest (12 Dec 2026)
+  ok('the home page is a card per game coming up, six a sport', /NBA · Coming up/.test(home) && (home.match(/class="mk-card"/g) || []).length >= Math.min(6, nNba) && nNba > 0 && (nNba <= 6 || /All \d+ NBA games/.test(home)), '(' + nNba + ' NBA games)');
   ok('with the same rails as the game page', /class="mk-left"/.test(home) && /class="mk-right"/.test(home) && /Check My Bet/.test(home));
   ok('the old sport toggles and day bands are not drawn', !/class="sports"/.test(home) && !/class="dayband"/.test(home));
   ok('a card for this game shows how many players are priced', />\d+<\/b> players priced/.test(home));
