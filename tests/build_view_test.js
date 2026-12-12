@@ -47,6 +47,23 @@ function ok(what, cond, extra) {
   const tx = d.querySelector('.mk-main').textContent;
   ok('no "+EV" or "priced against" wording in the builder', !/\+EV|priced against|Against the price/.test(tx));
 
+  // ---- Bet DNA is gone from the new layout
+  LAB.bkMode('markets'); await t.wait(500);
+  const fx = S.data.fixture || []; let pr = null;
+  for (let i = 0; i < Math.min(fx.length, 12) && !pr; i++) {
+    LAB.focus('nba', i); if (!V.focus) break;
+    pr = LAB.bkProbe('nba', V.focus.g, 'points').rows.filter(x => x.ln && x.ln.over && x.ln.under)[0] || null;
+  }
+  if (!pr) console.log('  skip - no two-way NBA points line to open in Check My Bet');
+  else {
+    V.cmbLegs = []; LAB.bkLeg('nba', pr.name, 'points', Math.ceil(pr.ln.line)); await t.wait(400);
+    if (!V.cmbOpen) { LAB.bkCheck(); await t.wait(600); }
+    const cb = [...d.querySelectorAll('.cmb-modal button')].map(b => b.textContent.trim());
+    ok('Check My Bet offers Deep dive and no Bet DNA', cb.includes('Deep dive') && !cb.some(x => /Bet DNA/.test(x)), cb.filter(x => !/\$/.test(x)).join(', '));
+    LAB.cmbDeep(); await t.wait(900);
+    const dm = d.querySelector('.dd-modal');
+    ok('Deep Dive has no cover DNA tile and no Bet DNA button', !!dm && !/cover DNA|Bet DNA/i.test(dm.textContent));
+  }
   // ---- the model figure along a ladder
   const odds = S.data.odds || {}, rows = [].concat(odds.lines || [], odds.alt || []);
   const two = rows.filter(r => r && r.market === 'points' && r.over != null && r.under != null && S.idx.byName[r.player] && (S.idx.logsByName[r.player] || []).length >= 20);
