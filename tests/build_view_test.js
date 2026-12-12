@@ -63,6 +63,15 @@ function ok(what, cond, extra) {
     LAB.cmbDeep(); await t.wait(900);
     const dm = d.querySelector('.dd-modal');
     ok('Deep Dive has no cover DNA tile and no Bet DNA button', !!dm && !/cover DNA|Bet DNA/i.test(dm.textContent));
+    // Deep Dive audit, 12 Dec 2026
+    const jump = [...dm.querySelectorAll('.dd-jump button')], secs = [...dm.querySelectorAll('.dd-sec[id^="dd-s"]')];
+    ok('Deep Dive has a jump row with one button a section', jump.length >= 3 && jump.length === secs.length, jump.length + ' buttons, ' + secs.length + ' sections');
+    const drv = [...dm.querySelectorAll('.dd-drv:not(.dd-drvh) .dd-dn')].map(e => e.textContent);
+    ok('no yes/no column among "what moves this market"', drv.length > 0 && !drv.some(x => /^(Starter|Started|Won|At home)$/i.test(x)), drv.join(', '));
+    ok('its columns are headed', !!dm.querySelector('.dd-drvh') && /against his season/.test(dm.querySelector('.dd-drvh').textContent));
+    ok('no "tonight", "vig" or "my card" in the Deep Dive', !/tonight|\bvig\b|my card/i.test(dm.textContent));
+    t.w.document.dispatchEvent(new t.w.KeyboardEvent('keydown', { key: 'Escape' })); await t.wait(300);
+    ok('Escape closes the Deep Dive and leaves Check My Bet open', !d.querySelector('.dd-modal') && !!d.querySelector('.cmb-modal'));
   }
   // ---- the model figure along a ladder
   const odds = S.data.odds || {}, rows = [].concat(odds.lines || [], odds.alt || []);

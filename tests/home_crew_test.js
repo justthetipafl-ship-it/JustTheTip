@@ -60,6 +60,21 @@ function ok(what, cond, extra) {
   ok('and nothing that is gone or off-brand', !/Bet DNA|EPL|\bclubs?\b|\bmen\b|fonts\.googleapis/i.test(guide));
   ok('it links back to staging, not the live page', /href="\/tests\/"/.test(guide));
   ok('the "against" text colour is one token, and it is the apricot', /--bad:#f4a66e/.test(page) && !/(^|[^a-z-])color:#f97316/.test(page));
+  // login, settings and the every-book panel
+  ok('the login card speaks plainly about a wrong password', /That is not this week\\u2019s password/.test(page) && !/Incorrect password/.test(page));
+  ok('the Unlock button is not in the "it landed" green', /\.auth-btn\{[^}]*background:#efe9da/.test(page));
+  LAB.bkForce(true); LAB.settings(true); await t.wait(300);
+  t.w.document.dispatchEvent(new t.w.KeyboardEvent('keydown', { key: 'Escape' })); await t.wait(300);
+  ok('Escape closes Settings', !V.settings && !d.getElementById('set-host').innerHTML);
+  const two = (S.data.odds && S.data.odds.lines || []).filter(r => r && r.over != null && r.under != null)[0];
+  if (!two) console.log('  skip - no two-way line on file for the every-book panel');
+  else {
+    LAB.books('nba', two.player, two.market, two.line); await t.wait(400);
+    const bk = d.querySelector('.bk');
+    ok('the every-book panel heads its columns and calls a two-way line over/under', !!bk && /Bookmaker\s*Over\s*Under/.test(bk.querySelector('.bk-hd').textContent) && /over\/under /.test(bk.querySelector('.pp-sub').textContent), bk && bk.querySelector('.pp-sub').textContent);
+    t.w.document.dispatchEvent(new t.w.KeyboardEvent('keydown', { key: 'Escape' })); await t.wait(300);
+    ok('Escape closes it', !V.books);
+  }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
