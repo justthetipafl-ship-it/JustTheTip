@@ -384,7 +384,79 @@ def jtt_market(key, mkmap):
     return mkmap.get(base), key.endswith('_milestones')
 
 
+# ---- GAME MARKETS: ONE MAIN LINE, EVERY BOOK'S PRICE AT IT (12 Dec 2026) -----------------------
+# The feed sends each book's whole ladder of alternate lines. Three things went wrong with that:
+#   - the line kept the LAST home outcome and the LAST away outcome a book sent, whichever
+#     alternates those happened to be, so the two sides did not belong to the same bet:
+#     "CLE -4.5 / ATL -1.5" - both teams giving a start. 3 of 15 NFL games, 1 of 8 NBA.
+#   - "main" meant the over price nearest $1.90 at any book, which can be an alternate
+#     ($1.90 over / $1.76 under) and is one book's opinion.
+#   - only that one book's price was kept, so a line or a total could not be compared across books.
+# Now: each book's main line is its most evenly priced pair; the game's main line is the one most
+# books agree on; and every book's price AT that line is kept alongside it. The single-book
+# shape the page already reads (line / total / teamTotal) is unchanged.
+def _even(a, b):
+    return abs(a - b)
+
+def main_pairs(by_book):
+    """by_book: {book: {point: (priceA, priceB)}} with both sides priced.
+    Returns (point, [(book, priceA, priceB)] at that point, most even first), or None."""
+    votes, best_gap = {}, {}
+    for book, pts in by_book.items():
+        if not pts:
+            continue
+        pt = min(pts, key=lambda k: (_even(*pts[k]), abs(k)))
+        votes[pt] = votes.get(pt, 0) + 1
+        best_gap[pt] = min(best_gap.get(pt, 9e9), _even(*pts[pt]))
+    if not votes:
+        return None
+    point = min(votes, key=lambda k: (-votes[k], best_gap[k], abs(k)))
+    rows = [(book, pts[point][0], pts[point][1]) for book, pts in by_book.items() if point in pts]
+    rows.sort(key=lambda r: (_even(r[1], r[2]), r[0]))
+    return point, rows
+
+def pair_spreads(rec):
+    """rec: {'home': {point: price}, 'away': {point: price}} for one book. A home side at -4.5
+    belongs with the away side at +4.5 and no other. Returns {home_point: (homePrice, awayPrice)}."""
+    out = {}
+    for pt, pr in (rec.get('home') or {}).items():
+        other = (rec.get('away') or {}).get(-pt)
+        if other:
+            out[pt] = (pr, other)
+    return out
+
+def spread_block(spreads, with_books=True):
+    got = main_pairs({b: pair_spreads(r) for b, r in spreads.items()})
+    if not got:
+        return None, None
+    pt, rows = got
+    b, hp, ap = rows[0]
+    main = {'home': pt, 'homeOdds': hp, 'away': -pt, 'awayOdds': ap, 'book': b}
+    books = [{'book': bk, 'homeOdds': h, 'awayOdds': a} for bk, h, a in sorted(rows, key=lambda r: r[0])]
+    return main, (books if with_books else None)
+
+def total_block(tl):
+    """tl: {(point, book): {'over','under'}} as the feed is read. Same rule as the line."""
+    by_book = {}
+    for (pt, book), rec in tl.items():
+        if rec.get('over') and rec.get('under'):
+            by_book.setdefault(book, {})[pt] = (rec['over'], rec['under'])
+    got = main_pairs(by_book)
+    if not got:
+        return None, None
+    pt, rows = got
+    b, o, u = rows[0]
+    return ({'points': pt, 'over': o, 'under': u, 'book': b},
+            [{'book': bk, 'over': ov, 'under': un} for bk, ov, un in sorted(rows, key=lambda r: r[0])])
+
+# What the team-total markets actually sent on the last transform: they have been asked for (and
+# paid for) in four sports and not one has ever reached the output, and no real payload for them
+# has been seen. main() prints this so the next run's log says why.
+TEAM_TOTAL_SEEN = {'outcomes': 0, 'placed': 0, 'sample': None}
+
 def transform(resp, mkmap, sport, ref=False):
+    if not ref:
+        TEAM_TOTAL_SEEN.update({'outcomes': 0, 'placed': 0, 'sample': None})
     games = group_games(resp)
     lines_map, alt_map, books, match_odds = {}, {}, set(), []
     for g in games:
@@ -398,8 +470,9 @@ def transform(resp, mkmap, sport, ref=False):
         totals = {}
         spreads = {}       # (book) -> {'home':{point,price}, 'away':{point,price}}
         spreads1h = {}     # same shape, for the 1st-half line
-        team_totals = {}   # jk -> {(side,book): {'points','over','under'}}
+        team_totals = {}   # (jk, side, book, point) -> {'over','under'}
         h2h1h = {}
+        h2h_books = []     # every book's head-to-head, not only the first
         for bk in g.get('bookmakers', []):
             book = bk.get('name', '')
             if is_probe_book(book) or is_ex_book(book):   # a probe is never used; an exchange has its own block
@@ -438,16 +511,16 @@ def transform(resp, mkmap, sport, ref=False):
                             mo['h2h1H'] = h
                     continue
                 if key == LINE_1H_KEY:
-                    rec = spreads1h.setdefault(book, {})
+                    rec = spreads1h.setdefault(book, {'home': {}, 'away': {}})
                     for o in outs:
                         pt, pr = o.get('point'), o.get('price')
                         nm = (o.get('name') or '')
                         if pt is None or not pr:
                             continue
                         if nm in (home_raw, home) or nm.lower() == 'home':
-                            rec['home'] = (float(pt), pr)
+                            rec['home'][float(pt)] = pr
                         elif nm in (away_raw, away) or nm.lower() == 'away':
-                            rec['away'] = (float(pt), pr)
+                            rec['away'][float(pt)] = pr
                     continue
                 if key in TEAM_TOTAL_KEYS:
                     jk = TEAM_TOTAL_KEYS[key]
@@ -456,20 +529,28 @@ def transform(resp, mkmap, sport, ref=False):
                         nm = (o.get('name') or '')
                         side_src = o.get('team') or o.get('description') or nm
                         low_side = (side_src or '').lower()
+                        if not ref:
+                            TEAM_TOTAL_SEEN['outcomes'] += 1
+                            if TEAM_TOTAL_SEEN['sample'] is None:    # field names and one outcome, no prices needed
+                                TEAM_TOTAL_SEEN['sample'] = {'market': key, 'home': home_raw, 'away': away_raw,
+                                                             'outcome': {k: o.get(k) for k in sorted(o) if k != 'price'}}
                         if pt is None or not pr:
                             continue
-                        if side_src in (home_raw, home) or 'home' in low_side or home_raw.lower() in low_side:
+                        # the team can arrive as its own field, in a description, or inside the outcome
+                        # name ("Miami Dolphins Over"); try each before giving the outcome up
+                        hay = ' '.join(str(o.get(k) or '') for k in ('team', 'team_name', 'participant', 'description', 'name')).lower()
+                        if side_src in (home_raw, home) or (home_raw and home_raw.lower() in hay) or ' home' in ' ' + hay:
                             side = 'home'
-                        elif side_src in (away_raw, away) or 'away' in low_side or away_raw.lower() in low_side:
+                        elif side_src in (away_raw, away) or (away_raw and away_raw.lower() in hay) or ' away' in ' ' + hay:
                             side = 'away'
                         else:
                             continue
                         uo = nm.lower()
-                        rec = team_totals.setdefault((jk, side, book), {'points': float(pt), 'over': None, 'under': None})
-                        if uo.startswith('u'):
-                            rec['under'] = pr
-                        else:
-                            rec['over'] = pr
+                        is_under = uo.startswith('u') or ' under' in ' ' + uo
+                        rec = team_totals.setdefault((jk, side, book, float(pt)), {'over': None, 'under': None})
+                        rec['under' if is_under else 'over'] = pr
+                        if not ref:
+                            TEAM_TOTAL_SEEN['placed'] += 1
                     continue
                 if key in ('head_to_head', 'head_to_head_3_way'):
                     if 'h2h' not in mo:                       # first book that carries it
@@ -488,18 +569,32 @@ def transform(resp, mkmap, sport, ref=False):
                         if h.get('home') and h.get('away'):
                             h['book'] = book
                             mo['h2h'] = h
+                    hb = {'book': book}
+                    for o in outs:
+                        nm, pr = (o.get('name') or ''), o.get('price')
+                        if not pr:
+                            continue
+                        low = nm.lower()
+                        if low == 'home' or nm == home_raw or nm == home:
+                            hb['home'] = pr
+                        elif low == 'away' or nm == away_raw or nm == away:
+                            hb['away'] = pr
+                        elif low == 'draw':
+                            hb['draw'] = pr
+                    if hb.get('home') and hb.get('away'):
+                        h2h_books.append(hb)
                     continue
                 if key == 'alternate_lines':
-                    rec = spreads.setdefault(book, {})
+                    rec = spreads.setdefault(book, {'home': {}, 'away': {}})
                     for o in outs:
                         pt, pr = o.get('point'), o.get('price')
                         nm = (o.get('name') or '')
                         if pt is None or not pr:
                             continue
                         if nm in (home_raw, home) or nm.lower() == 'home':
-                            rec['home'] = (float(pt), pr)
+                            rec['home'][float(pt)] = pr
                         elif nm in (away_raw, away) or nm.lower() == 'away':
-                            rec['away'] = (float(pt), pr)
+                            rec['away'][float(pt)] = pr
                     continue
                 if key in TOTAL_KEYS:
                     tl = totals.setdefault(TOTAL_KEYS[key], {})
@@ -530,43 +625,30 @@ def transform(resp, mkmap, sport, ref=False):
                         rec['under'] = price
                     else:
                         rec['over'] = price
-        best_sp = None
-        for book, rec in spreads.items():
-            if 'home' in rec and 'away' in rec:
-                d = abs(rec['home'][1] - 1.90)
-                if best_sp is None or d < best_sp[0]:
-                    best_sp = (d, {'home': rec['home'][0], 'homeOdds': rec['home'][1],
-                                    'away': rec['away'][0], 'awayOdds': rec['away'][1], 'book': book})
-        if best_sp:
-            mo['line'] = best_sp[1]
-        best_sp1h = None
-        for book, rec in spreads1h.items():
-            if 'home' in rec and 'away' in rec:
-                d = abs(rec['home'][1] - 1.90)
-                if best_sp1h is None or d < best_sp1h[0]:
-                    best_sp1h = (d, {'home': rec['home'][0], 'homeOdds': rec['home'][1],
-                                      'away': rec['away'][0], 'awayOdds': rec['away'][1], 'book': book})
-        if best_sp1h:
-            mo['line1H'] = best_sp1h[1]
-        team_best = {}   # jk -> {'home':{...}, 'away':{...}}
-        for (jk, side, book), rec in team_totals.items():
-            if rec['over'] and rec['under']:
-                d = abs(rec['over'] - 1.90)
-                cur = team_best.setdefault(jk, {})
-                if side not in cur or d < cur[side][0]:
-                    cur[side] = (d, {'points': rec['points'], 'over': rec['over'], 'under': rec['under'], 'book': book})
-        for jk, sides in team_best.items():
-            if 'home' in sides and 'away' in sides:
-                mo[jk] = {'home': sides['home'][1], 'away': sides['away'][1]}
+        line, line_books = spread_block(spreads)
+        if line:
+            mo['line'] = line
+            mo['lineBooks'] = line_books
+        line1h, _ = spread_block(spreads1h, with_books=False)
+        if line1h:
+            mo['line1H'] = line1h
+        if h2h_books:
+            mo['h2hBooks'] = sorted(h2h_books, key=lambda r: r['book'])
+        tt = {}   # jk -> side -> {(point, book): {'over','under'}}
+        for (jk, side, book, pt), rec in team_totals.items():
+            tt.setdefault(jk, {}).setdefault(side, {})[(pt, book)] = rec
+        for jk, sides in tt.items():
+            hm, hb = total_block(sides.get('home') or {})
+            aw, ab = total_block(sides.get('away') or {})
+            if hm and aw:
+                mo[jk] = {'home': hm, 'away': aw}
+                mo[jk + 'Books'] = {'home': hb, 'away': ab}
         for tk, tl in totals.items():
-            best = None
-            for (pt, book), rec in tl.items():
-                if rec['over'] and rec['under']:
-                    d = abs(rec['over'] - 1.90)               # the balanced main line
-                    if best is None or d < best[0]:
-                        best = (d, {'points': pt, 'over': rec['over'], 'under': rec['under'], 'book': book})
-            if best:
-                mo[tk] = best[1]
+            main, tbooks = total_block(tl)
+            if main:
+                mo[tk] = main
+                if tk == 'total':                 # every book's price at the main game total
+                    mo['totalBooks'] = tbooks
         if mo.get('h2h') or mo.get('line') or mo.get('total') or mo.get('totalCorners') or mo.get('totalCards') or mo.get('h2h1H') or mo.get('line1H') or mo.get('total1H') or mo.get('totalTds') or mo.get('teamTotal') or mo.get('teamTotal1H') or mo.get('totalShots') or mo.get('totalSOT'):
             match_odds.append(mo)
 
@@ -719,8 +801,67 @@ def write_opening(out_path, data, pg=None):
     return added, len(opened)
 
 
+def selftest():
+    """Game markets, on a made-up game shaped like the feed. No network, no key."""
+    def mk(key, outs): return {'key': key, 'outcomes': outs}
+    def o(name, point, price, **kw):
+        d = {'name': name, 'price': price}
+        if point is not None: d['point'] = point
+        d.update(kw); return d
+    H, A = 'Cleveland Browns', 'Atlanta Falcons'
+    def book(name, lines, totals, h2h, tts=None):
+        ms = [mk('head_to_head', [o(H, None, h2h[0]), o(A, None, h2h[1])]),
+              mk('alternate_lines', [x for pt, hp, ap in lines for x in (o(H, pt, hp), o(A, -pt, ap))]),
+              mk('alternate_total_points', [x for pt, ov, un in totals for x in (o('Over', pt, ov), o('Under', pt, un))])]
+        if tts:
+            ms.append(mk('alternate_team_total_points', tts))
+        return {'name': name, 'markets': ms}
+    resp = {'sport': 'NFL', 'games': [{'game': {'home_team': H, 'away_team': A, 'commence_time': '2026-12-13T18:00:00Z'},
+      'bookmakers': [
+        # the alternates are listed AFTER the main line, which is what used to be kept
+        book('Bet365',    [(-2.5, 1.91, 1.91), (-4.5, 2.40, 1.55), (-1.5, 1.70, 2.15)], [(41.5, 1.90, 1.90), (36.0, 1.40, 2.90)], (1.58, 2.46),
+             [o('Over', 21.5, 1.87, description=H), o('Under', 21.5, 1.87, description=H),
+              o('Over', 19.5, 1.90, description=A), o('Under', 19.5, 1.84, description=A), o('Over', 23.5, 2.60, description=A)]),
+        book('Sportsbet', [(-2.5, 1.88, 1.92), (-3.5, 2.10, 1.72)], [(41.5, 1.87, 1.93), (42.5, 2.00, 1.80)], (1.60, 2.40),
+             [o(H + ' Over', 21.5, 1.85), o(H + ' Under', 21.5, 1.90), o(A + ' Over', 19.5, 1.88), o(A + ' Under', 19.5, 1.88)]),
+        book('TAB',       [(-3.0, 1.90, 1.90), (-2.5, 1.80, 2.00)], [(42.0, 1.90, 1.90)], (1.57, 2.45)),
+      ]}]}
+    got = transform(resp, {}, 'NFL')
+    mo = got['matchOdds'][0]
+    fails = []
+    def ok(what, cond, extra=''):
+        print(('  ok   ' if cond else '  FAIL ') + what + (' ' + str(extra) if extra and not cond else ''))
+        if not cond: fails.append(what)
+    ln = mo.get('line') or {}
+    ok('the two sides of the line belong to the same bet', ln.get('home') == -ln.get('away'), ln)
+    ok('the main line is the one most books price evenly (-2.5), not a trailing alternate', ln.get('home') == -2.5, ln)
+    ok('its price is from the most evenly priced book', (ln.get('homeOdds'), ln.get('awayOdds'), ln.get('book')) == (1.91, 1.91, 'Bet365'), ln)
+    lb = mo.get('lineBooks') or []
+    ok('every book that prices the main line is kept, with both sides', [b['book'] for b in lb] == ['Bet365', 'Sportsbet', 'TAB']
+       and lb[2] == {'book': 'TAB', 'homeOdds': 1.80, 'awayOdds': 2.00}, lb)
+    tot = mo.get('total') or {}
+    ok('the main total is the evenly priced one most books post (41.5), not the alternate at 36', tot.get('points') == 41.5 and tot.get('over') == 1.90 and tot.get('under') == 1.90, tot)
+    ok('a book that does not post the main total is left out of its list, not shown at another line',
+       [b['book'] for b in (mo.get('totalBooks') or [])] == ['Bet365', 'Sportsbet'], mo.get('totalBooks'))
+    ok('the first book\'s head-to-head is still the one the page reads', mo.get('h2h') == {'home': 1.58, 'away': 2.46, 'book': 'Bet365'}, mo.get('h2h'))
+    ok('and every book\'s head-to-head is kept beside it', [(b['book'], b['home'], b['away']) for b in (mo.get('h2hBooks') or [])]
+       == [('Bet365', 1.58, 2.46), ('Sportsbet', 1.60, 2.40), ('TAB', 1.57, 2.45)], mo.get('h2hBooks'))
+    tt = mo.get('teamTotal') or {}
+    ok('a team total is read whether the team is in a description or in the outcome name',
+       (tt.get('home') or {}).get('points') == 21.5 and (tt.get('away') or {}).get('points') == 19.5, tt)
+    ok('a team total with only one side priced (23.5 over) is never a main line', (tt.get('away') or {}).get('over') == 1.88, tt)
+    ok('what the team-total markets sent is counted for the log', TEAM_TOTAL_SEEN['outcomes'] == 9 and TEAM_TOTAL_SEEN['placed'] == 9
+       and TEAM_TOTAL_SEEN['sample'] and 'price' not in TEAM_TOTAL_SEEN['sample']['outcome'], TEAM_TOTAL_SEEN)
+    ok('pair_spreads drops a side with no mirror', pair_spreads({'home': {-4.5: 1.9, -1.5: 2.5}, 'away': {4.5: 1.9}}) == {-4.5: (1.9, 1.9)})
+    ok('no game markets, no block', main_pairs({}) is None and total_block({})[0] is None and spread_block({})[0] is None)
+    print('\n%d checks, %d failed' % (13, len(fails)))
+    return 1 if fails else 0
+
+
 def main():
     argv = sys.argv[1:]
+    if '--selftest' in argv:
+        sys.exit(selftest())
     force, window, pos, i = False, 3, [], 0
     within, every = None, None
     while i < len(argv):
@@ -824,6 +965,12 @@ def main():
         json.dump(data, fh, separators=(',', ':'))
     added, held = write_opening(out_path, data, player_games(resp))
     print('%s opening lines: +%d new, %d held' % (sport, added, held))
+    tts = TEAM_TOTAL_SEEN
+    if any(k in TEAM_TOTAL_KEYS for k in markets):
+        n_tt = sum(1 for m in data['matchOdds'] if m.get('teamTotal'))
+        print('%s team totals: %d outcomes received, %d matched to a side, %d of %d games with one%s' % (
+            sport, tts['outcomes'], tts['placed'], n_tt, len(data['matchOdds']),
+            '' if tts['sample'] is None else ' | first outcome: ' + json.dumps(tts['sample'])[:400]))
     print('%s odds: %d lines, %d alt, %d books, %d games (credits ~%d)' % (
         sport, len(data['lines']), len(data['alt']), len(data['bookNames']), len(data['matchOdds']),
         len(markets) * math.ceil(len(BOOKMAKERS + REF_BOOKS + EX_BOOKS + PROBE_BOOKS) / 5)))

@@ -37,7 +37,8 @@ for (const dir of SPORTS){
   const two = (odds.books && odds.books.length ? odds.books : (odds.lines || []));
   const alt = odds.alt || [];
   const rows = two.concat(alt).filter(r => r && r.player && r.market && r.line != null);
-  if (!rows.length){ console.log(`${dir}: no priced rows, skipped`); continue; }
+  const games = (odds.matchOdds || []).filter(m => m && m.home && m.away);
+  if (!rows.length && !games.length){ console.log(`${dir}: no priced rows, skipped`); continue; }
 
   // Best available price per player/market/line. Keep the under too: Death Riders are priced
   // off it, and only two-way rows carry one.
@@ -98,18 +99,44 @@ for (const dir of SPORTS){
     merged[k] = r;
   }
   const rowsOut = Object.values(merged);
+
+  /* GAME MARKETS (12 Dec 2026). The archive kept player rows only, so the head-to-head, the line
+     and the total had no history at all: nothing to grade a match bet against and nothing to
+     test a read on. Each game's block is kept as last seen BEFORE its start - a game stays in
+     the feed after it begins and its prices then are in-play prices, which are not a close.
+     `open` is the first block ever seen for it and is never overwritten. */
+  const startOf = {};
+  for (const g of fixture){
+    const t = Date.parse(g.utc || '');
+    if (isFinite(t)){ startOf[`${g.home}|${g.away}`] = t; if (g.homeAbbr && g.awayAbbr) startOf[`${g.homeAbbr}|${g.awayAbbr}`] = t; }
+  }
+  const mMerged = {}, seenMs = Date.parse(seenAt);
+  let mKept = 0, mNew = 0, mLive = 0;
+  if (prior && Array.isArray(prior.matchOdds)) for (const m of prior.matchOdds) mMerged[`${m.home}|${m.away}`] = m;
+  for (const m of games){
+    const k = `${m.home}|${m.away}`, had = mMerged[k], st = startOf[k];
+    if (st != null && isFinite(seenMs) && seenMs >= st){ mLive++; continue; }   // already started: keep what we had
+    const row = Object.assign({}, m, { seen:seenAt, first:had && had.first ? had.first : seenAt });
+    const openOf = x => { const o = {}; ['h2h', 'line', 'total', 'teamTotal', 'h2h1H', 'line1H', 'total1H', 'totalTds'].forEach(f => { if (x[f]) o[f] = x[f]; }); return o; };
+    row.open = had && had.open ? had.open : openOf(m);
+    if (had) mKept++; else mNew++;
+    mMerged[k] = row;
+  }
+  const matchOut = Object.values(mMerged);
   const pulls = ((prior && prior.pulls) || []).concat([seenAt]).filter((v, i, a) => a.indexOf(v) === i).slice(-200);
 
   const body = { sport:dir, captured:captured,
                  firstCaptured: (prior && prior.firstCaptured) || captured,
                  oddsUpdated: seenAt,                    // when the prices were pulled, not saved
                  pulls:pulls, rows:rowsOut.length, sourceRows:rows.length,
-                 fixture: (fixture.length ? fixture : ((prior && prior.fixture) || [])), odds:rowsOut };
+                 fixture: (fixture.length ? fixture : ((prior && prior.fixture) || [])), odds:rowsOut,
+                 matchOdds: matchOut };
 
   fs.writeFileSync(file, zlib.gzipSync(Buffer.from(JSON.stringify(body)), { level: 9 }));
   const kb = (fs.statSync(file).size / 1024).toFixed(0);
   console.log(`${dir}: ${rows.length} rows -> ${added} new, ${updated} repriced, ${carried} carried `
     + `= ${rowsOut.length} bets over ${pulls.length} pull(s), ${kb} KB -> ${dir}/odds-history/${today}.json.gz`);
+  console.log(`${dir}: game markets ${mNew} new, ${mKept} repriced, ${mLive} left alone (started) = ${matchOut.length} games`);
   wrote++;
 }
 console.log(wrote ? `\nsnapshotted ${wrote} sport(s) for ${today}` : '\nnothing snapshotted');
