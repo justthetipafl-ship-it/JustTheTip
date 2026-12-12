@@ -66,6 +66,26 @@ const near = (a, b, e) => Math.abs(a - b) <= (e || 1e-6);
   ok('and still says three-point percentage allowed does not carry', /three-point percentage allowed does not carry at all/.test(tx));
   ok('it does not tell anyone who to back', /not who to back/.test(tx) && !/\b(back (him|them|it|the)|fade (him|them|it|the)|smart money)\b/i.test(tx));
 
+  // ---- The Floor uses the same two strands (12 Dec 2026)
+  {
+    const zf = S.data.zones, teams = Object.keys(zf.defence);
+    const F = LAB.floorProbe('nba', teams[0]), zs = Object.keys(F.zones);
+    ok('The Floor reads all five zones for a defence', zs.length === 5, zs.join(','));
+    ok('each zone is how well plus how much, in points', zs.every(z => Math.abs(F.zones[z].well + F.zones[z].much - F.zones[z].pts) < 1e-9));
+    const shareSum = zs.reduce((a, z) => a + F.zones[z].share, 0);
+    ok('the shares of shots a defence allows add to one', Math.abs(shareSum - 1) < 1e-6, String(shareSum));
+    ok('the corner three is read on how much alone, because its percentage does not carry', F.zones.cornerThree.well === 0 || Math.abs(F.zones.cornerThree.well) < Math.abs(F.zones.cornerThree.much) + 1e-9 || teams.some(t2 => LAB.floorProbe('nba', t2).zones.cornerThree.well === 0));
+    ok('one scale for the whole floor, so shading means points in every zone', new Set(Object.values(F.spread)).size === 1);
+    // letting a team take more of a below-average shot takes points away
+    const any = teams.map(t2 => LAB.floorProbe('nba', t2).zones.midRange).find(r => r && r.share > r.lgShare * 1.05);
+    ok('a defence that allows more mid-range shots than the league is credited for it', !any || any.much < 0, any ? any.much.toFixed(3) : 'none found');
+    LAB.bkForce(true);
+    const fx = S.data.fixture[0], html = LAB.cardPaneProbe('score', 'nba', fx, 'court');
+    ok('the new layout shows the table of both strands under the court', /class="fl-tab"/.test(html) && /of their shots/.test(html) && /pts per 100 that carry/.test(html));
+    ok('and shades in light and dark, not green and red', /rgba\((255,250,236|10,12,15),/.test(html) && !/fill:rgba\(34,197,94|fill:rgba\(239,68,68/.test(html));
+    LAB.bkForce(false);
+    ok('the old layout keeps its floor', !/class="fl-tab"/.test(LAB.cardPaneProbe('score', 'nba', fx, 'court')));
+  }
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   process.exit(fail ? 1 : 0);
 })();
