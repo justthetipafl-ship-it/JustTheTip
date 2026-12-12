@@ -3468,6 +3468,19 @@
     body.mk-on .mk-main .mk-row.mk-ou .mk-ln + .mk-p::before{content:'Over';} body.mk-on .mk-main .mk-row.mk-ou .mk-ln + .mk-p + .mk-p::before{content:'Under';}
     body.mk-on .mk-main .mk-row.mk-ou .mk-p::before{display:block;font-size:12px;font-weight:500;color:var(--text-3);font-family:var(--font-body);}
   }
+
+  /* ===== CHECK MY BET, AFTER ITS AUDIT (12 Dec 2026) ============================================
+     95% of the panel was under 12px, with capital labels. Same floor as the rest of the site. */
+  body.mk-on .cmb-modal :is(.cmb-sub,.cmb-clear,.cmb-ex-h,.cmb-hint,.cmb-leg-q,.cmb-hist-pip,.cmb-sum-row,.cmb-warn,.cmb-corr,.ca-meta,.ca-vs,.ca-posted,.ca-lab,.ca-lad-now,.ca-rung,
+      .ca-cell span,.ca-bval span,.ca-blab span,.ca-line b,.ca-bt,.ca-bs,.ca-simhd b,.ca-simhd span,.ca-sim-n,.ca-simd,.ca-simwhy,.ca-sim-v,.ca-sim-g,.ca-note,.ca-note span,.cmb-leg-s,.cmb-leg-m){
+    font-size:12px;letter-spacing:0;text-transform:none;font-family:var(--font-body);}
+  body.mk-on .cmb-modal :is(.ca-note,.ca-note span,.cmb-sum-row,.cmb-corr,.ca-simwhy,.ca-posted){font-size:13px;line-height:1.5;}
+  body.mk-on .cmb-modal .ca-lab{font-family:var(--font-head);font-size:var(--fs-l);font-weight:800;color:var(--text);margin-top:var(--sp-4);}
+  body.mk-on .cmb-modal :is(.ca-nm,.ca-mkt,.ca-vt,.cmb-ttl){font-family:var(--font-head);letter-spacing:.012em;}
+  body.mk-on .cmb-modal .ca-nm{font-size:var(--fs-xl);} body.mk-on .cmb-modal .ca-mkt{font-size:var(--fs-l);}
+  body.mk-on .cmb-modal .ca-verdict{background:var(--surface-2);border-color:transparent;} body.mk-on .cmb-modal .ca-vt{font-size:var(--fs-xl);color:var(--text);}
+  body.mk-on .cmb-modal .ca-note i{color:var(--text-3);} body.mk-on .cmb-modal .ca-note{border-color:transparent;background:none;color:var(--text-2);} body.mk-on .cmb-modal .ca-note b{color:var(--text);}
+  @media (min-width:900px){ body.mk-on .cmb-modal{width:min(680px,94vw);max-width:none;} }
 </style>
 </head>
 <body class="auth-locked">
@@ -13320,10 +13333,21 @@ function cmbQnorm(p){                                   // Acklam inverse normal
   q = p-0.5; r = q*q;
   return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*q / (((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);
 }
+/* THE SAME BET, THE SAME ANSWER (12 Dec 2026). The multi figure comes from 8,000 simulated games,
+   and they were drawn from Math.random - so the same three legs read 6.9% and a fair price of
+   $14.52 on one device and 7.0% and $14.21 on another. The draws are now seeded from the legs
+   themselves: a different multi gets different draws, the same multi always gets the same ones. */
+var _cmbRng = null;
+function cmbSeed(str){
+  var h = 2166136261;
+  for (var i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+  var a = h >>> 0;
+  _cmbRng = function(){ a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
 function cmbRandn(){
-  var u = 0, v = 0;
-  while (u === 0) u = Math.random();
-  while (v === 0) v = Math.random();
+  var u = 0, v = 0, rnd = _cmbRng || Math.random;
+  while (u === 0) u = rnd();
+  while (v === 0) v = rnd();
   return Math.sqrt(-2*Math.log(u)) * Math.cos(2*Math.PI*v);
 }
 function cmbChol(R){
@@ -13368,6 +13392,7 @@ function cmbJoint(legs){
   }
   var t = legs.map(function(l){ return cmbQnorm(1 - Math.max(0.01, Math.min(0.99, l.prob))); });
   var L = cmbChol(R), M = 8000, hit = 0;
+  cmbSeed(sig);
   for (var s2=0;s2<M;s2++){
     var g = []; for (i=0;i<k;i++) g[i] = cmbRandn();
     var all = true;
@@ -14114,6 +14139,13 @@ function cmbAnalysis(l){
   else if (dirScore <= -2){ vt = 'Leans '+(isUnder ? 'Over' : 'Under'); vcls = 'bad'; }
   else { vt = 'No Clear Edge'; vcls = ''; }
 
+  /* NEW LAYOUT: THE CHECK REPORTS, IT DOES NOT RULE (12 Dec 2026). This panel opened on a badge -
+     "Leans Under", "Fade It", "Strong Play" - and ended on "priced against you", in green or
+     orange, beside a slip that says it only checks a bet against the record. Under nb the badge
+     is the model's figure beside what the price implies, every line is the same colour, and each
+     says the span it is counting (this season, or every game on file) because the two were mixed. */
+  var nb = bkOn(key);
+  if (nb){ vt = l.prob != null ? 'Model ' + Math.round(l.prob * 100) + '%' : 'No model figure'; vcls = ''; }
   var posted = cmbPosted(key, p.name, mkt);
   var ladder = cmbLadder(key, p.name, mkt);
   var dr = opp ? dvpRankFor(key, opp, p.position || p.pos, mkt) : null;
@@ -14125,9 +14157,11 @@ function cmbAnalysis(l){
     + (opp ? ' \u00b7 <b>vs '+esc(abbrOf(key, opp))+'</b>' : ' \u00b7 no fixture')+'</div></div></div>'
     + '<div class="ca-mkt">'+esc(l.label)+' '+(l.side === 'under' ? 'Under '+line : Math.ceil(line)+'+')+'</div>'
     + '<div class="ca-verdict '+vcls+'"><div class="ca-vt">'+esc(vt)+'</div>'
-      + '<div class="ca-vs">'+(score != null && isFinite(score) ? 'engine score '+score.toFixed(1) : 'no engine score')
+      + (nb ? '<div class="ca-vs">' + (l.price != null ? 'the price of $' + l.price.toFixed(2) + ' implies ' + Math.round(100 / l.price) + '%' : 'no price on this line')
+              + (opp ? ', v ' + esc(abbrOf(key, opp)) : '') + '</div></div>'
+        : '<div class="ca-vs">'+(score != null && isFinite(score) ? 'engine score '+score.toFixed(1) : 'no engine score')
       + (l.prob != null ? ' \u00b7 model '+Math.round(l.prob*100)+'%' : '')
-      + (opp ? ' \u00b7 vs '+esc(abbrOf(key, opp)) : '')+'</div></div>';
+      + (opp ? ' \u00b7 vs '+esc(abbrOf(key, opp)) : '')+'</div></div>');
 
   h += '<div class="ca-posted">'+(posted
     ? '<b>Posted '+esc(l.label)+' '+posted.line+'</b> O '+(+posted.over).toFixed(2)
@@ -14204,11 +14238,29 @@ function cmbAnalysis(l){
 
   /* analysis: every point, with its context */
   var notes = [];
-  var push = function(tone, icon, txt){ notes.push('<div class="ca-note '+tone+'"><i class="ti '+icon+'"></i><span>'+txt+'</span></div>'); };
-  push(hitPct >= 70 ? 'good' : (hitPct >= 50 ? 'warn' : 'bad'), hitPct >= 70 ? 'ti-circle-check' : 'ti-circle-x',
+  var push = function(tone, icon, txt){ notes.push('<div class="ca-note '+(nb ? 'info' : tone)+'"><i class="ti '+icon+'"></i><span>'+txt+'</span></div>'); };
+  var what = isUnder ? 'under ' + line : Math.ceil(line) + '+';
+  if (nb){
+    var curHit = cur.filter(function(r){ return cleared(r.v); }).length, ord = (dr && dr.rank != null) ? ordinalish(dr.rank) + '-most of ' + dr.total : '';
+    if (cur.length) push('info', 'ti-calendar', 'This season he has gone ' + what + ' in <b>' + curHit + ' of ' + cur.length + '</b> (' + Math.round(curHit / cur.length * 100) + '%).');
+    push('info', 'ti-history', 'Across all ' + vals.length + ' games on file: <b>' + hitAll + '</b> (' + hitPct + '%).');
+    if (seasonAvg != null) push('info', 'ti-target', 'Season average ' + dec(seasonAvg) + ', which is ' + Math.abs(seasonAvg - line).toFixed(1) + (seasonAvg >= line ? ' above' : ' below') + ' the line of ' + line + '.');
+    [['Last 3', l3], ['Last 5', l5], ['Last 10', l10]].forEach(function(w2){ if (w2[1] != null && seasonAvg) push('info', 'ti-arrow-right',
+      w2[0] + ' average ' + dec(w2[1]) + ', ' + (Math.abs(w2[1] - seasonAvg) / seasonAvg < 0.08 ? 'in line with his season' : Math.abs(w2[1] - seasonAvg).toFixed(1) + (w2[1] > seasonAvg ? ' above' : ' below') + ' his season') + '.'); });
+    push('info', 'ti-wave-sine', 'His games range from ' + dec(Math.min.apply(null, vals)) + ' to ' + dec(Math.max.apply(null, vals)) + '; a typical one is within ' + dec(sd) + ' of his average.');
+    if (dr && dr.pct != null) push('info', 'ti-shield-half', esc(abbrOf(key, opp)) + ' allow ' + Math.abs(dr.pct).toFixed(0) + '% ' + (dr.pct >= 0 ? 'more' : 'less') + ' ' + esc(l.label).toLowerCase()
+      + ' than the league to ' + esc(posShortP(p) || 'his position') + (ord ? ' (' + ord + ')' : '') + '.');
+    if (h2hRows.length){ var hv = h2hRows.filter(function(r){ return cleared(r.v); }).length;
+      push('info', 'ti-users', 'Against ' + esc(abbrOf(key, opp)) + ': ' + what + ' in <b>' + hv + ' of ' + h2hRows.length + '</b>, most recently ' + dec(h2hRows[0].v) + '.'); }
+    if (isFinite(high)) push('info', 'ti-mountain', 'Season high ' + dec(high) + '.');
+    if (l.price != null && l.prob != null) push('info', 'ti-coin', 'At $' + l.price.toFixed(2) + ' the price implies ' + Math.round(100 / l.price) + '%; the model has ' + Math.round(l.prob * 100) + '%. '
+      + (key === 'nba' ? 'On NBA lines a gap between the two of under 10 points has not been worth anything when checked.' : 'The model is one input, not a ruling.'));
+  }
+  if (!nb) push(hitPct >= 70 ? 'good' : (hitPct >= 50 ? 'warn' : 'bad'), hitPct >= 70 ? 'ti-circle-check' : 'ti-circle-x',
     'Hit rate '+hitAll+'/'+vals.length+' ('+hitPct+'%) \u2014 '
     + (hitPct >= 70 ? 'highly reliable' : hitPct >= 50 ? 'coin-flip territory' : 'rarely clears'));
   var gap = seasonAvg != null && line > 0 ? (seasonAvg - line) / line * 100 : null;
+  var notesNb = nb ? notes.slice() : null;
   if (gap != null){
     var helps = isUnder ? gap < -5 : gap > 5;
     var hurts = isUnder ? gap > 5 : gap < -5;
@@ -14250,7 +14302,7 @@ function cmbAnalysis(l){
       'At $'+l.price.toFixed(2)+' the model makes this '+(ev > 0 ? '+' : '')+Math.round(ev*100)
       + '% \u2014 '+(ev > 0.05 ? 'value' : ev > -0.05 ? 'close to fair' : 'priced against you'));
   }
-  h += '<div class="ca-lab">Analysis</div>'+notes.join('');
+  h += '<div class="ca-lab">' + (nb ? 'What the record shows' : 'Analysis') + '</div>' + (notesNb || notes).join('');
 
   /* similar players vs this opponent */
   var sim = cmbSimilar(key, p, mkt, line, opp, l.side);
@@ -15024,9 +15076,9 @@ function cmbPanel(){
             + 'same day. Newest first; a green block means the whole multi landed.</div></div>'
             + '<div class="cmb-sum">';
         })()
-          + '<div class="cmb-sum-row"><span>Independent (wrong, for reference)</span><b>'
+          + '<div class="cmb-sum-row"><span>' + (bkHomeOn() ? 'If the legs had nothing to do with each other' : 'Independent (wrong, for reference)') + '</span><b>'
             + cmbOdds(isFinite(indep) ? indep : null)+'</b></div>'
-          + '<div class="cmb-sum-row"><span>Correlated model</span><b>'
+          + '<div class="cmb-sum-row"><span>' + (bkHomeOn() ? 'Allowing for how they move together' : 'Correlated model') + '</span><b>'
             + cmbOdds(joint)+'</b></div>'
           + '<div class="cmb-sum-row tot"><span>Fair price</span><b>'
             + (fair != null ? '$'+(+fair).toFixed(2) : 'no model for every leg')+'</b></div>'
@@ -15052,10 +15104,11 @@ function cmbPanel(){
             })()
           + (combined && joint != null ? '<div class="cmb-sum-row"><span>Posted combined</span><b>$'
               + combined.toFixed(2)+'</b></div>'
-            + '<div class="cmb-sum-row"><span>Edge</span><b class="'
+            + (bkHomeOn() ? '<div class="cmb-sum-row"><span>That price implies</span><b>' + (100 / combined).toFixed(1) + '%</b></div>'
+              : '<div class="cmb-sum-row"><span>Edge</span><b class="'
               + (combined*joint - 1 > 0 ? 'cmb-vscore good' : 'cmb-vscore bad')
               + '" style="font-size:14px">'+((combined*joint - 1) > 0 ? '+' : '')
-              + Math.round((combined*joint - 1)*100)+'%</b></div>' : '')
+              + Math.round((combined*joint - 1)*100)+'%</b></div>') : '')
           + '<div class="cmb-acts" style="margin-top:10px">'
           + '<button class="cmb-go" onclick="LAB.cmbMultiToCard()"><i class="ti ti-receipt"></i> Add multi to card</button>'
           + '</div>'
