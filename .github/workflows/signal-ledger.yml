@@ -76,6 +76,23 @@ jobs:
             --regrade ${{ (github.event_name == 'workflow_dispatch' && inputs.regrade) && 'void' || 'none' }} \
             ${{ (github.event_name == 'workflow_dispatch' && inputs.repair_prices) && '--repair-prices' || '' }}
 
+      # NERD MODE'S READS, in a ledger of their own (data/nerd_log.json), so they can be judged
+      # on results like the tiles are. They are read from the staging page, which is where the
+      # probe lives, and kept out of signal_log.json so the tiles' published record is not
+      # diluted. Same lead, same grader. Neither step can stop the tiles' ledger being published.
+      - name: Snapshot Nerd mode's reads
+        continue-on-error: true
+        run: |
+          node --max-old-space-size=6000 scripts/snapshot_signals.js --nerd \
+            --serve . --page tests/index.html --out data/nerd_log.json \
+            --lead 60 --min-lead 15 --max-lead 240
+
+      - name: Grade Nerd mode's reads
+        continue-on-error: true
+        run: |
+          python3 scripts/grade_signals.py \
+            --log data/nerd_log.json --root . --out data/nerd_report.json
+
       - name: Publish data
         id: publish
         uses: ./.github/actions/data-out
@@ -84,3 +101,5 @@ jobs:
           paths: >-
             data/signal_log.json
             data/signal_report.json
+            data/nerd_log.json
+            data/nerd_report.json

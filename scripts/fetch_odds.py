@@ -812,6 +812,14 @@ def main():
     else:
         print('  reference book sent nothing at all for this sport')
     os.makedirs(os.path.dirname(out_path) or '.', exist_ok=True)
+    # how long each book's price has stood, worked out against the file this one replaces: the
+    # arb and middle reads compare two books and could not tell a live price from a stale one
+    try:
+        import odds_age
+        n_rows, n_held = odds_age.stamp_ages(data, _load(out_path))
+        print('%s price ages: %d of %d rows unchanged since the last pull' % (sport, n_held, n_rows))
+    except Exception as e:                                  # never let this stop the prices being written
+        print('%s price ages skipped: %s' % (sport, str(e)[:160]))
     with open(out_path, 'w') as fh:
         json.dump(data, fh, separators=(',', ':'))
     added, held = write_opening(out_path, data, player_games(resp))

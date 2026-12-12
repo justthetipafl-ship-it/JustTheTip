@@ -52,6 +52,16 @@ const MAX_LEAD   = +arg('max-lead', 240); // nor one this far out - no lineups, 
 const ROOT       = path.resolve(arg('serve', '.'));
 const OUT        = path.resolve(arg('out', 'data/signal_log.json'));
 const PAGE       = path.resolve(arg('page', 'index.html'));
+/* --nerd: record Nerd mode's reads instead of the signal tiles, into a ledger of their own.
+ * Every one of those rows used to end in a green "+N%" and none had ever been settled. When
+ * three of them were checked against archived prices on 12 Dec 2026 they had lost (Implied EV
+ * claimed +36.6% and returned -11.8%); the other four could not be checked at all, because the
+ * price archive keeps the best price on a line and not each book's. So they are written down at
+ * the same fixed lead as everything else and graded by the same grader.
+ * The rows come from LAB.nerdProbe as numbers, never read back off the page, and that probe
+ * lives on the staging page - so this pass is run with --page tests/index.html. It is kept out
+ * of signal_log.json so the published record of the tiles is not diluted by it. */
+const NERD       = process.argv.indexOf('--nerd') > 0;
 
 const localPath = u => path.join(ROOT, String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
 const readLocal = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null);
@@ -93,6 +103,10 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
   await wait(3000);
   const L = w.LAB;
   if (!L) { console.error('the page did not boot'); process.exit(1); }
+  if (NERD) {
+    if (typeof L.nerdProbe !== 'function') { console.error('--nerd needs a page with LAB.nerdProbe (tests/index.html)'); process.exit(1); }
+    if (L.bkForce) L.bkForce(true);          // the probe reads the new layout's rules
+  }
 
   // --now pins the clock, so a pass can be replayed against a slate that has already happened and
   // the window logic checked against games whose outcome is known
@@ -185,7 +199,28 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       const fresh = [];
       const mine = new Set();
 
-      tiles.forEach(tile => {
+      if (NERD) {
+        for (let n = 0; n < 60 && S.t2 !== 'ready'; n++) await wait(400);
+        let got = [];
+        try { got = (L.nerdProbe(key, g) || {}).rows || []; } catch (e) { console.error('nerd probe failed for ' + fixture + ': ' + e.message); }
+        got.forEach(r => {
+          if (!r || !r.player || !r.market || r.line == null || !(r.price > 1)) return;
+          const k = [key, fixture, r.tile, r.player, r.market, r.line, r.side || 'over'].join('|');
+          if (mine.has(k)) return;
+          mine.add(k);
+          fresh.push({
+            k, at: stamp, sport: key, fixture, start: new Date(t).toISOString().slice(0, 16) + 'Z',
+            lead: Math.round(lead), matchId: mid,
+            tile: r.tile, player: r.player, market: r.market, line: r.line, side: r.side || 'over',
+            price: r.price, book: r.book || null,
+            edge: typeof r.claimed === 'number' && isFinite(r.claimed) ? r.claimed : null,   // what the read claimed
+            gap: typeof r.gap === 'number' && isFinite(r.gap) ? r.gap : null,               // what it measured
+            suspect: !!r.suspect,
+            result: null, actual: null
+          });
+        });
+      }
+      (NERD ? [] : tiles).forEach(tile => {
         const title = ((tile.querySelector('.sig-ttl') || {}).textContent || '').trim();
         if (!title) return;
         // every row type the tool renders, each keeping its own class
