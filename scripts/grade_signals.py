@@ -261,6 +261,142 @@ def drop_unbettable(rows):
     return gone
 
 
+# --------------------------------------------------------------------------------------------
+# ROLE JUST CHANGED (13 Dec 2026)
+#
+# Measured over the settled ledger: an OVER signal on a player whose minutes, snaps or ice time had
+# just moved returned about half as well as the same signal on a settled player (NBA -11.0% against
+# -4.9% over 1,308 and 2,984 rows; NFL -9.4% against -6.6%; NHL -21.9% against -6.0%). The page
+# marks those players. This writes the same mark on every ledger row, from the games BEFORE the
+# one the signal was for, so each tile's record can be read with and without them.
+#
+# The definition is the page's (roleShift in index.html) and the two must not drift:
+#   up / down   his last REC games averaged 20% and ABS away from the PREV games before them
+#   starter     started (or sat) most of the last REC, the opposite before        - where logged
+#   back        his team has played MISS or more games since his last one
+# --------------------------------------------------------------------------------------------
+ROLE = {
+    'nba': {'f': 'minutes', 'rec': 3, 'prev': 10, 'abs': 4.0, 'miss': 3, 'hist': 8},
+    'nbl': {'f': 'minutes', 'rec': 3, 'prev': 10, 'abs': 4.0, 'miss': 3, 'hist': 8},
+    'nhl': {'f': 'toiMin', 'rec': 3, 'prev': 10, 'abs': 2.5, 'miss': 3, 'hist': 8},
+    'nfl': {'f': 'snapPct', 'rec': 2, 'prev': 6, 'abs': 12.0, 'miss': 2, 'hist': 5},
+}
+ROLE_RATIO, ROLE_START = 0.2, 0.6
+
+
+def role_key(row):
+    """Where a game sits in time: its date, or season and week for the feeds with no date."""
+    d = log_day(row)
+    if d:
+        return d
+    try:
+        return '%s-%02d' % (row.get('Year'), int(row.get('Week')))
+    except (TypeError, ValueError):
+        return ''
+
+
+def role_cutoff(bet, sport):
+    """The game the signal was for, in the same terms as role_key."""
+    wk = week_of(bet.get('matchId'))
+    if sport == 'nfl':
+        return '%s-%02d' % wk if wk else ''
+    return str(bet.get('start') or '')[:10]
+
+
+def role_flags(bet, mine, team_keys):
+    """['up'|'down'|'starter'|'back', ...] for this player before this game; [] when settled in
+    his role; None when there is not enough history to say."""
+    sport = bet.get('sport')
+    c = ROLE.get(sport)
+    cut = role_cutoff(bet, sport) if c else ''
+    if not c or not cut:
+        return None
+    f = c['f']
+    played = [r for r in mine if (r.get(f) or 0) > 0 and role_key(r) and not (sport == 'nhl' and r.get('pos') == 'G')]
+    played.sort(key=role_key)
+    # the game itself may already be in the logs: a US evening game is logged under the day before
+    # its UTC start, so history is everything before the LAST row not after the cutoff... which is
+    # the game. Drop that one row when the bet has been settled against it.
+    h = [r for r in played if role_key(r) < cut]
+    if bet.get('result') in ('win', 'loss') and sport != 'nfl' and h:
+        try:
+            near = (datetime.date.fromisoformat(cut) - datetime.timedelta(days=1)).isoformat()
+        except ValueError:
+            near = None
+        if role_key(h[-1]) == near and not any(role_key(r) == cut for r in played):
+            h = h[:-1]
+    if len(h) < c['hist']:
+        return None
+    rec, prev = h[-c['rec']:], h[-(c['rec'] + c['prev']):-c['rec']]
+    if not prev:
+        return None
+    mean = lambda rows: sum(float(r[f]) for r in rows) / len(rows)
+    m3, mp = mean(rec), mean(prev)
+    out = []
+    if mp > 0 and m3 / mp >= 1 + ROLE_RATIO and m3 - mp >= c['abs']:
+        out.append('up')
+    if mp > 0 and m3 / mp <= 1 - ROLE_RATIO and mp - m3 >= c['abs']:
+        out.append('down')
+    if 'starter' in h[-1]:
+        a = sum(1 for r in rec if r.get('starter')) / len(rec)
+        b = sum(1 for r in prev if r.get('starter')) / len(prev)
+        if abs(a - b) >= ROLE_START:
+            out.append('starter')
+    last = h[-1]
+    since = [k for k in team_keys.get((norm(last.get('Team')), str(last.get('Year'))), ()) if role_key(last) < k < cut]
+    if bet.get('result') in ('win', 'loss') and since and sport != 'nfl':
+        # his own game, logged a day before the UTC start, is not a game he missed
+        since = [k for k in since if not any(role_key(r) == k for r in played)]
+    if len(since) >= c['miss']:
+        out.append('back')
+    return out
+
+
+def mark_roles(rows, root):
+    """Write b['role'] on every row that does not carry one yet. Returns how many were marked."""
+    todo = defaultdict(list)
+    for b in rows:
+        if 'role' not in b and b.get('sport') in ROLE:
+            todo[b['sport']].append(b)
+    marked = 0
+    for sport, bets in todo.items():
+        logs = gamelogs_for(root, sport)
+        if not logs:
+            continue
+        idx, team_keys = defaultdict(list), defaultdict(set)
+        for r in logs:
+            idx[norm(r.get('Player') or r.get('player') or r.get('name'))].append(r)
+            k = role_key(r)
+            if k:
+                team_keys[(norm(r.get('Team')), str(r.get('Year')))].add(k)
+        for b in bets:
+            fl = role_flags(b, idx.get(norm(b.get('player')), []), team_keys)
+            # an open row is marked again next run, with whatever he has played since
+            if fl is not None and b.get('result'):
+                b['role'] = fl
+                marked += 1
+            elif fl is not None:
+                b['_role_now'] = fl
+    return marked
+
+
+def role_report(rows, stake):
+    """Per sport and tile, the record split by whether his role had just changed."""
+    out = defaultdict(lambda: {'stable': {'w': 0, 'l': 0, 'u': 0.0, 'p': 0}, 'changed': {'w': 0, 'l': 0, 'u': 0.0, 'p': 0}})
+    for b in rows:
+        if b.get('result') not in ('win', 'loss') or 'role' not in b:
+            continue
+        t = out[(b.get('sport'), b.get('tile'), b.get('side') or 'over')]['changed' if b['role'] else 'stable']
+        price = price_of(b)
+        t['w' if b['result'] == 'win' else 'l'] += 1
+        if price is not None:
+            t['p'] += 1
+            t['u'] += (price - 1) * stake if b['result'] == 'win' else -stake
+    return [{'sport': s, 'tile': t, 'side': sd, 'stable': {**v['stable'], 'u': round(v['stable']['u'], 2)},
+             'changed': {**v['changed'], 'u': round(v['changed']['u'], 2)}}
+            for (s, t, sd), v in sorted(out.items(), key=lambda kv: (kv[0][0] or '', kv[0][1] or ''))]
+
+
 def grade(rows, root, regrade='none'):
     """Settle every open row in place. Returns (settled, how_counts, waiting_by_sport)."""
     if regrade == 'void':
@@ -479,6 +615,11 @@ def main():
     if a.repair_prices:
         print('repaired %d row(s) whose price was the line' % fixed)
     settled, hows, waiting = grade(rows, a.root, a.regrade)
+    marked = mark_roles(rows, a.root)
+    for b in rows:
+        b.pop('_role_now', None)
+    if marked:
+        print('marked %d row(s) with whether the player\'s role had just changed' % marked)
     order = report_of(rows, a.stake)
 
     print('%-6s %-22s %5s %6s %8s %8s' % ('sport', 'tile', 'bets', 'hit', 'units', 'roi'))
@@ -523,6 +664,7 @@ def main():
         with open(a.out, 'w') as fh:
             json.dump({'updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
                        'tiles': report,
+                       'role': role_report(rows, a.stake),
                        'waiting': {k: v for k, v in sorted(waiting.items())}}, fh)
         print('wrote ' + a.out)
     return 0
@@ -737,6 +879,47 @@ def selftest():
     ok('and every row that names a market stays, whatever its verdict',
        [b.get('market') for b in rows] == ['shots', 'firstScorer'])
     ok('a ledger with nothing to drop is left alone', drop_unbettable(rows) == 0 and len(rows) == 2)
+
+    # ---- role just changed (13 Dec 2026)
+    def lg(day, mins, team='BOS', starter=None, **kw):
+        r = {'Player': 'Role Man', 'Team': team, 'Year': '2027', 'Date': day, 'minutes': mins}
+        if starter is not None:
+            r['starter'] = starter
+        r.update(kw)
+        return r
+    days = ['2026-11-%02d' % d for d in range(1, 29, 2)]            # 14 games, every second day
+    tk = {(norm('BOS'), '2027'): set(days) | {'2026-11-29', '2026-11-30', '2026-12-01'}}
+    rb = lambda **kw: dict({'sport': 'nba', 'player': 'Role Man', 'start': '2026-12-02T00:30Z', 'result': None}, **kw)
+    flat = [lg(d, 30) for d in days]
+    ok('a player on the same minutes all month is settled in his role',
+       role_flags(rb(start='2026-11-28T23:30Z'), flat + [], {(norm('BOS'), '2027'): set(days)}) == [])
+    up = [lg(d, 20) for d in days[:-3]] + [lg(d, 28) for d in days[-3:]]
+    ok('20 to 28 minutes over his last three is "up"',
+       role_flags(rb(start='2026-11-28T23:30Z'), up, {(norm('BOS'), '2027'): set(days)}) == ['up'])
+    small = [lg(d, 30) for d in days[:-3]] + [lg(d, 33) for d in days[-3:]]
+    ok('three extra minutes is not a role change',
+       role_flags(rb(start='2026-11-28T23:30Z'), small, {(norm('BOS'), '2027'): set(days)}) == [])
+    dn = [lg(d, 30, starter=1) for d in days[:-3]] + [lg(d, 20, starter=0) for d in days[-3:]]
+    ok('down, and off the bench after starting, are both said',
+       role_flags(rb(start='2026-11-28T23:30Z'), dn, {(norm('BOS'), '2027'): set(days)}) == ['down', 'starter'])
+    ok('three team games missed since his last one is "back"',
+       role_flags(rb(), flat, tk) == ['back'])
+    ok('fewer than eight games of history says nothing rather than guessing',
+       role_flags(rb(start='2026-11-28T23:30Z'), flat[:6], tk) is None)
+    # the game itself, logged the day before its UTC start, is not part of his history
+    late = up + [lg('2026-11-29', 5)]
+    ok('a settled late game is not counted as one of his own last three',
+       role_flags(rb(start='2026-11-30T03:00Z', result='win'), late, {(norm('BOS'), '2027'): set(days) | {'2026-11-29'}}) == ['up'])
+    nflh = [{'Player': 'Role Man', 'Team': 'KC', 'Year': '2026', 'Week': w, 'snapPct': 45} for w in range(1, 8)] \
+         + [{'Player': 'Role Man', 'Team': 'KC', 'Year': '2026', 'Week': w, 'snapPct': 78} for w in (8, 9)]
+    ok('NFL reads snap share, by week: 45% to 78% over two games is "up"',
+       role_flags({'sport': 'nfl', 'player': 'Role Man', 'matchId': '2026_10_KC_DEN', 'result': None}, nflh,
+                  {(norm('KC'), '2026'): {'2026-%02d' % w for w in range(1, 10)}}) == ['up'])
+    ok('a sport with no role column is left unmarked', role_flags({'sport': 'epl', 'player': 'x', 'start': '2026-12-01T12:00Z'}, [], {}) is None)
+    rr = role_report([dict(bet(result='win', price=2.0), role=[]), dict(bet(result='loss', price=2.0), role=['up']),
+                      dict(bet(result='win', price=1.5), role=['back']), bet(result='win', price=2.0)], 1.0)
+    ok('the report splits a tile into settled and role-changed, and leaves unmarked rows out',
+       len(rr) == 1 and rr[0]['stable'] == {'w': 1, 'l': 0, 'u': 1.0, 'p': 1} and rr[0]['changed'] == {'w': 1, 'l': 1, 'u': -0.5, 'p': 2}, str(rr))
 
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nall good')
     return 1 if fails else 0

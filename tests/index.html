@@ -551,6 +551,15 @@
     body.mk-on .nbb:not(.nbb-np):not(.nbb-dd):not(.nbb-stk):not(.nbb-q1):not(.nbb-fb) .nbb-row{grid-template-columns:minmax(96px,1fr) 32px 40px 34px 44px 58px;gap:5px;}
   }
 
+
+  /* ROLE JUST CHANGED (staging, 13 Dec 2026) */
+  .role-note{flex:1 1 100%;grid-column:1 / -1;width:100%;font-size:12px;line-height:1.35;color:var(--bad);padding:6px 0 0;text-align:left;font-weight:500;}
+  :is(.gl-row,.stk-row,.elm-row,.h2h-sig-row):has(> .role-note){flex-wrap:wrap;}
+  .role-held{border-top:1px solid var(--border);margin-top:6px;}
+  .role-held-h{padding:12px 12px 8px;}
+  .role-held-h b{display:block;font-size:13px;color:var(--text);}
+  .role-held-h span{display:block;font-size:12px;line-height:1.4;color:var(--text-3);margin-top:2px;max-width:640px;}
+  .role-held > :not(.role-held-h){opacity:.78;}
   /* NBA RESEARCH BOARDS (staging, 13 Dec 2026) */
   body.mk-on .nbb-tm{justify-content:flex-start;gap:8px;padding:12px 4px 6px;}
   body.mk-on .nbb-tm > :first-child{margin:0;flex:0 0 auto;}
@@ -7598,16 +7607,134 @@ var SIG_QUIET = [];
 // Degen Crew runs every fixture's signals in CAPTURE mode: sigTile records the tile instead of
 // drawing it, so the page reuses every tile builder rather than duplicating eighteen of them.
 var SIG_CAPTURE = null, SIG_PHASE = 'u';
+/* ===== ROLE JUST CHANGED (staging, 13 Dec 2026) ==============================================
+   Measured over the settled ledger: an OVER signal on a player whose minutes, snaps or ice time
+   had just moved returned about half as well as the same signal on a settled player.
+        NBA  -11.0% against -4.9%  (1,308 and 2,984 rows)      NHL  -21.9% against -6.0%  (250, 4,223)
+        NFL   -9.4% against -6.6%  (366 and 881)                NBL  too few rows to tell apart
+   A back-test of a model with minutes in it did not fix this (Brier 0.2489 to 0.2487 on NBA main
+   lines, nothing elsewhere): the change itself only two-thirds holds in the next game, and the
+   price already knows. So the page does not pretend to forecast it. It says it.
+
+   Every signal row for such a player carries a line saying what moved. On Green Lights,
+   Streakers, Bunnies and Let's Climb - NBA, NFL and NHL - an over on one is listed under its own
+   heading and left out of the tile's count. Unders are not held: they did no worse.
+
+   The definition is shared with scripts/grade_signals.py (ROLE there) and the two must not drift:
+     up / down   last REC games averaged 20% and ABS away from the PREV before them
+     starter     started most of his last REC and sat before, or the reverse    (where logged)
+     back        his team has played MISS or more games since his last one                      */
+var ROLE_SHIFT = {
+  nba:{ f:'minutes', rec:3, prev:10, abs:4,   miss:3, hist:8, noun:'Minutes',  unit:' min', dp:0 },
+  nbl:{ f:'minutes', rec:3, prev:10, abs:4,   miss:3, hist:8, noun:'Minutes',  unit:' min', dp:0 },
+  nhl:{ f:'toiMin',  rec:3, prev:10, abs:2.5, miss:3, hist:8, noun:'Ice time', unit:' min', dp:1 },
+  nfl:{ f:'snapPct', rec:2, prev:6,  abs:12,  miss:2, hist:5, noun:'Snaps',    unit:'%',    dp:0 }
+};
+var ROLE_RATIO = 0.2, ROLE_START = 0.6;
+var ROLE_HOLD_TILES = { 'Green Lights':1, 'Streakers':1, 'Bunnies':1, 'Let\u2019s Climb':1 };
+var ROLE_HOLD_SPORTS = { nba:1, nfl:1, nhl:1 };
+function roleLogKey(r){
+  var d = r && (r.Date || r.date);
+  if (d) return String(d).slice(0, 10);
+  var y = r && (r.Year || r.year), w = r && +r.Week;
+  return (y && isFinite(w)) ? y + '-' + (w < 10 ? '0' : '') + w : '';
+}
+function roleShift(key, name){
+  var c = ROLE_SHIFT[key], S = state.sports[key];
+  if (!c || !S || !name) return null;
+  var all = (S.idx.logsByName || {})[name] || [];
+  // keyed on how many games are loaded, so a later tier of logs is not answered from the earlier one
+  var memo = S.idx.roleMemo && S.idx.roleMemo.n === (S.data.gamelogs || []).length ? S.idx.roleMemo : (S.idx.roleMemo = { n:(S.data.gamelogs || []).length, by:{}, team:null });
+  if (name in memo.by) return memo.by[name];
+  var h = all.filter(function(r){ return (+r[c.f] || 0) > 0 && roleLogKey(r) && !(key === 'nhl' && r.pos === 'G'); })
+    .sort(function(a, b){ return roleLogKey(a) < roleLogKey(b) ? -1 : roleLogKey(a) > roleLogKey(b) ? 1 : 0; });
+  var out = null;
+  if (h.length >= c.hist){
+    var rec = h.slice(-c.rec), prev = h.slice(-(c.rec + c.prev), -c.rec);
+    var mean = function(a){ return a.reduce(function(t, r){ return t + (+r[c.f] || 0); }, 0) / a.length; };
+    var m3 = mean(rec), mp = prev.length ? mean(prev) : 0, flags = [], bits = [];
+    var num = function(v){ return v.toFixed(c.dp) + c.unit; };
+    if (mp > 0 && m3 / mp >= 1 + ROLE_RATIO && m3 - mp >= c.abs){ flags.push('up'); bits.push(c.noun + ' up: ' + num(m3) + ' over his last ' + c.rec + ', ' + num(mp) + ' before'); }
+    if (mp > 0 && m3 / mp <= 1 - ROLE_RATIO && mp - m3 >= c.abs){ flags.push('down'); bits.push(c.noun + ' down: ' + num(m3) + ' over his last ' + c.rec + ', ' + num(mp) + ' before'); }
+    var last = h[h.length - 1];
+    if (prev.length && 'starter' in last){
+      var st = function(a){ return a.filter(function(r){ return +r.starter; }).length / a.length; };
+      var a3 = st(rec), ap = st(prev);
+      if (Math.abs(a3 - ap) >= ROLE_START){ flags.push('starter'); bits.push(a3 > ap ? 'Started his last ' + c.rec + ', off the bench before' : 'Off the bench his last ' + c.rec + ', a starter before'); }
+    }
+    if (!memo.team){
+      memo.team = {};
+      (S.data.gamelogs || []).forEach(function(r){ var k = roleLogKey(r); if (k){ var t = r.Team + '|' + (r.Year || r.year); (memo.team[t] = memo.team[t] || {})[k] = 1; } });
+    }
+    var lk = roleLogKey(last), since = Object.keys(memo.team[last.Team + '|' + (last.Year || last.year)] || {}).filter(function(k){ return k > lk; }).length;
+    if (since >= c.miss){ flags.push('back'); bits.push('First game back after missing ' + since); }
+    if (flags.length) out = { flags:flags, text:bits.join(' \u00b7 '), m3:m3, mp:mp };
+  }
+  return (memo.by[name] = out);
+}
+/* What a rendered row is a row OF, read from the button every bet row carries. */
+function rowSpecOf(html){
+  var m = /data-d="([^"]*)"/.exec(String(html || '')); if (!m) return null;
+  try { return JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')); } catch(e){ return null; }
+}
+/* MODEL V PRICE, NOT EDGE (staging, 13 Dec 2026). The same back-test put the model beside the
+   price on 98,000 main lines across four sports: fitted together, the price took a weight of
+   about 1 and the model 0.00 to 0.08, and betting every 5%+ "edge" returned what betting blind
+   returns. The figure is still shown - it is where the model and the price disagree - but the
+   new layout no longer calls it an edge. */
+function rowRelabel(html){
+  return String(html).replace(/(<div class="gl-evl"[^>]*>)(?:PACKAGE EDGE|EDGE\??)(<\/div>)/g, '$1MODEL V PRICE$2');
+}
+function roleRows(title, rows){
+  var out = { keep:[], held:[] };
+  (rows || []).forEach(function(h){
+    var sp = rowSpecOf(h), on = sp ? bkOn(sp.key) : bkOn((state.view.focus || {}).sport);
+    if (!on){ out.keep.push(h); return; }
+    h = rowRelabel(h);
+    var rs = sp ? roleShift(sp.key, sp.name) : null;
+    if (!rs){ out.keep.push(h); return; }
+    var cut = h.lastIndexOf('</div>');
+    if (cut > 0) h = h.slice(0, cut) + '<div class="role-note" data-role="' + rs.flags.join(' ') + '">' + esc(rs.text) + '</div>' + h.slice(cut);
+    if (ROLE_HOLD_TILES[title] && ROLE_HOLD_SPORTS[sp.key] && sp.side !== 'under') out.held.push(h);
+    else out.keep.push(h);
+  });
+  // a divider note left with no row under it says nothing
+  while (out.keep.length && !rowSpecOf(out.keep[out.keep.length - 1]) && out.held.length) out.keep.pop();
+  return out;
+}
+function roleHeldBlock(key, title, held){
+  if (!held.length) return '';
+  var r = (SIG_REC.role || {})[key + '|' + title], n = r ? r.changed.w + r.changed.l : 0;
+  return '<div class="role-held"><div class="role-held-h"><b>Role just changed: listed, not counted</b>'
+    + '<span>An over on a player whose role had just changed has done clearly worse than the rest on the record, so '
+    + (held.length === 1 ? 'this one sits' : 'these sit') + ' outside the tile\u2019s count.'
+    + (n >= SIG_REC_MIN ? ' On this tile they have won ' + r.changed.w + ' of ' + n + ' settled; the rest, ' + r.stable.w + ' of ' + (r.stable.w + r.stable.l) + '.' : '')
+    + '</span></div>' + held.join('') + '</div>';
+}
+/* The number on a tile is its BETS. A divider note inside the list was being counted as one; with a
+   held section under it that made "8" sit above seven rows. Only where rows are held, so every
+   other tile's number is what it has always been. */
+function sigCount(rows, held){
+  if (!held || !held.length) return rows.length;
+  var n = rows.filter(function(h){ return /data-d="/.test(h); }).length;
+  return n || 0;
+}
 function sigTile(icon, title, desc, rows, emptyWhy){
+  var RR = roleRows(title, rows), held = RR.held;
+  rows = RR.keep;
+  if (bkOn((state.view.focus || {}).sport || state.view.crewSport || 'nba')){
+    if (title === 'Green Lights') desc = 'Where the model sits above the price';
+    if (title === 'Death Riders') desc = 'Where the model sits below the price';
+  }
   if (SIG_CAPTURE){
-    SIG_CAPTURE.push({ phase:SIG_PHASE, icon:icon, title:title, desc:desc, rows:(rows || []).slice(), why:emptyWhy || '' });
+    SIG_CAPTURE.push({ phase:SIG_PHASE, icon:icon, title:title, desc:desc, rows:(rows || []).slice(), held:held, why:emptyWhy || '' });
     return '';
   }
   /* Switched off in settings. Checked AFTER the capture branch above on purpose: the capture
      pass is how the settings panel discovers which tiles exist, so a hidden tile has to stay
      visible to it or there would be no way to switch it back on. */
   if (!prefTileOn(title)) return '';
-  if (!rows || !rows.length){
+  if ((!rows || !rows.length) && !held.length){
     SIG_QUIET.push({ title:title, why:emptyWhy || 'Nothing cleared the gate for this fixture.' });
     return '';
   }
@@ -7616,9 +7743,10 @@ function sigTile(icon, title, desc, rows, emptyWhy){
   var head = '<summary class="sig-head"><span class="sig-ico"><i class="ti '+esc(icon)+'"></i></span>'
     + '<span><span class="sig-ttl">'+esc(title)+'</span><span class="sig-desc">'+esc(desc)+'</span></span>'
     + rec
-    + '<span class="sig-n">'+rows.length+'</span></summary>';
+    + '<span class="sig-n">'+sigCount(rows, held)+'</span></summary>';
   // same treatment as the cards: every section on the page is one family now
-  return '<details class="sig-tile bld-card" open>'+head+rows.join('')+'</details>';
+  return '<details class="sig-tile bld-card" open>'+head+rows.join('')
+    + roleHeldBlock(state.view.focus ? state.view.focus.sport : (state.view.crewSport || ''), title, held)+'</details>';
 }
 /* Said once, under the picks, when Green Lights and Death Riders were both silenced because the
    model cannot predict those markets. Not a tile - there is nothing to list - and not the old
@@ -21734,6 +21862,9 @@ function sigRecAbsorb(j){
       SIG_REC.byTile = {};
       SIG_REC.updated = j.updated || null;
       SIG_REC.waiting = j.waiting || null;
+      // each tile's over record, split by whether the player's role had just changed
+      SIG_REC.role = {};
+      (j.role || []).forEach(function(x){ if (x && x.side === 'over') SIG_REC.role[x.sport + '|' + x.tile] = { stable:x.stable, changed:x.changed }; });
       j.tiles.forEach(function(t){
         var decided = (+t.w || 0) + (+t.l || 0);
         /* 'p' is how many of those decided bets carry a price. Units and ROI are measured over
@@ -34331,6 +34462,8 @@ window.LAB = {
   nextOppProbe: function(key, team, now){ return nextOppFor(key, team, now); },
   nextGameProbe: function(key, team, now){ return nextGameFor(key, team, now); },
   ppOppProbe: function(key, name){ return ppOpponent(key, name); },
+  roleProbe: function(key, name){ return roleShift(key, name); },
+  roleRowsProbe: function(title, rows){ return roleRows(title, rows); },
   nbCombo: function(m){ state.view.nbCombo = m; cardRender('stat'); },
   nbPick: function(n){ state.view.nbSel = (state.view.nbSel === n ? null : n); cardRender('score'); },
   boardProbe: function(key, g, src){ return nbaBoard(key, g, src); },
