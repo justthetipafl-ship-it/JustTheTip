@@ -20220,6 +20220,8 @@ function betsEnsureSports(){
 }
 // One fetch and one poll for the published bets, started when the Results tab is actually open.
 function livePubEnsure(){
+  // the latch only counts while a poll is actually armed behind it
+  if (LIVE.pubOn && !LIVE.timer) LIVE.pubOn = false;
   if (!livePubOpen() || !betsPending().length || LIVE.pubOn) return;
   LIVE.pubOn = true;
   liveFetch(); livePoll();
@@ -22673,10 +22675,29 @@ function liveFetch(){
 }
 // the published tips are live on their own tab, so that counts as a reason to keep polling
 function livePubOpen(){ return state.view.tab === 'tips' && !state.view.focus; }
+/* THE POLL COULD STOP AND NEVER START AGAIN (14 Dec 2026).
+   The poll re-arms itself only while something is showing live numbers. Open a game, or pick a
+   sport in the side rail, and the next tick finds nothing to poll for and lets the chain end -
+   which is right. But the latch that says "the published tips are already polling" (LIVE.pubOn)
+   was only ever cleared by the old tab buttons, and those two routes do not go through them. So
+   on the way back to Live tips the latch still said yes, nothing restarted, and the bars sat on
+   whatever they read last until the page was reloaded. In the old layout that took an unusual
+   path; in this one it is the ordinary way to move around.
+   Now the chain clears the latch itself when it ends, so the next look at Live tips starts a
+   fresh fetch and a fresh poll, however the reader left. */
 function livePoll(){
   clearTimeout(LIVE.timer);
-  if (!state.view.liveOpen && !LIVE.pip && !livePubOpen()) return;
+  LIVE.timer = null;
+  if (!state.view.liveOpen && !LIVE.pip && !livePubOpen()){ LIVE.pubOn = false; return; }
   LIVE.timer = setTimeout(function(){ liveFetch(); livePoll(); }, 30000);
+}
+/* A phone that locks, or a tab left in the background, has its timers slowed or stopped. Coming
+   back to the page reads the feed at once instead of waiting out whatever is left of a stale tick. */
+if (typeof document !== 'undefined' && document.addEventListener){
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden) return;
+    if (state.view.liveOpen || LIVE.pip || livePubOpen()){ liveFetch(); livePoll(); }
+  });
 }
 /* OUR NAME FOR A MAN AND THE FEED'S NAME FOR HIM ARE NOT THE SAME NAME.
    Our data has "James Cook"; ESPN's live boxscore has "James Cook III". cmbNameKey strips the
@@ -34791,6 +34812,9 @@ window.LAB = {
   simIndexProbe: function(key){ var ix = nbaSimIndex(key); return ix ? { n:ix.rows.length, keys:ix.keys } : null; },
   simWhyProbe: function(key, name){ return simWhy(key, name); },
   cmbSimilarProbe: function(key, p, mkt, line, opp, side){ return cmbSimilar(key, p, mkt, line, opp, side); },
+  livePollProbe: function(){ return { pubOn:!!LIVE.pubOn, armed:!!LIVE.timer }; },
+  livePollTick: function(){ livePoll(); },
+  livePubEnsureProbe: function(){ livePubEnsure(); return { pubOn:!!LIVE.pubOn, armed:!!LIVE.timer }; },
   liveUrlProbe: function(key){ return liveWorkerFor(key) + '/live?t=' + liveBucket(); },
   courtRowsProbe: function(key, t, o, z){ return courtZoneRows(key, t, o, z); },
   shotRowsProbe: function(key, g){ return nbaShotRows(key, g); },
