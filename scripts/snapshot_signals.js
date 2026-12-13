@@ -94,6 +94,12 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
       // every season of game logs before anything is read: a browser draws from the newest
       // season first, and a ledger row must never be captured from that first draw
       w.JTT_FULL_LOAD = true;
+      /* THE LEDGER READS THE TILES AS THEY HAVE ALWAYS BEEN DRAWN. The bookmaker layout is the
+         live page from 13 Dec 2026, and it moves an over on a player whose role has just changed
+         out of four tiles' counts. The ledger still logs every one of those rows - the grader
+         marks them, and the split record depends on them being there - so this capture keeps the
+         layout it was written against. */
+      w.JTT_OLD_LAYOUT = true;
       w.fetch = u => {
         const f = localPath(u), t = readLocal(f);
         if (t == null) return Promise.resolve({ ok:false, status:404,

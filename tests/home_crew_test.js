@@ -54,11 +54,16 @@ function ok(what, cond, extra) {
   ok('Live Tips is headed "Live tips", without a second wordmark', !!tm && /Live tips/.test((tm.querySelector('.crew-ttl') || {}).textContent || '') && !/JustTheTip/.test(tm.textContent));
   const fs = require('fs'), path = require('path');
   const page = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
-  ok('staging links to the staging guide', /class="hdr-guide" href="\/tests\/guide\.html"/.test(page) && !/href="\/guide\.html"/.test(page));
+  // live from 13 Dec 2026: one file serves both addresses, so the links are relative to wherever it is
+  ok('the page links to the guide beside it, at either address', /class="hdr-guide" href="guide\.html"/.test(page) && !/href="\/(tests\/)?guide\.html"/.test(page));
+  const livePage = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  ok('the live page and the staging page are the same file', livePage === page);
+  ok('and so are the two guides', fs.readFileSync(path.join(__dirname, '..', 'guide.html'), 'utf8') === fs.readFileSync(path.join(__dirname, 'guide.html'), 'utf8'));
+  ok('the new layout is the default, with the old one behind a switch only the tests and the ledger set', /var BK_LIVE = true;/.test(page) && /window\.JTT_OLD_LAYOUT\) return false;/.test(page));
   const guide = fs.readFileSync(path.join(__dirname, 'guide.html'), 'utf8');
   ok('the staging guide names the five views of a game', ['Markets', 'Research', 'Match report', 'Nerd mode', 'Multi builder'].every(x => guide.includes('<dt>' + x + '</dt>')));
   ok('and nothing that is gone or off-brand', !/Bet DNA|EPL|\bclubs?\b|\bmen\b|fonts\.googleapis/i.test(guide));
-  ok('it links back to staging, not the live page', /href="\/tests\/"/.test(guide));
+  ok('it links back to the tool beside it', /class="back" href="\.\/"/.test(guide));
   ok('the "against" text colour is one token, and it is the apricot', /--bad:#f4a66e/.test(page) && !/(^|[^a-z-])color:#f97316/.test(page));
   // login, settings and the every-book panel
   ok('the login card speaks plainly about a wrong password', /That is not this week\\u2019s password/.test(page) && !/Incorrect password/.test(page));

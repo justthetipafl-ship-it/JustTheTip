@@ -101,6 +101,10 @@ async function boot(sport, opts) {
     url: 'http://localhost/index.html', runScripts: 'dangerously',
     ...resourceOpt, pretendToBeVisual: true,
     beforeParse(w) {
+      /* The bookmaker layout went live on 13 Dec 2026 and is the page's default. Most of this
+         suite was written against the layout before it and switches the new one on itself with
+         LAB.bkForce(true) where it means to, so the default here stays the old layout. */
+      w.JTT_OLD_LAYOUT = true;
       freezeClock(w);
       w.fetch = (u, o) => {
         FETCHED.push(String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);
