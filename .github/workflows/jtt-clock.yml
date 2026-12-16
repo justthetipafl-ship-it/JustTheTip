@@ -16,6 +16,7 @@ name: JTT clock
 #     ledger    every 30 minutes
 #     volumes   every 60 minutes
 #     ladder    every 60 minutes   (its own 7am schedule ran up to 12 hours late)
+#     NFL data  at its own four weekly slots, the moment each is due (ran 11-18 hours late)
 #
 # A job may run for six hours, so each run keeps time for 5h 45m, starts its successor, and
 # stops. The schedule below is only a WATCHDOG: every two hours it checks whether a clock is
@@ -81,6 +82,33 @@ jobs:
             gh api -X POST "repos/$REPO/actions/workflows/$wf/dispatches" -f ref=main "${args[@]}" >/dev/null 2>&1 \
               && echo "$(date -u +%H:%M) pressed $wf" || echo "$(date -u +%H:%M) could not press $wf"
           }
+          # THE NFL WEEK DID NOT TURN OVER (16 Dec 2026).
+          # The weekly NFL refresh was left on its own schedule, and GitHub ran it 11 to 18 hours
+          # late every time: Tuesday 12:00 UTC ran at 23:19, Wednesday 09:00 at 23:54, Friday
+          # 12:00 the next morning, and on 15 Dec Tuesday's had not started 17 hours on - so the
+          # site sat on last week's games until someone pressed the button by hand.
+          # late <workflow> <dow@hour UTC> ...   (dow: 1 = Monday .. 7 = Sunday)
+          # presses the workflow when its newest run started BEFORE its most recent slot, and
+          # says whether it pressed. It reads the run list rather than remembering, so it is
+          # right across a hand-over, catches up after an outage, and never presses twice for
+          # one slot - a run started by hand or by GitHub's own schedule counts as that slot's run.
+          late() {
+            local wf="$1"; shift
+            local now today dow slot=0 s sd sh back t last
+            now=$(date -u +%s); today=$(date -u +%F); dow=$(date -u +%u)
+            for s in "$@"; do
+              sd=${s%%@*}; sh=${s##*@}
+              back=$(( (dow - sd + 7) % 7 ))
+              t=$(date -u -d "$today $sh:00:00 UTC - $back days" +%s)
+              if [ "$t" -gt "$now" ]; then t=$((t - 604800)); fi
+              if [ "$t" -gt "$slot" ]; then slot=$t; fi
+            done
+            last=$(gh api "repos/$REPO/actions/workflows/$wf/runs?per_page=1" --jq '.workflow_runs[0].created_at // empty' 2>/dev/null || true)
+            if [ -n "$last" ]; then last=$(date -u -d "$last" +%s); else return 1; fi   # could not read the list: do nothing rather than guess
+            if [ "$last" -lt "$slot" ]; then press "$wf"; return 0; fi
+            return 1
+          }
+          NFL_AFTER=-1
           # 23 ticks, 15 minutes apart = 5h 45m. Tick 0 fires at once, so a restart after a gap
           # refreshes everything straight away rather than a quarter of an hour later.
           for TICK in $(seq 0 22); do
@@ -90,6 +118,15 @@ jobs:
             if [ $((TICK % 8)) -eq 3 ]; then press health.yml; fi   # GitHub's own 2-hourly schedule ran it twice in a day
             if [ $((TICK % 4)) -eq 1 ]; then press volumes.yml; fi
             if [ $((TICK % 4)) -eq 2 ]; then press ladder.yml; fi    # hourly: settles the rung; strikes a new one only 6-11am AEST
+            # The NFL refresh at its own four slots, on time. What is built FROM it follows two
+            # ticks later, once it has finished (it takes about ten minutes): those three keep
+            # their daily schedules, but a schedule that runs before the refresh builds last
+            # week again. Grading is pressed too, because GitHub does not start an "after
+            # another workflow" job for a run started from here.
+            if late nfl-data.yml 2@12 3@09 5@12 6@16; then NFL_AFTER=$((TICK + 2)); fi
+            if [ "$TICK" -eq "$NFL_AFTER" ]; then
+              press nfl-firstread.yml; press nfl-drill-squads.yml; press nfl-profiles.yml; press grade-bets.yml
+            fi
             # PUBLISH WHAT THOSE JOBS WROTE. A job started from here runs as the workflow's own
             # token, and GitHub does not start the "after another workflow" deploy for such a
             # run - so on any day the data jobs are driven by this clock rather than by their own

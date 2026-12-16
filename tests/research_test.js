@@ -71,7 +71,10 @@ function ok(what, cond, extra) {
     ok('First basket is a board for each team, with no bars', fb.length === 2 && !t.w.document.querySelector('#score-panel .pa-bar'));
     LAB.cardSrc('score', 'acts'); await t.wait(400);
     const sel = t.w.document.querySelector('#score-panel select.gg-sel');
-    ok('Shot types opens on a priced player', !sel || / priced$/.test(sel.options[sel.selectedIndex].textContent), sel ? sel.options[sel.selectedIndex].textContent : '');
+    // only when the books have priced somebody in this game: on a day with no prices up yet it
+    // opens on the busiest player, as it always did (this failed on live data, 15 Dec 2026)
+    const anyPriced = !!sel && [...sel.options].some(o => / priced$/.test(o.textContent));
+    ok('Shot types opens on a priced player when there is one', !sel || !anyPriced || / priced$/.test(sel.options[sel.selectedIndex].textContent), sel ? sel.options[sel.selectedIndex].textContent : '');
     LAB.cardSrc('stat', 'play'); await t.wait(300);
     const row = t.w.document.querySelector('#stat-panel .nbb-row:not(.nbb-hd)');
     row.click(); await t.wait(500);
