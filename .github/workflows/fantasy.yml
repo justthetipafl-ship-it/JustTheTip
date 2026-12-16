@@ -1,0 +1,47 @@
+name: Fantasy file
+
+# One small file of every AFL player's SuperCoach season, for the Fantasy page.
+# scripts/build_fantasy.py does the reasoning; this runs it and publishes the result.
+#
+# It reads the AFL game logs already on the data branch and nothing else, so it is a job of its
+# own: nothing in the AFL data build has to succeed today for last night's logs to be summarised.
+# Out of season the logs do not change and the build writes the same file, which publishes nothing.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    # the real workflow name, copied from afl-csv.yml's own `name:`
+    workflows: ["AFL data (CSV ingest + build)"]
+    types: [completed]
+  schedule:
+    - cron: '20 18 * * 1'        # Tuesday 04:20 Brisbane: a weekly backstop
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fantasy
+  cancel-in-progress: false
+
+jobs:
+  fantasy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
+
+      - name: Fantasy selftest
+        run: python3 scripts/build_fantasy.py --selftest
+
+      - name: Build
+        run: python3 scripts/build_fantasy.py
+
+      - name: What it holds
+        run: python3 scripts/build_fantasy.py --print || true
+
+      - name: Publish data
+        uses: ./.github/actions/data-out
+        with:
+          message: "Fantasy file"
+          paths: data/fantasy_afl.json
