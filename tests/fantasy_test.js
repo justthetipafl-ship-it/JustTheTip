@@ -132,6 +132,76 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('the players table carries the price beside the name', /CAR · MID · 25 · \$660\.0k/.test(row('Alpha Mid').textContent), row('Alpha Mid').textContent);
   ok('and says the positions are now SuperCoach\u2019s', /Prices and positions are SuperCoach/.test(q('.fan-foot').textContent));
 
+  // ---- my team
+  LAB.fanSet(PR); LAB.fanTeamSet(null); LAB.fanView('players'); LAB.fanQ(''); await t.wait(200);
+  const team = () => LAB.fanTeamProbe().team, count = () => Object.values(team()).reduce((a, v) => a + v.length, 0);
+  ok('every player row has an add button', qa('.fan-tbl .fan-row:not(.fan-hd) .fan-add').length === names().length);
+  row('Alpha Mid').querySelector('.fan-add').click(); await t.wait(100);
+  ok('a one-position player goes straight into his line', team().MID.join() === 'Alpha Mid', JSON.stringify(team()));
+  ok('his button turns into a tick', row('Alpha Mid').querySelector('.fan-add.in') && /1\/31/.test(q('.mk-left').textContent));
+  LAB.fanAdd('Charlie Swing'); await t.wait(100);
+  ok('a two-position player asks which line first', count() === 1 && !!q('.fan-pick') && /midfielder/.test(q('.fan-pick').textContent) && /forward/.test(q('.fan-pick').textContent) && /flex player/.test(q('.fan-pick').textContent), q('.fan-pick') && q('.fan-pick').textContent);
+  LAB.fanAdd('Charlie Swing', 'FWD'); await t.wait(100);
+  ok('and goes where he is put', team().FWD.join() === 'Charlie Swing' && !q('.fan-pick'));
+  LAB.fanAdd('Alpha Mid'); await t.wait(100);
+  ok('nobody is added twice', count() === 2 && /already in your team/.test(q('.fan-msg').textContent));
+  LAB.fanAdd('Delta Ruck'); LAB.fanAdd('Bravo Def'); LAB.fanAdd('Golf Draftee'); await t.wait(100);
+  ok('a priced player with no games can be picked too', team().MID.includes('Golf Draftee') && count() === 5);
+  ok('the team is kept in this browser', JSON.parse(t.w.localStorage.getItem('jtt_fan_team')).DEF.join() === 'Bravo Def');
+  // a full line overflows to the flex, then says there is no room
+  LAB.fanTeamSet({ RUC: ['Delta Ruck', 'R2', 'R3'], MID: ['Alpha Mid'] });
+  const RK = JSON.parse(JSON.stringify(PR)); RK.players.push(P('Hotel Ruck', 'Sydney', ['RUC'], 88), P('India Ruck', 'Sydney', ['RUC'], 80)); LAB.fanSet(RK);
+  LAB.fanAdd('Hotel Ruck'); await t.wait(50);
+  ok('when his line is full he goes in at flex, and it says so', team().FLX.join() === 'Hotel Ruck' && /went in at flex: rucks are full/.test(q('.fan-msg') ? q('.fan-msg').textContent : LAB.state.view.fan.msg), LAB.state.view.fan.msg);
+  LAB.fanAdd('India Ruck'); await t.wait(50);
+  ok('and with the flex taken there is no room', !Object.values(team()).some((a) => a.includes('India Ruck')) && /No room for India Ruck/.test(LAB.state.view.fan.msg), LAB.state.view.fan.msg);
+  // field and bench
+  LAB.fanSet(PR); LAB.fanTeamSet({ DEF: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'Bravo Def'], MID: ['Alpha Mid', 'Foxtrot Cameo'], FWD: ['Charlie Swing', 'Echo Fwd'], RUC: ['Delta Ruck'] });
+  LAB.fanView('team'); await t.wait(200);
+  const tm = () => q('.mk-fan').textContent;
+  ok('the team page lays the squad out by line, with how many of each', /Defenders7 of 8 · 6 on the field, 2 on the bench/.test(tm()) && /Flex0 of 1 · any position/.test(tm()), tm().slice(0, 300));
+  ok('the seventh defender is on the bench', /Bravo Defbench/.test(tm()));
+  LAB.fanBench('Bravo Def'); await t.wait(100);
+  ok('moving him onto the field sends the sixth to the bench', team().DEF.indexOf('Bravo Def') === 5 && team().DEF[6] === 'D6', team().DEF.join());
+  LAB.fanBench('Bravo Def'); await t.wait(100);
+  ok('and back again', team().DEF[6] === 'Bravo Def');
+  ok('a name the file does not know is kept and said to be unknown', /D1not in this season/.test(tm()));
+  const fx = LAB.fanTeamProbe().facts;
+  ok('players and salary are counted', fx.n === 12 && fx.spent === 660000 + 500000 + 430000 && fx.priced === 3 && /\$1\.59m/.test(tm()) && /9 with no price/.test(tm()), JSON.stringify([fx.n, fx.spent, fx.priced]));
+  ok('the on-field figure adds up only the players on the field', fx.fieldN === 5 && Math.round(fx.fieldAvg) === 120 + 140 + 90 + 70 + 95, fx.fieldAvg + ' over ' + fx.fieldN);
+  ok('and is called a record, not a forecast', /it is a record, not a forecast/.test(tm()));
+  const notes = qa('.fan-notes li').map((li) => li.textContent);
+  ok('a role change in the squad is pointed out', notes.some((n) => /^Charlie Swing\. Into the centre/.test(n)), notes.join(' | '));
+  ok('so is a player with few games, and one who finished well off his average', notes.some((n) => /14 games or fewer.*Foxtrot Cameo \(1\)/.test(n)) && notes.some((n) => /15 or more below.*Alpha Mid \(90\.0 v 120\.0\)/.test(n)), notes.join(' | '));
+  ok('and a kick-in taker', notes.some((n) => /kick-ins: Bravo Def \(55%\)/.test(n)));
+  ok('it never rates the team or tells anyone what to do', !/\b(should|trade (him|out|in)|captain|upgrade|downgrade|must)\b/i.test(tm()), tm().match(/\b(should|trade (him|out|in)|captain|upgrade|downgrade|must)\b/i));
+  // sharing
+  const link = LAB.fanTeamProbe().link;
+  ok('the link carries the whole team', /#\/fantasy\/team\?t=/.test(link) && /Bravo%20Def/.test(link) && /Alpha%20Mid/.test(link), link);
+  ok('copy as text lists it by line, bench marked', /DEFENDERS\n  D1[\s\S]*\(bench\) Bravo Def[\s\S]*MIDFIELDERS\n  Alpha Mid/.test(LAB.fanTeamProbe().text), LAB.fanTeamProbe().text);
+  const mine = JSON.stringify(team());
+  LAB.fanTeamSet({ MID: ['Alpha Mid'] });
+  t.w.location.hash = link.slice(link.indexOf('#')); await t.wait(500);
+  ok('opening someone\'s link shows their team without touching yours', !!q('.fan-shared') && JSON.stringify(team()) === JSON.stringify(Object.assign({ DEF: [], MID: ['Alpha Mid'], RUC: [], FWD: [], FLX: [] })) && /Bravo Def/.test(tm()), JSON.stringify(team()));
+  ok('a shared team cannot be edited in place', !q('.fan-tm .fan-acts button') && !q('#fan-tq'));
+  LAB.fanKeep(); await t.wait(200);
+  ok('keeping it makes it yours', JSON.stringify(team()) === mine && !q('.fan-shared'));
+  // clearing takes two taps
+  LAB.fanClear(); await t.wait(50);
+  ok('clear asks once more before it does anything', count() === 12 && /Tap again to clear all 12/.test(tm()));
+  LAB.fanClear(); await t.wait(100);
+  ok('and then empties the team', count() === 0 && /Your team is empty/.test(tm()) && JSON.parse(t.w.localStorage.getItem('jtt_fan_team')).DEF.length === 0);
+  // adding by name from the team page
+  const tq = q('#fan-tq'); tq.focus(); tq.value = 'bra'; LAB.fanTq('bra'); await t.wait(50);
+  ok('typing a name on the team page offers him, with an add button', /Bravo Def/.test(q('#fan-tsug').textContent) && !!q('#fan-tsug .fan-add') && q('#fan-tq') === tq);
+  q('#fan-tsug .fan-add').click(); await t.wait(100);
+  ok('and adds him', team().DEF.join() === 'Bravo Def');
+  LAB.fanFind('RUC'); await t.wait(200);
+  ok('an empty slot leads to the players who could fill it', LAB.state.view.fan.view === 'players' && names().join(',') === 'Delta Ruck', names().join(','));
+  LAB.fanSet(FILE); LAB.fanView('team'); await t.wait(200);
+  ok('with no price file there is no salary total, and it says why', /Salary—prices are not in yet/.test(tm()) && /no salary total because prices are not in yet/.test(tm()));
+  LAB.fanTeamSet(null);
+
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
   ok('with no file it says so and nothing breaks', /not on the site yet/.test(q('.mk-fan').textContent));
