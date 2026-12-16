@@ -59,6 +59,15 @@ function ok(what, cond, extra) {
   ok('a settled player\'s row carries no note', !/role-note/.test(R.keep[0]));
   R = LAB.roleRowsProbe('Streakers', [row(F, 'under')]);
   ok('an under on him is not held, but still says what moved', R.keep.length === 1 && R.held.length === 0 && /role-note/.test(R.keep[0]));
+  // Degen Crew passes rows through a second time, each wrapped in a row of its own
+  {
+    const first = LAB.roleRowsProbe('Bogey', [row(F, 'over')]).keep[0];
+    const again = LAB.roleRowsProbe('Bogey', ['<div class="crew-row">' + first + '</div>']);
+    ok('a row that already says what moved is not told twice', (again.keep[0].match(/class="role-note"/g) || []).length === 1, again.keep[0].slice(-200));
+    ok('and nothing is written into the wrapper around it', /<\/div><\/div><\/div>$/.test(again.keep[0]) && !/role-note[^>]*>[^<]*<\/div><\/div>$/.test(again.keep[0].replace(first, '')));
+    const heldAgain = LAB.roleRowsProbe('Streakers', ['<div class="crew-row">' + first + '</div>']);
+    ok('nor is it held on the second pass', heldAgain.keep.length === 1 && heldAgain.held.length === 0);
+  }
   R = LAB.roleRowsProbe('Bogey', [row(F, 'over')]);
   ok('a tile outside the four keeps the row in its count, with the note', R.keep.length === 1 && R.held.length === 0 && /role-note/.test(R.keep[0]));
   for (const tile of ['Green Lights', 'Bunnies', 'Let’s Climb'])
