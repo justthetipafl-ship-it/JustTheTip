@@ -202,6 +202,41 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('with no price file there is no salary total, and it says why', /Salary—prices are not in yet/.test(tm()) && /no salary total because prices are not in yet/.test(tm()));
   LAB.fanTeamSet(null);
 
+  // ---- side by side
+  LAB.fanSet(PR); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
+  LAB.fanOpen('Alpha Mid'); await t.wait(100);
+  ok('an open player offers side by side', /Put side by side with another player/.test(q('.fan-open').textContent));
+  LAB.fanCmpGo('Alpha Mid'); await t.wait(100);
+  ok('the first one waits for a second', LAB.state.view.fan.view === 'players' && LAB.fanCmpProbe().join() === 'Alpha Mid' && /Open another player/.test(q('.fan-msg').textContent));
+  LAB.fanCmpGo('Bravo Def'); await t.wait(200);
+  const cm = () => q('.mk-fan').textContent, cell = (label) => { const r = qa('.fan-cr').find((x) => x.querySelector('.fan-cl').textContent === label); return r ? [...r.children].slice(1) : []; };
+  ok('the second opens the view with both in columns', LAB.state.view.fan.view === 'compare' && qa('.fan-cr.hd .fan-ch b').map((b) => b.textContent).join() === 'Alpha Mid,Bravo Def', cm().slice(0, 200));
+  const avg = cell(LAB.state.fantasy.season + ' average');
+  ok('each row carries both numbers, the bigger one heavier', avg.map((c) => c.textContent).join() === '120.0,100.0' && avg[0].className === 'top' && avg[1].className === '', avg.map((c) => c.textContent + c.className).join());
+  ok('price sits at the top when there are prices, and is never marked', cell('Price').map((c) => c.textContent).join() === '$660.0k,$500.0k' && !cell('Price').some((c) => c.className));
+  ok('role rows are never marked either', cell('Centre bounces').length === 2 && !cell('Centre bounces').some((c) => c.className) && !cell('Share of team kick-ins').some((c) => c.className));
+  ok('round by round lines the scores up', qa('.fan-cr').some((r) => /^Round \d+/.test(r.textContent)) && /Both played in \d+ rounds?: Alpha Mid scored more in \d+, Bravo Def in \d+/.test(cm()), (cm().match(/Both played[^.]*\./) || [])[0]);
+  ok('it does not pick between them', !/\b(better|winner|pick him|should|prefer)\b/i.test(cm().replace(/bigger is not better or worse/, '')), cm().match(/\b(better|winner|pick him|should|prefer)\b/i));
+  LAB.fanCmpAdd('Charlie Swing'); await t.wait(200);
+  ok('a third fits, and his role change is listed', qa('.fan-cr.hd .fan-ch').length === 3 && /Role changes.*Charlie Swing\. Into the centre/.test(cm()) && !q('#fan-cq'));
+  ok('with three there is no head-to-head line', !/Both played in/.test(cm()));
+  LAB.fanCmpAdd('Delta Ruck'); await t.wait(100);
+  ok('a fourth is refused, and it says why', LAB.fanCmpProbe().length === 3 && /holds 3 players/.test(q('.fan-msg').textContent));
+  LAB.fanCmpDrop('Bravo Def'); await t.wait(200);
+  ok('taking one out reopens the search', LAB.fanCmpProbe().join() === 'Alpha Mid,Charlie Swing' && !!q('#fan-cq'));
+  LAB.fanCq('del'); await t.wait(50);
+  ok('the search offers players not already in', /Delta Ruck/.test(q('#fan-csug').textContent)); LAB.fanCq('alp');
+  ok('and leaves out the ones who are', !/Alpha Mid/.test(q('#fan-csug').textContent));
+  LAB.fanCmpAdd('Golf Draftee'); await t.wait(100);
+  ok('a player with no games cannot be compared', LAB.fanCmpProbe().length === 2 && /no games last season/.test(q('.fan-msg').textContent));
+  t.w.location.hash = '#/fantasy/compare?p=Delta%20Ruck,Echo%20Fwd'; await t.wait(500);
+  ok('a link opens the same pair', LAB.fanCmpProbe().join() === 'Delta Ruck,Echo Fwd' && qa('.fan-cr.hd .fan-ch').length === 2);
+  LAB.fanCmpClear(); await t.wait(200);
+  ok('start again empties it and says how to begin', LAB.fanCmpProbe().length === 0 && /Pick two or three players/.test(cm()));
+  LAB.fanSet(FILE); LAB.fanCmpAdd('Alpha Mid'); LAB.fanCmpAdd('Bravo Def'); await t.wait(200);
+  ok('with no price file there is no price row', LAB.state.view.fan.view === 'compare' && cell('Price').length === 0 && cell('Games').length === 2);
+  LAB.fanCmpClear();
+
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
   ok('with no file it says so and nothing breaks', /not on the site yet/.test(q('.mk-fan').textContent));
