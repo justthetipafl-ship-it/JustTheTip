@@ -92,6 +92,46 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   LAB.fanLook('Echo Fwd'); await t.wait(200);
   ok('a name in a role list opens his row in the table', names().join(',') === 'Echo Fwd' && !!q('.fan-open'));
 
+  // ---- points against
+  ok('with no price file the rail says prices are not in yet', /Value\s*prices not in yet/.test(q('.mk-left').textContent), q('.mk-left').textContent.slice(-80));
+  LAB.fanView('value'); await t.wait(200);
+  ok('and the Value view says the same, with no numbers', /Prices are not in yet/.test(q('#fan-body').textContent) && !q('.fan-val'));
+  const WITH = Object.assign({}, FILE, { against: { league: { DEF: 70, MID: 80, RUC: 85, FWD: 65 }, teams: [
+    { team: 'Carlton', DEF: { avg: 66, diff: -4, n: 150, tons: 9 }, MID: { avg: 88.5, diff: 8.5, n: 150, tons: 40 }, FWD: { avg: 65, diff: 0, n: 150, tons: 5 } },
+    { team: 'Geelong', DEF: { avg: 75, diff: 5, n: 150, tons: 20 }, MID: { avg: 74, diff: -6, n: 150, tons: 12 }, RUC: { avg: 90, diff: 5, n: 30, tons: 8 }, FWD: { avg: 60, diff: -5, n: 150, tons: 2 } },
+    { team: 'Sydney', DEF: { avg: 70, diff: 0, n: 150, tons: 12 }, MID: { avg: 80, diff: 0, n: 150, tons: 20 }, RUC: { avg: 80, diff: -5, n: 30, tons: 3 }, FWD: { avg: 70, diff: 5, n: 150, tons: 9 } }] } });
+  LAB.fanSet(WITH); LAB.fanView('against'); await t.wait(200);
+  const agTeams = () => qa('.fan-ag .fan-row:not(.fan-hd) .fan-nm b').map((b) => b.textContent);
+  ok('points against opens on midfielders, softest first', agTeams().join(',') === 'Carlton,Sydney,Geelong', agTeams().join(','));
+  ok('a figure is signed against the league, with the average and the hundreds under it', /\+8\.5\s*88\.5 · 40 tons/.test(qa('.fan-ag .fan-row:not(.fan-hd)')[0].textContent), qa('.fan-ag .fan-row:not(.fan-hd)')[0].textContent);
+  ok('a team with too few games at a position shows a dash', /—/.test(qa('.fan-ag .fan-row:not(.fan-hd)')[0].textContent));
+  LAB.fanAgSort('DEF'); await t.wait(100);
+  ok('sorting by another position reorders the teams', agTeams()[0] === 'Geelong');
+  LAB.fanAgSort('DEF'); await t.wait(100);
+  ok('and again turns it over, hardest first', agTeams()[0] === 'Carlton');
+  ok('the position filter is put away on this view', !/POSITION/.test(q('.mk-left').textContent));
+  ok('the address says points against', /#\/fantasy\/against$/.test(t.w.location.hash), t.w.location.hash);
+
+  // ---- value, once prices are in
+  const PR = JSON.parse(JSON.stringify(WITH));
+  const price = (n, pr, at, gap, per) => Object.assign(PR.players.find((x) => x.name === n), { price: pr, pricedAt: at, gap, per100k: per, scPos: true });
+  price('Alpha Mid', 660000, 120, 0, 18.2); price('Bravo Def', 500000, 90.9, 13.1, 20.0); price('Charlie Swing', 430000, 78.2, 11.8, 20.9);
+  PR.prices = { n: 4, matched: 3, skipped: 0, perPoint: 5500, from: 3, new: [{ name: 'Golf Draftee', team: 'Carlton', pos: ['MID'], price: 207300 }] };
+  LAB.fanSet(PR); LAB.fanView('value'); await t.wait(200);
+  const valNames = () => qa('.fan-val .fan-row:not(.fan-hd) .fan-nm b').map((b) => b.childNodes[0].textContent);
+  ok('value lists priced players, biggest gap first', valNames().join(',') === 'Bravo Def,Charlie Swing,Alpha Mid', valNames().join(','));
+  ok('a player with no price is not in it', !valNames().includes('Delta Ruck'));
+  const vr = qa('.fan-val .fan-row:not(.fan-hd)')[0].textContent;
+  ok('a row shows price, the average it is set on, his full games and the gap', /\$500\.0k/.test(vr) && /90\.9/.test(vr) && /104\.0/.test(vr) && /\+13\.1/.test(vr), vr);
+  ok('it says what a point costs and where that came from', /\$5,500 a point/.test(q('#fan-body').textContent) && /3 who played a full season/.test(q('#fan-body').textContent));
+  ok('a priced player with no games is listed apart, price only', /No AFL games last season/.test(q('#fan-body').textContent) && /Golf Draftee/.test(q('.fan-new').textContent) && /\$207\.3k/.test(q('.fan-new').textContent));
+  ok('nothing on the page calls anyone a pick or a buy', !/\b(buy|pick him|must[- ]have|lock)\b/i.test(q('.mk-fan').textContent));
+  LAB.fanValSort('per100k'); await t.wait(100);
+  ok('sorting by points per $100k reorders it', valNames()[0] === 'Charlie Swing', valNames().join(','));
+  LAB.fanView('players'); LAB.fanQ(''); await t.wait(200);
+  ok('the players table carries the price beside the name', /CAR · MID · 25 · \$660\.0k/.test(row('Alpha Mid').textContent), row('Alpha Mid').textContent);
+  ok('and says the positions are now SuperCoach\u2019s', /Prices and positions are SuperCoach/.test(q('.fan-foot').textContent));
+
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
   ok('with no file it says so and nothing breaks', /not on the site yet/.test(q('.mk-fan').textContent));

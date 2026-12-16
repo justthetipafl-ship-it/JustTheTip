@@ -23,11 +23,19 @@ WHAT IT WORKS OUT, PER PLAYER
 ONLY THE HOME-AND-AWAY SEASON COUNTS. SuperCoach is played over it, and a finals average is an
 average against the best eight teams in front of a different game plan.
 
-WHAT IT DOES NOT HAVE
-Next season's prices and SuperCoach's own positions. Neither is in the data. The position here is
-the role the stats provider files him under, and the page says so.
+  what each team gives up  SuperCoach points scored AGAINST each team by position, against the
+                           league's average for that position: the draw, before there is a draw
+
+PRICES AND SUPERCOACH'S OWN POSITIONS ARE NOT IN THE STATS FEED
+They come from one file a person fills in, AFL/supercoach_prices.csv (name, team, position, price).
+While that file is empty the position is the stats provider's role for him, there is no price, and
+the page says so. Once it has rows, each player gets his price, SuperCoach's positions, the
+average that price is set on, and the gap between that and what he scored when he played a full
+game. No price here is ever estimated: a player with no row has no price.
 """
 import argparse
+import csv
+import unicodedata
 import datetime
 import json
 import os
@@ -49,6 +57,80 @@ POS = {
     'Midfielder': ['MID'], 'Mid-Forward': ['MID', 'FWD'], 'Ruck': ['RUC'],
     'Gen. Defender': ['DEF'], 'Key Defender': ['DEF'], 'Gen. Forward': ['FWD'], 'Key Forward': ['FWD'],
 }
+
+
+AGAINST_MIN = 20         # player-games against a team at a position before its number is shown
+MAGIC_MIN_GAMES = 18     # a price is only read back into an average from players who played a season
+SC_POS = ('DEF', 'MID', 'RUC', 'FWD')
+
+
+def norm_name(n):
+    """'Nasiah Wanganeen-Milera' and 'nasiah wanganeen milera' are one player."""
+    s = unicodedata.normalize('NFKD', str(n or '')).encode('ascii', 'ignore').decode()
+    return re.sub(r'[^a-z]', '', s.lower())
+
+
+def read_prices(path):
+    """AFL/supercoach_prices.csv -> [{name, team, pos:[..], price}]. Lines starting with # are notes.
+    A row without a usable price is skipped and counted, never guessed."""
+    try:
+        lines = [l for l in open(path, encoding='utf-8-sig').read().splitlines() if l.strip() and not l.lstrip().startswith('#')]
+    except OSError:
+        return [], 0
+    if len(lines) < 2:
+        return [], 0
+    rows, bad = [], 0
+    for r in csv.DictReader(lines):
+        r = {str(k or '').strip().lower(): str(v or '').strip() for k, v in r.items()}
+        name = r.get('name') or r.get('player')
+        price = re.sub(r'[^0-9.]', '', r.get('price') or '')
+        if not name or not price:
+            bad += 1
+            continue
+        price = float(price)
+        if price < 10000:            # typed as 612.3 (thousands) rather than 612300
+            price *= 1000
+        pos = [x for x in re.split(r'[^A-Za-z]+', (r.get('position') or r.get('pos') or '').upper()) if x]
+        pos = [{'DEFENDER': 'DEF', 'MIDFIELDER': 'MID', 'RUCK': 'RUC', 'FORWARD': 'FWD'}.get(x, x[:3]) for x in pos]
+        rows.append({'name': name, 'team': r.get('team') or '', 'pos': [x for x in pos if x in SC_POS], 'price': int(round(price))})
+    return rows, bad
+
+
+def median(a):
+    a = sorted(a)
+    if not a:
+        return None
+    m = len(a) // 2
+    return a[m] if len(a) % 2 else (a[m - 1] + a[m]) / 2
+
+
+def against(rows, pos_of):
+    """rows: the season's home-and-away games. pos_of: name -> ['MID', ...].
+    -> per team, per position: the average full-game score of the players it faced there, the
+    league's average for that position, and the difference. Positive is a soft matchup."""
+    by_match = {}
+    for r in rows:
+        by_match.setdefault(r.get('MatchId'), set()).add(r.get('Team'))
+    faced, league = {}, {}
+    for r in rows:
+        teams = by_match.get(r.get('MatchId')) or set()
+        sc = num(r.get('supercoach'))
+        if len(teams) != 2 or sc is None or (num(r.get('tog')) or 0) < SHORT_TOG:
+            continue
+        opp = next(iter(teams - {r.get('Team')}))
+        for ps in pos_of.get(r.get('Player'), []):
+            faced.setdefault(opp, {}).setdefault(ps, []).append(sc)
+            league.setdefault(ps, []).append(sc)
+    lg = {ps: r1(mean(v)) for ps, v in league.items()}
+    out = []
+    for team in sorted(faced):
+        row = {'team': team}
+        for ps in SC_POS:
+            v = faced[team].get(ps, [])
+            if len(v) >= AGAINST_MIN and lg.get(ps) is not None:
+                row[ps] = {'avg': r1(mean(v)), 'diff': r1(mean(v) - lg[ps]), 'n': len(v), 'tons': sum(1 for x in v if x >= 100)}
+        out.append(row)
+    return {'league': lg, 'teams': out}
 
 
 def round_no(name):
@@ -158,7 +240,7 @@ def role_of(games):
     return out
 
 
-def build(logs, players, kickins, season=None):
+def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
     years = sorted({str(r.get('Year')) for r in logs if r.get('Year') is not None})
     if not years:
         return {'season': None, 'players': []}
@@ -210,10 +292,42 @@ def build(logs, players, kickins, season=None):
             row['ki'] = {'perGame': r1(num(k.get('ki'))), 'share': r1(num(k.get('kiPct'))), 'g': k.get('m')}
         out.append(row)
     out.sort(key=lambda r: (-(r['sc']['avg'] or 0), r['name']))
+    # ---- prices and SuperCoach's own positions, when the file has been filled in
+    price_info = None
+    if prices:
+        by_name = {norm_name(r['name']): r for r in out}
+        matched, new = 0, []
+        for pr in prices:
+            row = by_name.get(norm_name(pr['name']))
+            if not row:
+                new.append({'name': pr['name'], 'team': pr['team'], 'pos': pr['pos'], 'price': pr['price']})
+                continue
+            matched += 1
+            row['price'] = pr['price']
+            if pr['pos']:
+                row['pos'] = pr['pos']
+                row['scPos'] = True
+        # What average is a dollar set on? Read it back from the prices themselves, off players who
+        # played a full season, rather than trusting a number someone remembers from last year.
+        ratios = [r['price'] / r['sc']['avg'] for r in out if r.get('price') and r['sc']['g'] >= MAGIC_MIN_GAMES and r['sc']['avg']]
+        magic = median(ratios)
+        for r in out:
+            if not r.get('price'):
+                continue
+            r['per100k'] = r1(r['sc']['avg'] / (r['price'] / 100000.0))
+            if magic:
+                r['pricedAt'] = r1(r['price'] / magic)
+                base = r['sc']['adj'] if r['sc']['adj'] is not None else r['sc']['avg']
+                r['gap'] = r1(base - r['pricedAt'])
+        new.sort(key=lambda x: -x['price'])
+        price_info = {'n': len(prices), 'matched': matched, 'skipped': prices_bad, 'perPoint': int(round(magic)) if magic else None,
+                      'from': len(ratios), 'new': new}
+    pos_of = {r['name']: r['pos'] for r in out}
     return {'updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
             'sport': 'afl', 'season': season, 'prevSeason': prev, 'lastRound': cut.get(season),
             'rules': {'minGames': MIN_GAMES, 'shortTog': SHORT_TOG, 'lateGames': LATE_N,
                       'cbaShift': CBA_SHIFT, 'togShift': TOG_SHIFT, 'marks': list(MARKS)},
+            'against': against(ha(season), pos_of), 'prices': price_info,
             'players': out}
 
 
@@ -276,6 +390,45 @@ def selftest():
     ok('ordered by average, best first', [p['name'] for p in out['players']][:2] == ['Cameo', 'Star'])
     ok('it says which season, and where the home-and-away ended', out['season'] == '2026' and out['prevSeason'] == '2025' and out['lastRound'] == 24)
     ok('no logs is an empty file, not a crash', build([], [], {}) == {'season': None, 'players': []})
+    ok('with no price file there are no prices, and nobody has one', out['prices'] is None and 'price' not in s)
+
+    # ---- what each team gives up, by position
+    al, pos_of = [], {}
+    def ag(mid, player, team, sc, tog=80):
+        al.append({'Year': '2026', 'RoundName': 'Round 1', 'MatchId': mid, 'Player': player, 'Team': team, 'supercoach': sc, 'tog': tog})
+    for i in range(AGAINST_MIN):                     # Soft concede 110 to every midfielder, Hard 70
+        ag('s%d' % i, 'M%d' % i, 'X', 110); ag('s%d' % i, 'filler', 'Soft', 50)
+        ag('h%d' % i, 'N%d' % i, 'Y', 70); ag('h%d' % i, 'filler', 'Hard', 50)
+        pos_of['M%d' % i] = ['MID']; pos_of['N%d' % i] = ['MID']
+    ag('s0', 'Subbed', 'X', 5, tog=20); pos_of['Subbed'] = ['MID']
+    A = against(al, pos_of)
+    at = {r['team']: r for r in A['teams']}
+    ok('the league average for a position is every full game at it', A['league']['MID'] == 90.0, A['league'])
+    ok('a soft team reads above it and a hard team below', at['Soft']['MID']['diff'] == 20.0 and at['Hard']['MID']['diff'] == -20.0, at)
+    ok('a game cut short is not held against the defence', at['Soft']['MID']['n'] == AGAINST_MIN)
+    ok('hundreds conceded are counted', at['Soft']['MID']['tons'] == AGAINST_MIN and at['Hard']['MID']['tons'] == 0)
+    ok('too few games at a position shows nothing rather than a guess', 'RUC' not in at['Soft'] and 'MID' not in at.get('X', {}))
+
+    # ---- prices
+    import tempfile
+    with tempfile.NamedTemporaryFile('w', suffix='.csv', delete=False, encoding='utf-8') as f:
+        f.write('# notes are ignored\nname,team,position,price\nStar,T0,MID,"$570,000"\nmover,T1,MID/FWD,400.0\nDraftee Kid,T3,DEF,123900\nNo Price,T4,MID,\n')
+    pr, bad = read_prices(f.name)
+    os.unlink(f.name)
+    ok('the price file reads dollars, thousands and positions', [(x['name'], x['pos'], x['price']) for x in pr] ==
+       [('Star', ['MID'], 570000), ('mover', ['MID', 'FWD'], 400000), ('Draftee Kid', ['DEF'], 123900)], pr)
+    ok('a row with no price is skipped and counted, not guessed', bad == 1)
+    ok('a header and nothing else is no prices', read_prices(os.devnull) == ([], 0))
+    out2 = build(logs, [{'name': 'Star', 'position': 'Midfielder'}, {'name': 'Mover', 'position': 'Gen. Defender'}], {}, prices=pr, prices_bad=bad)
+    b2 = {p['name']: p for p in out2['players']}
+    ok('a price is matched by name whatever the capitals', b2['Mover']['price'] == 400000 and b2['Star']['price'] == 570000)
+    ok('SuperCoach positions replace the provider role', b2['Mover']['pos'] == ['MID', 'FWD'] and b2['Mover'].get('scPos') is True)
+    pi = out2['prices']
+    ok('dollars per point are read back from full-season players only', pi['from'] == 1 and pi['perPoint'] == int(round(570000 / b2['Star']['sc']['avg'])), pi)
+    ok('the average a price is set on, and the gap to his full games', b2['Star']['pricedAt'] == b2['Star']['sc']['avg'] and b2['Star']['gap'] == r1(100.0 - b2['Star']['sc']['avg']), b2['Star'])
+    ok('points per $100k', b2['Mover']['per100k'] == r1(b2['Mover']['sc']['avg'] / 4.0))
+    ok('a priced player with no games is listed as new, with no numbers invented', pi['new'] == [{'name': 'Draftee Kid', 'team': 'T3', 'pos': ['DEF'], 'price': 123900}] and pi['matched'] == 2 and pi['skipped'] == 1)
+    ok('a player with no row has no price', 'price' not in b2['Cameo'])
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nall good')
     return 1 if fails else 0
 
@@ -284,6 +437,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default=ROOT)
     ap.add_argument('--out', default=None)
+    ap.add_argument('--prices', default=None)
     ap.add_argument('--print', action='store_true', dest='show')
     ap.add_argument('--selftest', action='store_true')
     a = ap.parse_args()
@@ -313,7 +467,13 @@ def main():
     players = load('players.json', [])
     if isinstance(players, dict):
         players = players.get('players', [])
-    out = build(logs, players, load('kickins.json', {}))
+    prices, bad = read_prices(a.prices or os.path.join(a.root, 'AFL', 'supercoach_prices.csv'))
+    out = build(logs, players, load('kickins.json', {}), prices=prices, prices_bad=bad)
+    if out.get('prices'):
+        pi = out['prices']
+        print('prices: %d rows, %d matched to a player with games, %d new, %d skipped' % (pi['n'], pi['matched'], len(pi['new']), pi['skipped']))
+    else:
+        print('prices: none yet (AFL/supercoach_prices.csv has no rows)')
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(out, f, separators=(',', ':'))
