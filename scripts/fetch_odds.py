@@ -189,6 +189,74 @@ def probe_report(resp, sport):
         for k, (n, ex) in sorted(b['mk'].items()):
             print('PROBE   %-34s %5d prices  e.g. %s' % (k, n, json.dumps(ex)[:330]))
 
+# BETSLIP LINKS (17 Dec 2026). The feed now says every selection carries a link that opens the
+# bookmaker with that selection in the slip. Before the page does anything with them, this counts
+# what actually arrives: which field it is, for which books and markets, and how much it would add
+# to the odds file. It is a report in the log and nothing else - no link is stored, and no price
+# changes. The field name is not assumed: any string field that reads as a link is counted.
+LINK_SEEN = {}
+def link_fields(d):
+    """(field, value) for every field of a feed row that reads as a link."""
+    out = []
+    for k, v in (d or {}).items():
+        if not isinstance(v, str) or not v:
+            continue
+        kl = str(k).lower()
+        if '://' in v[:40] or (('link' in kl or 'url' in kl) and len(v) > 8):
+            out.append((k, v))
+    return out
+
+def link_tally(resp):
+    """Per bookmaker we show: prices sent, prices with a link, by market, and the bytes of links."""
+    seen = {}
+    for g in group_games(resp):
+        for bk in g.get('bookmakers', []):
+            nm = bk.get('name', '')
+            if is_ref_book(nm) or is_ex_book(nm) or is_probe_book(nm):
+                continue
+            b = seen.setdefault(nm, {'n': 0, 'with': 0, 'bytes': 0, 'fields': {}, 'keys': set(), 'mk': {}, 'eg': None,
+                                     'bookLinks': [k for k, _ in link_fields({k: v for k, v in bk.items() if k != 'markets'})]})
+            for mkt in bk.get('markets', []):
+                m = b['mk'].setdefault(mkt.get('key', '?'), [0, 0])
+                mlinks = link_fields({k: v for k, v in mkt.items() if k != 'outcomes'})
+                for o in mkt.get('outcomes', []):
+                    b['n'] += 1; m[0] += 1
+                    b['keys'].update(o.keys())
+                    links = link_fields(o) or mlinks      # a link on the market counts for its prices
+                    if not links:
+                        continue
+                    b['with'] += 1; m[1] += 1
+                    b['bytes'] += len(links[0][1])
+                    for k, _ in links:
+                        b['fields'][k] = b['fields'].get(k, 0) + 1
+                    if b['eg'] is None:
+                        b['eg'] = links[0][1]
+    return seen
+
+def link_report(resp, sport, file_bytes=0, secret=''):
+    seen = link_tally(resp)
+    LINK_SEEN[sport] = seen
+    if not seen:
+        print('%s betslip links: no bookmaker rows to count' % sport); return seen
+    tot_n = sum(b['n'] for b in seen.values()); tot_w = sum(b['with'] for b in seen.values()); tot_b = sum(b['bytes'] for b in seen.values())
+    print('%s betslip links: %d of %d prices carry one (%d%%) | %s of link text%s' % (
+        sport, tot_w, tot_n, round(100.0 * tot_w / tot_n) if tot_n else 0, '%.0f kB' % (tot_b / 1024.0),
+        (' against an odds file of %.0f kB' % (file_bytes / 1024.0)) if file_bytes else ''))
+    for nm in sorted(seen):
+        b = seen[nm]
+        print('  %-10s %5d of %5d (%3d%%)  fields %s%s' % (nm, b['with'], b['n'], round(100.0 * b['with'] / b['n']) if b['n'] else 0,
+              sorted(b['fields']) or 'none', (' | on the book row: %s' % b['bookLinks']) if b['bookLinks'] else ''))
+        if b['eg']:
+            eg = b['eg'].replace(secret, '***') if secret else b['eg']
+            print('             avg %d chars, e.g. %s' % (b['bytes'] // max(1, b['with']), eg[:260]))
+        part = sorted((k, v) for k, v in b['mk'].items() if v[1] < v[0])
+        if b['with'] and part:
+            print('             markets short of links: ' + ', '.join('%s %d/%d' % (k, v[1], v[0]) for k, v in part[:12]) + (' ...' if len(part) > 12 else ''))
+    if not tot_w:
+        keys = sorted(set().union(*[b['keys'] for b in seen.values()]))
+        print('  no link found on any price. Fields the prices carry: %s' % keys)
+    return seen
+
 def is_ref_book(name):
     n = str(name or '').strip().lower()
     return any(n == r.lower() for r in REF_BOOKS)
@@ -862,7 +930,17 @@ def selftest():
        and TEAM_TOTAL_SEEN['sample'] and 'price' not in TEAM_TOTAL_SEEN['sample']['outcome'], TEAM_TOTAL_SEEN)
     ok('pair_spreads drops a side with no mirror', pair_spreads({'home': {-4.5: 1.9, -1.5: 2.5}, 'away': {4.5: 1.9}}) == {-4.5: (1.9, 1.9)})
     ok('no game markets, no block', main_pairs({}) is None and total_block({})[0] is None and spread_block({})[0] is None)
-    print('\n%d checks, %d failed' % (13, len(fails)))
+    # betslip links: counted whatever the field is called, on the price or on its market
+    lr = {'sport': 'NFL', 'games': [{'game': {'home_team': H, 'away_team': A, 'commence_time': '2026-12-13T18:00:00Z'}, 'bookmakers': [
+        {'name': 'Sportsbet', 'markets': [mk('player_points', [o('Over', 20.5, 1.9, deeplink='https://sb.example/slip?s=1'), o('Under', 20.5, 1.9)])]},
+        {'name': 'TAB', 'markets': [dict(mk('player_points', [o('Over', 20.5, 1.9), o('Under', 20.5, 1.9)]), link='tab://bet/123')]},
+        {'name': 'Dabble', 'markets': [mk('player_points', [o('Over', 20.5, 1.9, description='https is not here')])]},
+        {'name': 'Pinnacle', 'markets': [mk('player_points', [o('Over', 20.5, 1.9, deeplink='https://p.example/1')])]}]}]}
+    lt = link_tally(lr)
+    ok('a link on a price is counted under its own field name', lt['Sportsbet']['with'] == 1 and lt['Sportsbet']['n'] == 2 and lt['Sportsbet']['fields'] == {'deeplink': 1}, lt.get('Sportsbet'))
+    ok('a link on the market counts for every price in it, app links included', lt['TAB']['with'] == 2 and lt['TAB']['eg'] == 'tab://bet/123', lt.get('TAB'))
+    ok('ordinary text is not taken for a link, and the reference book is not counted', lt['Dabble']['with'] == 0 and 'Pinnacle' not in lt, sorted(lt))
+    print('\n%d checks, %d failed' % (16, len(fails)))
     return 1 if fails else 0
 
 
@@ -971,6 +1049,10 @@ def main():
         print('%s price ages skipped: %s' % (sport, str(e)[:160]))
     with open(out_path, 'w') as fh:
         json.dump(data, fh, separators=(',', ':'))
+    try:                                                    # a count for the log; it must never stop the pull
+        link_report(resp, sport, os.path.getsize(out_path), key)
+    except Exception as e:
+        print('%s betslip links: count skipped (%s)' % (sport, str(e)[:160]))
     added, held = write_opening(out_path, data, player_games(resp))
     print('%s opening lines: +%d new, %d held' % (sport, added, held))
     tts = TEAM_TOTAL_SEEN
