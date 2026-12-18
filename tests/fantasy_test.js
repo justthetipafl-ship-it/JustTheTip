@@ -237,6 +237,55 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('with no price file there is no price row', LAB.state.view.fan.view === 'compare' && cell('Price').length === 0 && cell('Games').length === 2);
   LAB.fanCmpClear();
 
+  // ---- teams
+  LAB.fanSet(FILE); LAB.fanView('teams'); await t.wait(200);
+  ok('with no team profiles in the file the view says so', /no team profiles yet/.test(q('.mk-fan').textContent));
+  const TF = JSON.parse(JSON.stringify(WITH));
+  const tp = (n) => TF.players.find((x) => x.name === n);
+  TF.players.push(P('Kilo Ruck', 'Carlton', ['RUC'], 85), P('Lima Mid', 'Carlton', ['MID'], 75));
+  tp('Alpha Mid').sc.share = 7.9; tp('Charlie Swing').sc.share = 5.1; tp('Kilo Ruck').sc.share = 4.0;
+  tp('Alpha Mid').sc.by = [[1, 130, 85], [2, 120, 85], [3, 90, 80], [4, 80, 82], [5, 100, 20]];
+  tp('Charlie Swing').sc.by = [[1, 90, 80], [2, 90, 80], [3, 90, 80], [4, 90, 80], [5, 90, 80]];
+  tp('Lima Mid').sc.by = [[1, 70, 80], [2, 70, 80]]; tp('Lima Mid').sc.g = 5;
+  tp('Kilo Ruck').ki = { perGame: 3, share: 31, g: 20 };
+  TF.teams = [
+    { team: 'Carlton', rounds: [1, 2, 3], opp: ['Sydney', 'Geelong', null], cba: [
+      { name: 'Kilo Ruck', avg: 25, by: [25, 25, 25] }, { name: 'Alpha Mid', avg: 30, by: [30, 30, 30] },
+      { name: 'Charlie Swing', avg: 20, by: [15, 15, 30] }, { name: 'Lima Mid', avg: 10, by: [15, 15, null] }] },
+    { team: 'Sydney', rounds: [1], opp: ['Carlton'], cba: [{ name: 'Foxtrot Cameo', avg: 40, by: [40] }] }];
+  LAB.fanSet(TF); LAB.fanTm('Carlton'); await t.wait(200);
+  const tv = () => q('.mk-fan').textContent, ser = () => LAB.fanTeamsProbe().series;
+  ok('a team page opens on the team asked for, with every team one tap away', LAB.fanTeamsProbe().team === 'Carlton' && qa('.fan-tmp button').map((b) => b.textContent).join() === 'CAR,SYD' && q('.fan-tmp button.on').textContent === 'CAR');
+  ok('the chart has a column a round', qa('.fan-col').length === 3 && qa('.fan-col em').map((e) => e.textContent).join() === '1,2,3');
+  ok('rucks are left out to begin with, and the rest re-cut to 100', ser().noRuck && ser().top.map((c) => c.name).join() === 'Alpha Mid,Charlie Swing,Lima Mid' && Math.round(ser().top[0].by[0]) === 40 && Math.round(ser().rest[0]) === 20, JSON.stringify(ser()));
+  ok('every column adds to 100', [0, 1, 2].every((i) => Math.abs(ser().top.reduce((a, c) => a + (c.by[i] || 0), 0) + ser().rest[i] - 100) < 0.01));
+  ok('the legend names each player with his season share', qa('.fan-lg').map((l) => l.textContent).join('|') === 'Alpha Mid40%|Charlie Swing27%|Lima Mid13%|Everyone else20%', qa('.fan-lg').map((l) => l.textContent).join('|'));
+  ok('each named player keeps one colour, and everyone else is grey', new Set(qa('.fan-lg i').map((i) => i.style.background)).size === 4);
+  LAB.fanCbaAt(2); await t.wait(50);
+  ok('pointing at a round reads it out, opponent and shares', /Round 3/.test(q('#fan-read').textContent) && /Alpha Mid 40% · Charlie Swing 40%/.test(q('#fan-read').textContent) && !/Lima Mid/.test(q('#fan-read').textContent) && qa('.fan-col.on').length === 1, q('#fan-read').textContent);
+  LAB.fanCbaAt(0);
+  ok('and names the opponent when there was one', /Round 1 v SYD/.test(q('#fan-read').textContent), q('#fan-read').textContent);
+  ok('the same numbers are there as a table', qa('.fan-tblv tbody tr').length === 3 && /1 SYD/.test(q('.fan-tblv tbody tr').textContent) && qa('.fan-tblv thead th').map((x) => x.textContent).join() === 'Round,Mid,Swing,Mid,Else');
+  LAB.fanCbaRuck(); await t.wait(100);
+  ok('putting the rucks in shows the raw shares', !ser().noRuck && ser().top.map((c) => c.name).join() === 'Alpha Mid,Kilo Ruck,Charlie Swing,Lima Mid' && Math.round(ser().top[0].by[0]) === 30 && /Rucks in/.test(tv()), JSON.stringify(ser().top.map((c) => c.name)));
+  LAB.fanCbaRuck(); await t.wait(100);
+  ok('who scores their points is ranked by share', qa('.fan-bl')[0] && qa('.fan-bl')[0].querySelectorAll('.fan-blr .fan-nm b').length === 3 && /Alpha Mid.*7\.9%/.test(qa('.fan-bl')[0].textContent), qa('.fan-bl')[0] && qa('.fan-bl')[0].textContent);
+  ok('kick-in takers are listed for the team only', /Who takes the kick-ins/.test(tv()) && /Kilo Ruck.*31\.0%/.test(qa('.fan-bl')[1].textContent) && !/Bravo Def/.test(qa('.fan-bl')[1].textContent));
+  ok('what they give up shows each position against the league with its rank', /Midfielders against them/.test(tv()) && /most of \d+/.test(tv()));
+  ok('the team\'s role changes are listed', /Role changes1Charlie Swing\. Into the centre/.test(tv()));
+  ok('the team travels in the address', /#\/fantasy\/teams\?t=CAR/.test(t.w.location.hash), t.w.location.hash);
+  ok('nothing on a team page tells anyone what to do', !/\b(should|pick him|trade|captain|target|avoid)\b/i.test(tv()), tv().match(/\b(should|pick him|trade|captain|target|avoid)\b/i));
+  // with and without
+  LAB.fanLook('Alpha Mid'); await t.wait(200);
+  const wo = q('.fan-wo') ? q('.fan-wo').textContent : '';
+  ok('an open player shows his scores with and without a teammate', /Lima Mid125\.02 games85\.02 games/.test(wo), wo);
+  ok('his own cut-short game is left out of both sides', !/3 games/.test(wo));
+  ok('a teammate who played every game he did is not listed', !/Charlie Swing/.test(wo));
+  ok('and it says the sample is small', /small sample/.test(wo));
+  ok('the open player links to his team page', /Carlton’s team page/.test(q('.fan-open').textContent));
+  LAB.fanLook('Delta Ruck'); await t.wait(100);
+  ok('no table when no teammate qualifies', !q('.fan-wo'));
+
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
   ok('with no file it says so and nothing breaks', /not on the site yet/.test(q('.mk-fan').textContent));

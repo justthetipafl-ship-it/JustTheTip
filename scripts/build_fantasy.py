@@ -133,6 +133,46 @@ def against(rows, pos_of):
     return {'league': lg, 'teams': out}
 
 
+TEAM_CBA_MIN = 3.0       # a player is named in a team's centre-bounce chart from this share of the season's bounces
+
+
+def team_profiles(rows):
+    """rows: the season's home-and-away games. -> per team, round by round: who it played, each
+    player's share of its centre-bounce attendances, and each player's share of its SuperCoach
+    points. A game is credited to the team he played it FOR, so a player who moved mid-season sits
+    in both teams' charts for the rounds he was there.
+    -> ([{team, rounds, opp, cba:[{name, avg, by}]}], {(name) -> average share of his team's points})"""
+    by_match, games = {}, {}
+    for r in rows:
+        by_match.setdefault(r.get('MatchId'), set()).add(r.get('Team'))
+        rd = round_no(r.get('RoundName'))
+        if rd is not None and r.get('Team'):
+            games.setdefault(r['Team'], {}).setdefault(rd, []).append(r)
+    out, share = [], {}
+    for team in sorted(games):
+        rounds = sorted(games[team])
+        opp, cba = [], {}
+        for i, rd in enumerate(rounds):
+            g = games[team][rd]
+            other = (by_match.get(g[0].get('MatchId')) or set()) - {team}
+            opp.append(next(iter(other)) if len(other) == 1 else None)
+            tot_cba = sum(num(r.get('cba')) or 0 for r in g)
+            tot_sc = sum(num(r.get('supercoach')) or 0 for r in g)
+            for r in g:
+                if tot_cba > 0 and (num(r.get('cba')) or 0) > 0:
+                    cba.setdefault(r.get('Player'), [None] * len(rounds))[i] = (num(r.get('cba')) or 0) * 100.0 / tot_cba
+                if tot_sc > 0 and num(r.get('supercoach')) is not None:
+                    share.setdefault(r.get('Player'), []).append(num(r['supercoach']) * 100.0 / tot_sc)
+        named = []
+        for name, by in cba.items():
+            avg = sum(x or 0 for x in by) / float(len(rounds))      # over the team's season: a round he missed is a nought
+            if avg >= TEAM_CBA_MIN:
+                named.append({'name': name, 'avg': r1(avg), 'by': [None if x is None else int(round(x)) for x in by]})
+        named.sort(key=lambda x: (-x['avg'], x['name']))
+        out.append({'team': team, 'rounds': rounds, 'opp': opp, 'cba': named})
+    return out, {k: r1(mean(v)) for k, v in share.items()}
+
+
 def round_no(name):
     """'Opening Round' -> 0, 'Round 7' -> 7. None for anything else."""
     s = str(name or '')
@@ -265,6 +305,7 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
         return d
 
     cur, old = by_player(ha(season)), by_player(ha(prev))
+    teams, pts_share = team_profiles(ha(season))
     info = {p.get('name'): p for p in (players or [])}
     out = []
     for name, games in cur.items():
@@ -281,6 +322,8 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
             row['af'] = {'g': af['g'], 'avg': af['avg'], 'l5': af['l5']}
         if not row['sc']:
             continue
+        if pts_share.get(name) is not None:
+            row['sc']['share'] = pts_share[name]      # of his team's SuperCoach points, in the games he played
         row['ranked'] = row['sc']['g'] >= MIN_GAMES
         if name in old:
             ps = season_of(old[name], 'supercoach')
@@ -327,7 +370,7 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
             'sport': 'afl', 'season': season, 'prevSeason': prev, 'lastRound': cut.get(season),
             'rules': {'minGames': MIN_GAMES, 'shortTog': SHORT_TOG, 'lateGames': LATE_N,
                       'cbaShift': CBA_SHIFT, 'togShift': TOG_SHIFT, 'marks': list(MARKS)},
-            'against': against(ha(season), pos_of), 'prices': price_info,
+            'against': against(ha(season), pos_of), 'prices': price_info, 'teams': teams,
             'players': out}
 
 
@@ -429,6 +472,22 @@ def selftest():
     ok('points per $100k', b2['Mover']['per100k'] == r1(b2['Mover']['sc']['avg'] / 4.0))
     ok('a priced player with no games is listed as new, with no numbers invented', pi['new'] == [{'name': 'Draftee Kid', 'team': 'T3', 'pos': ['DEF'], 'price': 123900}] and pi['matched'] == 2 and pi['skipped'] == 1)
     ok('a player with no row has no price', 'price' not in b2['Cameo'])
+    # team profiles: shares are of the team's own total that round, credited to the team he played for
+    tl = []
+    def tg(rnd, player, team, sc, cba, mid):
+        tl.append({'Year': '2026', 'RoundName': 'Round %d' % rnd, 'MatchId': mid, 'Player': player, 'Team': team, 'supercoach': sc, 'cba': cba, 'tog': 80})
+    for rnd in (1, 2):
+        tg(rnd, 'Mid A', 'AA', 120, 80, 'm%d' % rnd); tg(rnd, 'Mid B', 'AA', 80, 20, 'm%d' % rnd); tg(rnd, 'Opp', 'BB' if rnd == 1 else 'CC', 100, 50, 'm%d' % rnd)
+    tg(3, 'Mid A', 'AA', 100, 60, 'm3'); tg(3, 'Mover', 'AA', 100, 40, 'm3'); tg(3, 'Opp3', 'BB', 90, 50, 'm3')
+    tg(4, 'Mover', 'BB', 50, 100, 'm4'); tg(4, 'Mid A', 'AA', 150, 100, 'm4')
+    tp, sh = team_profiles(tl)
+    aa = [t for t in tp if t['team'] == 'AA'][0]
+    ma = [c for c in aa['cba'] if c['name'] == 'Mid A'][0]
+    ok('a team profile lists its rounds and who it played', aa['rounds'] == [1, 2, 3, 4] and aa['opp'] == ['BB', 'CC', 'BB', 'BB'], aa)
+    ok('centre-bounce share is of the team\'s own attendances that round', ma['by'] == [80, 80, 60, 100] and ma['avg'] == 80.0, ma)
+    ok('a round he missed is a gap in the row and a nought in the average', [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['by'] == [20, 20, None, None] and [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['avg'] == 10.0, aa['cba'])
+    ok('a player who moved is credited to the team he played each game for', [c['by'] for c in aa['cba'] if c['name'] == 'Mover'] == [[None, None, 40, None]] and [c['by'] for t in tp if t['team'] == 'BB' for c in t['cba'] if c['name'] == 'Mover'] == [[None, None, 100]], tp)
+    ok('share of team points averages over the games he played', sh['Mid A'] == r1((60 + 60 + 50 + 100) / 4.0) and sh['Mid B'] == 40.0, sh)
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nall good')
     return 1 if fails else 0
 
