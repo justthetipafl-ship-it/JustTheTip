@@ -634,6 +634,16 @@
   .fan-draw i{display:block;font-style:normal;font-size:12px;color:var(--text-3);}
   .fan-draw b{display:block;font-size:13px;color:var(--text);}
   .fan-draw .bye b{color:var(--text-3);font-weight:500;}
+  /* a player's page */
+  .fan-ph{display:flex;align-items:center;gap:4px;margin:0 0 12px;}
+  .fan-ph h2{font-family:var(--font-head);font-size:30px;line-height:1.1;margin:0 0 2px;color:var(--text);}
+  .fan-ph > div{flex:1;min-width:0;}
+  .fan-ph .fan-add{font:inherit;font-size:18px;line-height:1;width:38px;height:38px;border-radius:50%;border:1px solid var(--border);background:none;color:var(--text);cursor:pointer;padding:0;}
+  .fan-ph .fan-add.in{background:var(--paper);color:var(--ink);border-color:var(--paper);font-weight:700;}
+  .fan-log .fan-cr > span{text-align:right;}
+  .fan-log .ab{display:none;}
+  .fan-log .fan-cr > span:nth-child(2){text-align:left;white-space:nowrap;}
+  .fan-draw span > i + i, .fan-draw b + i{font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums;}
   /* team logos */
   .fan-lgo{width:26px;height:26px;object-fit:contain;flex:none;}
   .fan-lgo.sm{width:16px;height:16px;display:inline-block;vertical-align:-3px;margin-right:4px;}
@@ -767,6 +777,9 @@
     .fan-nm.has-lgo b{overflow-wrap:anywhere;}
     .fan-rt .fl{display:none;}
     .fan-rt .ab{display:inline;}
+    .fan-log .fl{display:none;}
+    .fan-log .ab{display:inline;}
+    .fan-ph h2{font-size:24px;}
     .fan-nm.has-lgo > .fan-lgo{width:22px;height:22px;}
     .fan-tmp .fan-lgo{width:18px;height:18px;}
     .fan-lgo.lg{width:28px;height:28px;}
@@ -27824,12 +27837,14 @@ function fanDetail(p){
   if (r.tog != null) tile('Time on ground', fanNum(r.tog, 0) + '%', r.togEarly != null ? fanNum(r.togEarly, 0) + '% → ' + fanNum(r.togLate, 0) + '% in his last ' + F.rules.lateGames : '');
   if (p.ki) tile('Kick-ins', fanNum(p.ki.share, 0) + '% of his team’s', fanNum(p.ki.perGame) + ' a game');
   if (p.price) tile('Price', fanMoney(p.price), p.pricedAt != null ? 'set on an average of ' + fanNum(p.pricedAt) : '');
-  if (p.af) tile('AFL Fantasy average', fanNum(p.af.avg), 'last 5: ' + fanNum(p.af.l5));
+  // the other game's headline, whichever game is showing
+  var og = fanGame() === 'sc' ? p.af : (p._sc || {}).sc;
+  if (og && og.avg != null) tile((fanGame() === 'sc' ? 'AFL Fantasy' : 'SuperCoach') + ' average', fanNum(og.avg), 'last 5: ' + fanNum(og.l5));
   return '<div class="fan-open">' + fanBars(p) + '<div class="fan-ts">' + tiles.join('') + '</div>'
     + (p.moved ? '<div class="fan-note">Played for more than one team this season.</div>' : '')
     + (fanRoleText(p) ? '<div class="fan-note role">' + esc(fanRoleText(p)) + '</div>' : '')
     + fanWithout(p)
-    + '<div class="fan-bar1" style="margin-bottom:0">' + fanCmpBtn(p.name)
+    + '<div class="fan-bar1" style="margin-bottom:0">' + (fanView().view === 'player' ? '' : '<button type="button" class="fan-btn" onclick="event.stopPropagation();LAB.fanLook(\'' + jsq(p.name) + '\')">Open his page</button>') + fanCmpBtn(p.name)
     + (p.team && fanTeamNames().indexOf(p.team) >= 0 ? '<button type="button" class="fan-btn x" onclick="event.stopPropagation();LAB.fanTm(\'' + jsq(p.team) + '\')">' + esc(p.team) + '\u2019s team page</button>' : '') + '</div></div>';
 }
 function fanRoleText(p){
@@ -27942,7 +27957,7 @@ function fanValue(){
   var rows = (F.players || []).filter(function(p){ return p.price && p.ranked && (v.pos === 'all' || (p.pos || []).indexOf(v.pos) >= 0) && (v.team === 'all' || p.team === v.team); })
     .sort(function(a, b){ var x = col[2](a), y = col[2](b); if (x == null) return 1; if (y == null) return -1; return (x - y) * dir; });
   var shown = rows.slice(0, v.n);
-  var newbies = (P['new'] || []).filter(function(p){ return (v.pos === 'all' || (p.pos || []).indexOf(v.pos) >= 0) && (v.team === 'all' || p.team === v.team); });
+  var newbies = fanNews().filter(function(p){ return (v.pos === 'all' || (p.pos || []).indexOf(v.pos) >= 0) && (v.team === 'all' || p.team === v.team); });
   return '<div class="mk-dim" style="margin:0 0 10px">' + P.matched + ' priced players with games last season'
     + (P.perPoint ? '. A price works out at about $' + P.perPoint.toLocaleString() + ' a point, read back from the ' + P.from + ' who played a full season' : '') + '.</div>'
     + (rows.length ? '<div class="fan-tbl fan-val"><div class="fan-row fan-hd"><span class="fan-nm">' + rows.length + ' players</span>' + FAN_VAL.map(function(c){
@@ -27957,9 +27972,58 @@ function fanValue(){
       : '<div class="sig-empty">Nobody priced in this filter.</div>')
     + (newbies.length ? '<div class="mk-sec fan-sec"><h2>No AFL games last season<span>' + newbies.length + '</span></h2><div class="mk-dim">Priced, with nothing to measure the price against.</div>'
         + '<div class="fan-tbl fan-new"><div class="fan-row fan-hd"><span class="fan-nm"></span><span>Price</span></div>' + newbies.map(function(p){
-            return '<div class="fan-row" style="cursor:default"><span class="fan-nm has-lgo">' + fanLogo(p.now || p.team) + '<b>' + esc(p.name) + '</b><i>' + esc((FAN_ABBR[p.team] || p.team || '') + (p.pos.length ? ' · ' + p.pos.join('/') : '')) + '</i></span><span>' + fanMoney(p.price) + '</span></div>'; }).join('') + '</div></div>' : '')
+            return '<div class="fan-row" onclick="LAB.fanLook(\'' + jsq(p.name) + '\')"><span class="fan-nm has-lgo">' + fanLogo(p.now || p.team) + '<b>' + esc(p.name) + '</b><i>' + esc((FAN_ABBR[p.team] || p.team || '') + (p.pos.length ? ' · ' + p.pos.join('/') : '')) + '</i></span><span>' + fanMoney(p.price) + '</span></div>'; }).join('') + '</div></div>' : '')
     + '<div class="wo-hint fan-foot"><b>Priced at</b> is the average his price is set on. <b>Gap</b> is his full-games average less that: what he scored that the price does not charge for. '
     + 'A gap is usually there for a reason: games missed, age, or a change of team or role. <b>Per $100k</b> is his season average for every $100,000 of price.</div>';
+}
+/* ===== A PLAYER'S PAGE (staging, 18 Dec 2026) ==================================================
+   Everything the file holds on one player, on one page with its own address: his season in tiles
+   and bars, every game with the opponent and both games' scores, his share of the centre bounces
+   where the team chart names him, and next season's draw read against what each opponent gave
+   up to his position. A newcomer with no games gets the price and the draw and nothing invented. */
+function fanPlayerPage(){
+  var F = state.fantasy, v = fanView(), p = fanPlayer(v.pl);
+  var backTo = FAN_VIEWS.filter(function(o){ return o[0] === v.from; })[0] || FAN_VIEWS[0];
+  var back = '<div class="fan-bar1"><button type="button" class="fan-btn x" onclick="LAB.fanView(\'' + backTo[0] + '\')">\u2039 Back to ' + backTo[1] + '</button></div>';
+  if (!p) return back + '<div class="sig-empty">' + (v.pl ? 'Nobody called \u201c' + esc(v.pl) + '\u201d in the ' + esc(F.season) + ' file.' : 'Pick a player from the Players list.') + '</div>';
+  var tm = p.now || p.team, short = (F.rules || {}).shortTog || 50;
+  var head = '<div class="fan-ph">' + fanLogo(tm, 'xl') + '<div><h2>' + esc(p.name) + '</h2><div class="mk-dim">' + fanTag(p) + (p.role ? ' \u00b7 ' + esc(p.role) : '') + '</div></div>'
+    + '<span class="fan-acts">' + fanAddBtn(p.name) + '</span></div>' + (v.pick === p.name ? fanPickRow(p.name) : '');
+  var body = '';
+  if (p.sc){
+    // every game, both games' scores side by side
+    var T = p.moved ? null : (F.teams || []).filter(function(t){ return t.team === p.team; })[0];
+    var cba = T ? (T.cba || []).filter(function(c){ return c.name === p.name; })[0] : null;
+    var other = fanGame() === 'sc' ? (p.af && p.af.by) : (p._sc && p._sc.sc && p._sc.sc.by), oName = fanGame() === 'sc' ? 'AFL Fantasy' : 'SuperCoach', ob = {};
+    (other || []).forEach(function(g){ if (g && g.length) ob[g[0]] = g[1]; });
+    var hasOther = Object.keys(ob).length > 0, cols = 'grid-template-columns:minmax(64px,1fr) minmax(58px,1.1fr) repeat(' + (2 + (hasOther ? 1 : 0) + (cba ? 1 : 0)) + ',minmax(40px,1fr))';
+    var two = function(full, shortName){ return '<span class="fl">' + full + '</span><span class="ab">' + shortName + '</span>'; };   // phones get the short heading
+    var log = '<div class="fan-cmp fan-log"><div class="fan-cr hd" style="' + cols + '"><span class="fan-cl">Round</span><span><span class="fl">Opponent</span><span class="ab">Opp</span></span><span>' + two(fanG().name, fanGame() === 'sc' ? 'SC' : 'AF') + '</span>' + (hasOther ? '<span>' + two(oName, fanGame() === 'sc' ? 'AF' : 'SC') + '</span>' : '')
+      + '<span>' + two('Time on ground', 'TOG') + '</span>' + (cba ? '<span>' + two('Centre bounces', 'CBA') + '</span>' : '') + '</div>'
+      + p.sc.by.map(function(g){
+          var i = T ? T.rounds.indexOf(g[0]) : -1, opp = i >= 0 ? T.opp[i] : null;
+          return '<div class="fan-cr" style="' + cols + '"><span class="fan-cl">' + (g[0] === 0 ? 'Opening' : 'Round ' + g[0]) + '</span><span>' + (opp ? fanLogo(opp, 'sm') + esc(fanAb(opp)) : '\u2014') + '</span>'
+            + '<span class="top">' + g[1] + '</span>' + (hasOther ? '<span>' + (ob[g[0]] != null ? ob[g[0]] : '\u2014') + '</span>' : '')
+            + '<span>' + g[2] + '%' + (g[2] < short ? '<em>cut short</em>' : '') + '</span>' + (cba ? '<span>' + (i >= 0 && cba.by[i] != null ? cba.by[i] + '%' : '\u2014') + '</span>' : '') + '</div>'; }).join('') + '</div>';
+    body = fanDetail(p)
+      + '<div class="mk-sec fan-sec"><h2>Every game<span>' + esc(F.season) + ' home-and-away</span></h2>' + log
+      + '<div class="mk-dim" style="margin-top:6px">' + (cba ? 'Centre bounces is his share of the spots his team filled that day. ' : '') + (p.moved ? 'He played for more than one team, so opponents are not shown. ' : '') + 'Finals are left out.</div></div>';
+  } else {
+    body = '<div class="fan-ts" style="margin-top:0"><div class="fan-t"><span>Price</span><b>' + fanMoney(p.price) + '</b><i>' + fanG().name + ' starting price</i></div></div>'
+      + '<div class="sig-empty" style="margin-top:12px">No AFL games in ' + esc(F.season) + ', so there is nothing to measure. The price and the draw are all the file has.</div>';
+  }
+  // next season's draw, against what each opponent gave up to his position
+  var M = fanFxMap(), draw = '';
+  if (M && M.by[tm]){
+    var ps = (p.pos || [])[0], diff = {}; ((F.against || {}).teams || []).forEach(function(t){ if (ps && t[ps]) diff[t.team] = t[ps].diff; });
+    var sign = function(d){ return (d > 0 ? '+' : d < 0 ? '\u2212' : '') + Math.abs(d).toFixed(1); };
+    draw = '<div class="mk-sec fan-sec"><h2>' + esc(fanFx().season) + ' draw<span>' + esc(tm) + (fanByes(tm).length ? ' \u00b7 bye in round ' + fanByes(tm).join(' and ') : '') + '</span></h2>'
+      + (ps ? '<div class="mk-dim">Under each opponent: how far above or below the league ' + fanLine(ps)[1].toLowerCase() + ' scored against them in ' + esc(F.season) + '.</div>' : '')
+      + '<div class="fan-draw">' + M.rounds.map(function(r){ var g = M.by[tm][r];
+          return '<span' + (g ? '' : ' class="bye"') + '><i>R' + r + '</i>' + (g ? fanLogo(g.opp) : '') + '<b>' + (g ? (g.home ? '' : '@ ') + esc(fanAb(g.opp)) : 'Bye') + '</b>'
+            + (g && diff[g.opp] != null ? '<i>' + sign(diff[g.opp]) + '</i>' : '') + '</span>'; }).join('') + '</div></div>';
+  }
+  return back + head + body + draw;
 }
 /* ===== TWO GAMES (staging, 18 Dec 2026) =========================================================
    SuperCoach and AFL Fantasy score the same games differently, price players differently, list
@@ -28008,7 +28072,7 @@ function fanApply(F){
   F.players = F._all.filter(function(p){ return p.sc; }).sort(function(a, b){ return (b.sc.avg || 0) - (a.sc.avg || 0) || (a.name < b.name ? -1 : 1); });
   F.against = game === 'af' ? (F.againstAf || { league:{}, teams:[] }) : F._base.against;
   F.prices = game === 'af' ? (F.pricesAf || null) : F._base.prices;
-  FAN_SQUAD = G.squad; FAN_CAP = G.cap; FAN_TEAM_KEY = G.key; FAN_TEAM_MEM = null; FAN_BY = { src:null, by:{} };
+  FAN_SQUAD = G.squad; FAN_CAP = G.cap; FAN_TEAM_KEY = G.key; FAN_TEAM_MEM = null; FAN_BY = { src:null, by:{}, news:[] };
   return F;
 }
 function fanCapText(){ var c = fanG().cap / 1e6; return '$' + (c % 1 ? c.toFixed(1) : c.toFixed(0)) + 'm'; }
@@ -28343,14 +28407,22 @@ function fanTeamSave(){ try { localStorage.setItem(FAN_TEAM_KEY, JSON.stringify(
 function fanTeamShown(){ var v = fanView(); return v.shared || fanTeam(); }
 function fanTeamCount(t){ return FAN_SQUAD.reduce(function(a, l){ return a + (t[l[0]] || []).length; }, 0); }
 function fanTeamLineOf(t, name){ var at = null; FAN_SQUAD.forEach(function(l){ if ((t[l[0]] || []).indexOf(name) >= 0) at = l[0]; }); return at; }
-var FAN_BY = { src:null, by:{} };   // name -> player, rebuilt when the file changes; kept off the file itself
-function fanPlayer(name){
-  var F = state.fantasy; if (!F) return null;
-  if (FAN_BY.src !== F){ var by = {}; (F.players || []).forEach(function(p){ by[p.name] = p; });
-    ((F.prices || {})['new'] || []).forEach(function(p){ if (!by[p.name]) by[p.name] = { name:p.name, team:p.team, pos:p.pos || [], price:p.price, isNew:true }; });
-    FAN_BY = { src:F, by:by }; }
-  return FAN_BY.by[name] || null;
+var FAN_BY = { src:null, by:{}, news:[] };   // name -> player, rebuilt when the file or the game changes; kept off the file itself
+/* Priced players with no games last season. Two players can share a name (two Max Kings), and a
+   team is stored by name, so a newcomer whose name is already taken is listed with his team:
+   "Max King (SYD)". Everyone else keeps his plain name. */
+function fanIndex(){
+  var F = state.fantasy; if (!F) return FAN_BY;
+  if (FAN_BY.src === F && FAN_BY.prices === F.prices) return FAN_BY;
+  var by = {}, news = []; (F.players || []).forEach(function(p){ by[p.name] = p; });
+  ((F.prices || {})['new'] || []).forEach(function(p){
+    var nm = by[p.name] ? p.name + ' (' + (FAN_ABBR[p.team] || p.team || 'new') + ')' : p.name;
+    if (by[nm]) return;
+    by[nm] = { name:nm, team:p.team, pos:p.pos || [], price:p.price, isNew:true }; news.push(by[nm]); });
+  return (FAN_BY = { src:F, prices:F.prices, by:by, news:news });
 }
+function fanPlayer(name){ return state.fantasy ? fanIndex().by[name] || null : null; }
+function fanNews(){ return state.fantasy ? fanIndex().news : []; }
 /* Which lines could take him, and have room. A player the file gives no position can go anywhere:
    the reader knows where SuperCoach lists him even when the stats provider does not. */
 function fanLinesFor(p, t){
@@ -28494,7 +28566,7 @@ function fanTeamView(){
 function fanTeamSuggest(){
   var v = fanView(), q = String(v.tq || '').trim().toLowerCase(), F = state.fantasy;
   if (q.length < 2) return '';
-  var pool = (F.players || []).concat(((F.prices || {})['new'] || []).map(function(p){ return fanPlayer(p.name); }).filter(Boolean));
+  var pool = (F.players || []).concat(fanNews());
   var hits = pool.filter(function(p){ return String(p.name).toLowerCase().indexOf(q) >= 0; }).slice(0, 8);
   if (!hits.length) return '<div class="fan-sug"><div class="fan-sugr dim">Nobody by that name.</div></div>';
   return '<div class="fan-sug">' + hits.map(function(p){
@@ -28503,7 +28575,7 @@ function fanTeamSuggest(){
 }
 var FAN_VIEWS = [['players','Players'], ['team','My team'], ['compare','Side by side'], ['teams','Teams'], ['run','Fixture run'], ['roles','Role changes'], ['against','Points against'], ['value','Value']];
 function fanMsg(){ var v = fanView(); return v.msg ? '<div class="fan-msg" role="status">' + esc(v.msg) + '</div>' : ''; }
-function fanBody(){ var v = fanView().view; return fanMsg() + (v === 'team' ? fanTeamView() : v === 'compare' ? fanCompare() : v === 'teams' ? fanTeams() : v === 'run' ? fanRun() : v === 'roles' ? fanRoles() : v === 'against' ? fanAgainst() : v === 'value' ? fanValue() : fanList()); }
+function fanBody(){ var v = fanView().view; return fanMsg() + (v === 'player' ? fanPlayerPage() : v === 'team' ? fanTeamView() : v === 'compare' ? fanCompare() : v === 'teams' ? fanTeams() : v === 'run' ? fanRun() : v === 'roles' ? fanRoles() : v === 'against' ? fanAgainst() : v === 'value' ? fanValue() : fanList()); }
 function bkFantasy(){
   loadFantasy();
   var F = state.fantasy, v = fanView();
@@ -28516,7 +28588,7 @@ function bkFantasy(){
     + bkRailBtn('Role changes', v.view === 'roles', "LAB.fanView('roles')", F && !F.missing ? (F.players || []).filter(function(p){ return p.ranked && p.role2.flags; }).length : null)
     + bkRailBtn('Points against', v.view === 'against', "LAB.fanView('against')")
     + bkRailBtn('Value', v.view === 'value', "LAB.fanView('value')", null, F && !F.missing && !F.prices ? 'prices not in yet' : '')
-    + (v.view === 'against' || v.view === 'team' || v.view === 'compare' || v.view === 'teams' || v.view === 'run' ? '' : '<div class="mk-rh dim">POSITION</div>' + FAN_POS.map(function(o){ return bkRailBtn(o[1], v.pos === o[0], "LAB.fanPos('" + o[0] + "')"); }).join(''));
+    + (v.view === 'against' || v.view === 'team' || v.view === 'compare' || v.view === 'teams' || v.view === 'run' || v.view === 'player' ? '' : '<div class="mk-rh dim">POSITION</div>' + FAN_POS.map(function(o){ return bkRailBtn(o[1], v.pos === o[0], "LAB.fanPos('" + o[0] + "')"); }).join(''));
   var main;
   if (!F) main = '<div class="sig-empty">Loading the fantasy file…</div>';
   else if (F.missing || !(F.players || []).length) main = '<div class="sig-empty">The fantasy file is not on the site yet.</div>';
@@ -28527,7 +28599,7 @@ function bkFantasy(){
       // phones have no left rail: the same filters, in a row
       + '<div class="fan-bar1"><div class="fan-seg">' + FAN_VIEWS.map(function(o){
           return '<button type="button" class="' + (v.view === o[0] ? 'on' : '') + '" onclick="LAB.fanView(\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'
-      + (v.view === 'against' || v.view === 'team' || v.view === 'compare' || v.view === 'teams' || v.view === 'run' ? '' : '<select class="gg-sel fan-posm" aria-label="Position" onchange="LAB.fanPos(this.value)">' + FAN_POS.map(function(o){
+      + (v.view === 'against' || v.view === 'team' || v.view === 'compare' || v.view === 'teams' || v.view === 'run' || v.view === 'player' ? '' : '<select class="gg-sel fan-posm" aria-label="Position" onchange="LAB.fanPos(this.value)">' + FAN_POS.map(function(o){
           return '<option value="' + o[0] + '"' + (v.pos === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select>'
       + '<select class="gg-sel" aria-label="Team" onchange="LAB.fanTeam(this.value)"><option value="all">All teams</option>' + Object.keys(teams).sort().map(function(t){
           return '<option value="' + esc(t) + '"' + (v.team === t ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>')
@@ -28839,6 +28911,7 @@ function routeNow(){
     else if (t === 'fantasy'){ var fq = [];
       if (fanGame() !== 'sc') fq.push('g=' + fanGame());
       if ((v.fan || {}).view === 'teams' && v.fan.tm && FAN_ABBR[v.fan.tm]) fq.push('t=' + FAN_ABBR[v.fan.tm]);
+      if ((v.fan || {}).view === 'player' && v.fan.pl) fq.push('n=' + encodeURIComponent(v.fan.pl));
       if ((v.fan || {}).view === 'compare' && (v.fan.cmp || []).length) fq.push('p=' + v.fan.cmp.map(encodeURIComponent).join(','));   // the pair travels in the address
       path = '#/fantasy' + ((v.fan || {}).view && v.fan.view !== 'players' ? '/' + v.fan.view : '') + (fq.length ? '?' + fq.join('&') : ''); }
     else path = '#/' + (v.bkSport || '');
@@ -28892,7 +28965,8 @@ function routeApply(r){
       if (sm && odColOf(sm[1])) v.odSort[k] = { col:sm[1], dir:sm[2] === 'd' ? -1 : 1 }; else if (!r.q.sort) delete v.odSort[k]; } }
   else if (a === 'stats'){ v.focus = null; v.tab = 'stats'; if (SPORTS[k]){ v.stSport = k; ensureSport(k); } if (r.seg[2]) v.stMode = r.seg[2]; }
   else if (a === 'results' || a === 'tips'){ v.focus = null; v.tab = a; }
-  else if (a === 'fantasy' && stageOn()){ v.focus = null; v.tab = 'fantasy'; fanView().view = ['team', 'compare', 'teams', 'run', 'roles', 'against', 'value'].indexOf(k) >= 0 ? k : 'players';
+  else if (a === 'fantasy' && stageOn()){ v.focus = null; v.tab = 'fantasy'; fanView().view = ['team', 'compare', 'teams', 'run', 'roles', 'against', 'value', 'player'].indexOf(k) >= 0 ? k : 'players';
+    if (k === 'player'){ try { fanView().pl = decodeURIComponent(String(r.q.n || '')); } catch(e){ fanView().pl = String(r.q.n || ''); } }
     if (FAN_GAMES[r.q.g] && r.q.g !== fanGame()){ FAN_GAME = r.q.g; try { localStorage.setItem('jtt_fan_game', r.q.g); } catch(e){} fanApply(state.fantasy); }
     if (k === 'teams' && r.q.t) fanView().tm = Object.keys(FAN_ABBR).filter(function(t){ return FAN_ABBR[t] === String(r.q.t).toUpperCase(); })[0] || fanView().tm;
     if (k === 'compare' && r.q.p) fanView().cmp = String(r.q.p).split(',').map(function(x){ try { return decodeURIComponent(x); } catch(e){ return x; } }).filter(Boolean).slice(0, FAN_CMP_MAX);
@@ -35624,7 +35698,7 @@ window.LAB = {
   fanOpen: function(n){ var v = fanView(); v.open = v.open === n ? null : n; fanRedraw(); },
   fanMore: function(){ fanView().n += FAN_PAGE; fanRedraw(); },
   // from a role list to his row in the table, open
-  fanLook: function(n){ var v = fanView(); v.view = 'players'; v.q = n; v.open = n; v.pos = 'all'; v.team = 'all'; render(); },
+  fanLook: function(n){ var v = fanView(); if (v.view !== 'player') v.from = v.view; v.view = 'player'; v.pl = n; v.msg = null; v.pick = null; render(); try { window.scrollTo(0, 0); } catch(e){} },
   fanSet: function(j){ state.fantasy = fanApply(j); state.fantasyLoading = false; render(); },
   fanGame: function(g){ if (!FAN_GAMES[g]) return fanGame(); var v = fanView(); FAN_GAME = g; try { localStorage.setItem('jtt_fan_game', g); } catch(e){}
     v.shared = null; v.msg = null; v.pick = null; v.open = null; v.n = FAN_PAGE; fanApply(state.fantasy); render(); return g; },

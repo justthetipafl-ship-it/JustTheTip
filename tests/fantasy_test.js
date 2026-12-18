@@ -90,7 +90,8 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('with the role and the scoring either side of it', /Charlie Swing/.test(into) && /20%/.test(into) && /65%/.test(into) && /80\.0/.test(into) && /112\.0/.test(into), into.slice(0, 200));
   ok('the address says which view', /#\/fantasy\/roles$/.test(t.w.location.hash), t.w.location.hash);
   LAB.fanLook('Echo Fwd'); await t.wait(200);
-  ok('a name in a role list opens his row in the table', names().join(',') === 'Echo Fwd' && !!q('.fan-open'));
+  ok('a name in a role list opens his own page', LAB.state.view.fan.view === 'player' && /Echo Fwd/.test(q('.fan-ph h2').textContent) && !!q('.fan-open') && /Back to Role changes/.test(q('.mk-fan').textContent), q('.mk-fan').textContent.slice(0, 200));
+  LAB.fanView('players'); await t.wait(100);
 
   // ---- points against
   ok('with no price file the rail says prices are not in yet', /Value\s*prices not in yet/.test(q('.mk-left').textContent), q('.mk-left').textContent.slice(-80));
@@ -283,8 +284,21 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('a teammate who played every game he did is not listed', !/Charlie Swing/.test(wo));
   ok('and it says the sample is small', /small sample/.test(wo));
   ok('the open player links to his team page', /Carlton’s team page/.test(q('.fan-open').textContent));
+  // his own page
+  const pp = () => q('.mk-fan').textContent, logRow = (r) => qa('.fan-log .fan-cr:not(.hd)').find((x) => x.querySelector('.fan-cl').textContent === r);
+  ok('his page has its own address and a way back', /#\/fantasy\/player\?n=Alpha%20Mid/.test(t.w.location.hash) && /Back to Teams/.test(pp()), t.w.location.hash);
+  ok('every game is listed with the opponent', qa('.fan-log .fan-cr:not(.hd)').length === 5 && /SYD/.test(logRow('Round 1').textContent) && /GEE/.test(logRow('Round 2').textContent) && /—/.test(logRow('Round 3').children[1].textContent), logRow('Round 1') && logRow('Round 1').textContent);
+  ok('with his share of the centre bounces where the team chart names him', /30%/.test(logRow('Round 1').textContent) && /Centre bounces/.test(q('.fan-log .fan-cr.hd').textContent));
+  ok('a game cut short is marked', /20%cut short/.test(logRow('Round 5').textContent), logRow('Round 5').textContent);
+  ok('no second score column when the file has only one game\'s rounds', !/AFL Fantasy/.test(q('.fan-log .fan-cr.hd').textContent));
+  ok('the page has no "open his page" button of its own', !/Open his page/.test(pp()));
   LAB.fanLook('Delta Ruck'); await t.wait(100);
   ok('no table when no teammate qualifies', !q('.fan-wo'));
+  ok('a player on a team with no profile still gets his games', qa('.fan-log .fan-cr:not(.hd)').length > 0 && !/Centre bounces/.test(q('.fan-log .fan-cr.hd').textContent));
+  t.w.location.hash = '#/fantasy/player?n=Nobody%20Here'; await t.wait(400);
+  ok('an unknown name says so', /Nobody called “Nobody Here”/.test(pp()), pp().slice(0, 200));
+  LAB.state.view.fan.open = null; LAB.fanPos('all'); LAB.fanQ(''); LAB.fanView('players'); LAB.fanOpen('Alpha Mid'); await t.wait(100);
+  ok('the panel in the list offers his page', !!q('.fan-open') && /Open his page/.test(q('.fan-open').textContent)); LAB.state.view.fan.open = null;
 
   // ---- fixture run
   LAB.fanSet(TF); LAB.fanView('run'); await t.wait(200);
@@ -355,6 +369,22 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   t.w.location.hash = '#/fantasy?g=af'; await t.wait(500);
   ok('a link can open straight into AFL Fantasy', /^AFL Fantasy$/.test(q('.fan-hero h1').textContent) && names()[0] === 'Bravo Def');
   LAB.fanGame('sc'); LAB.fanTeamSet(null); t.w.localStorage.removeItem('jtt_fan_team_af');
+
+  // ---- a player's page: draw, both games, and two players with one name
+  LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanLook('Alpha Mid'); await t.wait(200);
+  ok('his page shows next season\'s draw against what opponents gave up to his position', /2027 draw/.test(pp()) && qa('.fan-draw span').map((x) => x.textContent).join() === 'R1SYD−6.0,R2@ ESS+9.0,R3GEE+1.0', qa('.fan-draw span').map((x) => x.textContent).join());
+  const N2 = JSON.parse(JSON.stringify(G2)); N2.fixture = FX.fixture;
+  N2.pricesAf.new.push({ name: 'Alpha Mid', team: 'Geelong', pos: ['FWD'], price: 230000 });
+  LAB.fanSet(N2); LAB.fanGame('af'); LAB.fanLook('Alpha Mid'); await t.wait(200);
+  ok('in AFL Fantasy the log leads with AFL Fantasy and carries SuperCoach beside it', qa('.fan-log .fan-cr.hd .fl').map((x) => x.textContent).slice(1, 3).join() === 'AFL Fantasy,SuperCoach' && /95/.test(qa('.fan-log .fan-cr:not(.hd)')[0].textContent) && /95100/.test(qa('.fan-log .fan-cr:not(.hd)')[0].textContent), qa('.fan-log .fan-cr:not(.hd)')[0].textContent);
+  ok('his draw follows the team he is at now', /Sydney/.test(q('.fan-draw').parentNode.querySelector('h2').textContent), q('.fan-draw').parentNode.querySelector('h2').textContent);
+  LAB.fanView('team'); LAB.fanTq('alpha'); await t.wait(100);
+  ok('a newcomer who shares a name is offered with his team', /Alpha Mid \(GEE\)/.test(q('#fan-tsug').textContent) && qa('#fan-tsug .fan-sugr').length === 2, q('#fan-tsug').textContent);
+  LAB.fanAdd('Alpha Mid (GEE)'); LAB.fanAdd('Alpha Mid', 'MID'); await t.wait(100);
+  ok('and both can be in one team', team().FWD.join() === 'Alpha Mid (GEE)' && team().MID.join() === 'Alpha Mid', JSON.stringify(team()));
+  LAB.fanLook('Golf Rookie'); await t.wait(200);
+  ok('a newcomer\'s page has his price and says there is nothing to measure', /\$230\.0k/.test(pp()) && /nothing to measure/.test(pp()) && !q('.fan-log'));
+  LAB.fanTeamSet(null); LAB.fanGame('sc'); t.w.localStorage.removeItem('jtt_fan_team_af');
 
   // ---- logos
   LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
