@@ -295,8 +295,8 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   FX.fixture = { season: '2027', skipped: 0, rounds: [
     { r: 1, games: [['Carlton', 'Sydney'], ['Geelong', 'Essendon']] }, { r: 2, games: [['Essendon', 'Carlton']] }, { r: 3, games: [['Sydney', 'Essendon'], ['Carlton', 'Geelong']] }] };
   LAB.fanSet(FX); LAB.fanView('run'); await t.wait(200);
-  const rr = (team) => qa('.fan-rr:not(.hd)').find((r) => r.querySelector('.fan-rt').textContent === team), cells = (team) => [...rr(team).children].slice(1).map((c) => c.textContent);
-  ok('every team in the draw has a row, softest run first', qa('.fan-rr:not(.hd) .fan-rt').map((b) => b.textContent).join() === 'Sydney,Geelong,Carlton,Essendon', qa('.fan-rr:not(.hd) .fan-rt').map((b) => b.textContent).join());
+  const rr = (team) => qa('.fan-rr:not(.hd)').find((r) => r.querySelector('.fan-rt .fl').textContent === team), cells = (team) => [...rr(team).children].slice(1).map((c) => c.textContent);
+  ok('every team in the draw has a row, softest run first', qa('.fan-rr:not(.hd) .fan-rt .fl').map((b) => b.textContent).join() === 'Sydney,Geelong,Carlton,Essendon', qa('.fan-rr:not(.hd) .fan-rt .fl').map((b) => b.textContent).join());
   ok('a cell is the opponent\'s number for the position, with who and where', cells('Carlton').join('|') === '+1.3|−6.0@ SYD|+9.0@ ESS|+1.0GEE'.replace('@ SYD', 'SYD'), cells('Carlton').join('|'));
   ok('a round with no game is a bye and stays out of the average', cells('Sydney').join('|') === '+6.5|+4.0@ CAR|Bye|+9.0ESS' && cells('Geelong')[2] === 'Bye', cells('Sydney').join('|'));
   ok('away games are marked', /@ CAR/.test(rr('Sydney').textContent) && !/@ SYD/.test(rr('Carlton').textContent));
@@ -307,7 +307,7 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   LAB.fanRunPos('MID'); LAB.fanRunFrom(2); await t.wait(50);
   ok('the window can start at a later round', qa('.fan-rr.hd span').map((x) => x.textContent).join() === 'R2,R3' && cells('Carlton').join('|') === '+5.0|+9.0@ ESS|+1.0GEE', cells('Carlton').join('|'));
   LAB.fanRunFrom(1); LAB.fanRunSort('avg'); await t.wait(50);
-  ok('sorting the average again turns it over', qa('.fan-rr:not(.hd) .fan-rt')[0].textContent === 'Essendon');
+  ok('sorting the average again turns it over', qa('.fan-rr:not(.hd) .fan-rt .fl')[0].textContent === 'Essendon');
   ok('it says the numbers are last season\'s on next season\'s draw', /2026 numbers laid over the 2027 draw/.test(q('.mk-fan').textContent));
   LAB.fanTm('Sydney'); await t.wait(200);
   ok('a team page shows its draw and its bye', /2027 drawbye in round 2/.test(q('.mk-fan').textContent) && qa('.fan-draw span').map((x) => x.textContent).join() === 'R1@ CAR,R2Bye,R3ESS', qa('.fan-draw span').map((x) => x.textContent).join());
@@ -355,6 +355,14 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   t.w.location.hash = '#/fantasy?g=af'; await t.wait(500);
   ok('a link can open straight into AFL Fantasy', /^AFL Fantasy$/.test(q('.fan-hero h1').textContent) && names()[0] === 'Bravo Def');
   LAB.fanGame('sc'); LAB.fanTeamSet(null); t.w.localStorage.removeItem('jtt_fan_team_af');
+
+  // ---- logos
+  LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
+  const lg = row('Alpha Mid').querySelector('img.fan-lgo');
+  ok('a player row carries his team\'s logo from the repo, as decoration', lg && /\/AFL\/assets\/logos\/carlton\.png$/.test(lg.getAttribute('src')) && lg.getAttribute('alt') === '' && /Alpha Mid/.test(row('Alpha Mid').textContent));
+  LAB.fanTm('Carlton'); await t.wait(200);
+  ok('the team picker and heading carry logos too', qa('.fan-tmp img.fan-lgo').length === qa('.fan-tmp button').length && !!q('.fan-th img.fan-lgo') && /sydney\.png/.test(q('.fan-draw img.fan-lgo').getAttribute('src')));
+  ok('a multi-word team finds its file', /greater-western-sydney\.png/.test(LAB.fanLogoProbe('Greater Western Sydney')) && LAB.fanLogoProbe('Nowhere FC') === '');
 
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
