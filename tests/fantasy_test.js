@@ -315,6 +315,47 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('my team counts who sits out each bye round', /Byes2027 draw/.test(q('.mk-fan').textContent) && /Round 2: 3\. (Foxtrot Cameo, Bravo Def, Delta Ruck|Bravo Def, Foxtrot Cameo, Delta Ruck)/.test(q('.mk-fan').textContent.replace(/Delta Ruck, /, 'Delta Ruck, ')), (q('.mk-fan').textContent.match(/Byes.{0,160}/) || [])[0]);
   LAB.fanTeamSet(null);
 
+  // ---- two games
+  const G2 = JSON.parse(JSON.stringify(PR));
+  const g2 = (n) => G2.players.find((x) => x.name === n);
+  G2.players.forEach((x) => { delete x.af; });
+  const afOf = (x, avg) => { const sc = x.sc; return Object.assign({}, sc, { avg, l5: avg - 5, adj: avg, floor: avg - 20, ceil: avg + 20, max: avg + 30, min: avg - 30, by: sc.by.map((g) => avg), share: 6.1 }); };
+  g2('Alpha Mid').af = afOf(g2('Alpha Mid'), 95); g2('Alpha Mid').afx = { price: 1010000, pos: ['MID', 'FWD'], per100k: 9.4, pricedAt: 95.1, gap: -0.1 }; g2('Alpha Mid').afPrev = { g: 20, avg: 88, adj: 88 }; g2('Alpha Mid').now = 'Sydney';
+  g2('Bravo Def').af = afOf(g2('Bravo Def'), 105); g2('Bravo Def').afx = { price: 1116000, per100k: 9.4, pricedAt: 105, gap: 0 };
+  g2('Charlie Swing').af = afOf(g2('Charlie Swing'), 70); g2('Charlie Swing').role2.afEarly = 61; g2('Charlie Swing').role2.afLate = 84;
+  G2.againstAf = { league: { MID: 77 }, teams: [{ team: 'Carlton', MID: { avg: 81, diff: 4, n: 200, tons: 12 } }, { team: 'Sydney', MID: { avg: 73, diff: -4, n: 200, tons: 5 } }] };
+  G2.pricesAf = { n: 3, matched: 2, skipped: 0, perPoint: 10624, from: 2, new: [{ name: 'Golf Rookie', team: 'Sydney', pos: ['RUC'], price: 230000 }] };
+  LAB.fanSet(G2); LAB.fanTeamSet(null); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
+  const scNames = names().join();
+  ok('it opens on SuperCoach, with both games offered', /AFL SuperCoach/.test(q('.fan-hero h1').textContent) && qa('.fan-game button').map((b) => b.textContent).join() === 'SuperCoach,AFL Fantasy' && q('.fan-game button.on').textContent === 'SuperCoach');
+  LAB.fanGame('af'); await t.wait(200);
+  ok('switching game changes the heading and the list', /^AFL Fantasy$/.test(q('.fan-hero h1').textContent) && q('.fan-game button.on').textContent === 'AFL Fantasy' && names().join() === 'Bravo Def,Alpha Mid,Charlie Swing', names().join());
+  ok('a player with no AFL Fantasy numbers is left out, not shown with SuperCoach\'s', !names().includes('Delta Ruck'));
+  ok('the numbers are AFL Fantasy\'s', /95\.0/.test(row('Alpha Mid').textContent) && !/120\.0/.test(row('Alpha Mid').textContent), row('Alpha Mid').textContent);
+  ok('so are his position, his price, and where he is now', /SYD \(was CAR\) · MID\/FWD/.test(row('Alpha Mid').textContent) && /\$1\.010m/.test(row('Alpha Mid').textContent), row('Alpha Mid').textContent);
+  ok('a player the price file gives no position keeps the provider\'s', /DEF/.test(row('Bravo Def').textContent));
+  ok('the footer names the game', /Scores are AFL Fantasy points/.test(q('.mk-fan').textContent) && !/SuperCoach points/.test(q('.mk-fan').textContent));
+  LAB.fanView('roles'); await t.wait(200);
+  ok('a role change is read against AFL Fantasy scoring', /61\.0.*84\.0|61.*84/.test(q('.mk-fan').textContent) && /Charlie Swing/.test(q('.mk-fan').textContent), q('.mk-fan').textContent.slice(0, 400));
+  LAB.fanView('against'); await t.wait(200);
+  ok('points against is the AFL Fantasy table', /League averages: .*MID 77\.0/.test(q('.mk-fan').textContent) && /\+4\.0/.test(q('.mk-fan').textContent), q('.mk-fan').textContent.slice(0, 300));
+  LAB.fanView('value'); await t.wait(200);
+  ok('value uses AFL Fantasy prices and its dollars a point', /10,624/.test(q('.mk-fan').textContent) && /Golf Rookie/.test(q('.mk-fan').textContent) && /Bravo Def/.test(q('.mk-fan').textContent), q('.mk-fan').textContent.slice(0, 300));
+  LAB.fanView('team'); await t.wait(200);
+  ok('the squad is AFL Fantasy\'s shape: 30, a bench utility', /0 of 30/.test(q('.mk-fan').textContent) && /Midfielders0 of 10 · 8 on the field, 2 on the bench/.test(q('.mk-fan').textContent) && /Utility0 of 1 · any position, on the bench/.test(q('.mk-fan').textContent), (q('.mk-fan').textContent.match(/Midfielders.{0,60}/) || [])[0]);
+  LAB.fanAdd('Alpha Mid', 'MID'); LAB.fanAdd('Bravo Def'); LAB.fanAdd('Golf Rookie'); await t.wait(200);
+  ok('the cap is AFL Fantasy\'s', /\$2\.36m/.test(q('.mk-fan').textContent) && /left of \$18\.4m/.test(q('.mk-fan').textContent), (q('.mk-fan').textContent.match(/Salary.{0,60}/) || [])[0]);
+  ok('the AFL Fantasy team is kept apart from the SuperCoach one', JSON.parse(t.w.localStorage.getItem('jtt_fan_team_af')).MID.join() === 'Alpha Mid' && JSON.parse(t.w.localStorage.getItem('jtt_fan_team') || '{"MID":[]}').MID.length === 0);
+  ok('its link carries the game', /#\/fantasy\/team\?g=af&t=/.test(LAB.fanTeamProbe().link), LAB.fanTeamProbe().link);
+  ok('the address carries the game', /g=af/.test(t.w.location.hash), t.w.location.hash);
+  LAB.fanGame('sc'); await t.wait(200);
+  ok('switching back restores SuperCoach exactly', /AFL SuperCoach/.test(q('.fan-hero h1').textContent) && /0 of 31/.test(q('.mk-fan').textContent) && /Flex0 of 1 · any position/.test(q('.mk-fan').textContent) && !/g=af/.test(t.w.location.hash));
+  LAB.fanView('players'); await t.wait(200);
+  ok('with the same players and numbers as before', names().join() === scNames && /120\.0/.test(row('Alpha Mid').textContent) && /\$660\.0k/.test(row('Alpha Mid').textContent), names().join());
+  t.w.location.hash = '#/fantasy?g=af'; await t.wait(500);
+  ok('a link can open straight into AFL Fantasy', /^AFL Fantasy$/.test(q('.fan-hero h1').textContent) && names()[0] === 'Bravo Def');
+  LAB.fanGame('sc'); LAB.fanTeamSet(null); t.w.localStorage.removeItem('jtt_fan_team_af');
+
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
   ok('with no file it says so and nothing breaks', /not on the site yet/.test(q('.mk-fan').textContent));

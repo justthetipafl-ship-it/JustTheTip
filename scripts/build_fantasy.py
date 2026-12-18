@@ -132,7 +132,7 @@ def median(a):
     return a[m] if len(a) % 2 else (a[m - 1] + a[m]) / 2
 
 
-def against(rows, pos_of):
+def against(rows, pos_of, field='supercoach'):
     """rows: the season's home-and-away games. pos_of: name -> ['MID', ...].
     -> per team, per position: the average full-game score of the players it faced there, the
     league's average for that position, and the difference. Positive is a soft matchup."""
@@ -142,7 +142,7 @@ def against(rows, pos_of):
     faced, league = {}, {}
     for r in rows:
         teams = by_match.get(r.get('MatchId')) or set()
-        sc = num(r.get('supercoach'))
+        sc = num(r.get(field))
         if len(teams) != 2 or sc is None or (num(r.get('tog')) or 0) < SHORT_TOG:
             continue
         opp = next(iter(teams - {r.get('Team')}))
@@ -164,7 +164,7 @@ def against(rows, pos_of):
 TEAM_CBA_MIN = 3.0       # a player is named in a team's centre-bounce chart from this share of the season's bounces
 
 
-def team_profiles(rows):
+def team_profiles(rows, field='supercoach'):
     """rows: the season's home-and-away games. -> per team, round by round: who it played, each
     player's share of its centre-bounce attendances, and each player's share of its SuperCoach
     points. A game is credited to the team he played it FOR, so a player who moved mid-season sits
@@ -185,12 +185,12 @@ def team_profiles(rows):
             other = (by_match.get(g[0].get('MatchId')) or set()) - {team}
             opp.append(next(iter(other)) if len(other) == 1 else None)
             tot_cba = sum(num(r.get('cba')) or 0 for r in g)
-            tot_sc = sum(num(r.get('supercoach')) or 0 for r in g)
+            tot_sc = sum(num(r.get(field)) or 0 for r in g)
             for r in g:
                 if tot_cba > 0 and (num(r.get('cba')) or 0) > 0:
                     cba.setdefault(r.get('Player'), [None] * len(rounds))[i] = (num(r.get('cba')) or 0) * 100.0 / tot_cba
-                if tot_sc > 0 and num(r.get('supercoach')) is not None:
-                    share.setdefault(r.get('Player'), []).append(num(r['supercoach']) * 100.0 / tot_sc)
+                if tot_sc > 0 and num(r.get(field)) is not None:
+                    share.setdefault(r.get('Player'), []).append(num(r[field]) * 100.0 / tot_sc)
         named = []
         for name, by in cba.items():
             avg = sum(x or 0 for x in by) / float(len(rounds))      # over the team's season: a round he missed is a nought
@@ -290,6 +290,9 @@ def role_of(games):
                     # his scoring either side of the same line, so a role change can be read
                     # against what it did to his numbers
                     'scEarly': r1(mean(sc[e])), 'scLate': r1(mean(sc[l]))})
+        af = [num(g.get('dreamteam')) for g in games]
+        if all(x is not None for x in af):
+            out.update({'afEarly': r1(mean(af[e])), 'afLate': r1(mean(af[l]))})
         flags = []
         if out['cbaEarly'] is not None and out['cbaLate'] is not None:
             d = out['cbaLate'] - out['cbaEarly']
@@ -308,7 +311,70 @@ def role_of(games):
     return out
 
 
-def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixture_path=None):
+def price_up(out, prices, bad, game, known_teams):
+    """Lay a game's price file over the players. game 'sc' writes the row's own price fields (and
+    SuperCoach's positions over the provider's role); game 'af' writes the same fields under
+    row['afx'], so the two games never overwrite each other.
+
+    A price row is matched by name AND team first, then by name alone when only one player of
+    that name is left - two players called Max King are two rows, and a player who changed teams
+    over summer still gets his price. The team on a price row is where he is listed NOW: when
+    that differs from where he finished last season, the row says so in 'now'."""
+    if not prices:
+        return None
+    stat = 'sc' if game == 'sc' else 'af'
+    by_key, by_name = {}, {}
+    for r in out:
+        by_key[(norm_name(r['name']), r['team'])] = r
+        by_name.setdefault(norm_name(r['name']), []).append(r)
+    done, matched, new, todo = set(), 0, [], []
+    for pr in prices:                                  # exact name and team first
+        row = by_key.get((norm_name(pr['name']), pr['team']))
+        if row is not None and id(row) not in done:
+            done.add(id(row)); todo.append((pr, row))
+        else:
+            todo.append((pr, None))
+    names_in_file = {}
+    for pr in prices:
+        names_in_file[norm_name(pr['name'])] = names_in_file.get(norm_name(pr['name']), 0) + 1
+    for pr, row in todo:
+        if row is None:
+            left = [r for r in by_name.get(norm_name(pr['name']), []) if id(r) not in done]
+            if len(left) == 1 and names_in_file[norm_name(pr['name'])] == 1:
+                row = left[0]; done.add(id(row))
+        if row is None:
+            new.append({'name': pr['name'], 'team': pr['team'], 'pos': pr['pos'], 'price': pr['price']})
+            continue
+        matched += 1
+        tgt = row if game == 'sc' else row.setdefault('afx', {})
+        tgt['price'] = pr['price']
+        if pr['pos']:
+            tgt['pos'] = pr['pos']
+            if game == 'sc':
+                row['scPos'] = True
+        if pr['team'] in known_teams and pr['team'] != row['team']:
+            row['now'] = pr['team']
+    # What average is a dollar set on? Read it back from the prices themselves, off players who
+    # played a full season, rather than trusting a number someone remembers from last year.
+    def px(r):
+        return r if game == 'sc' else (r.get('afx') or {})
+    ratios = [px(r)['price'] / r[stat]['avg'] for r in out if px(r).get('price') and r.get(stat) and r[stat]['g'] >= MAGIC_MIN_GAMES and r[stat]['avg']]
+    magic = median(ratios)
+    for r in out:
+        t = px(r)
+        if not t.get('price') or not r.get(stat):
+            continue
+        t['per100k'] = r1(r[stat]['avg'] / (t['price'] / 100000.0))
+        if magic:
+            t['pricedAt'] = r1(t['price'] / magic)
+            base = r[stat]['adj'] if r[stat]['adj'] is not None else r[stat]['avg']
+            t['gap'] = r1(base - t['pricedAt'])
+    new.sort(key=lambda x: -x['price'])
+    return {'n': len(prices), 'matched': matched, 'skipped': bad, 'perPoint': int(round(magic)) if magic else None,
+            'from': len(ratios), 'new': new}
+
+
+def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixture_path=None, af_prices=None, af_prices_bad=0):
     years = sorted({str(r.get('Year')) for r in logs if r.get('Year') is not None})
     if not years:
         return {'season': None, 'players': []}
@@ -334,6 +400,7 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixtur
 
     cur, old = by_player(ha(season)), by_player(ha(prev))
     teams, pts_share = team_profiles(ha(season))
+    af_share = team_profiles(ha(season), 'dreamteam')[1]
     info = {p.get('name'): p for p in (players or [])}
     out = []
     for name, games in cur.items():
@@ -345,9 +412,11 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixtur
         if len({g.get('Team') for g in games}) > 1:
             row['moved'] = True
         row['sc'] = season_of(games, 'supercoach')
-        af = season_of(games, 'dreamteam')          # AFL Fantasy: the headline only, until the page offers it
+        af = season_of(games, 'dreamteam')          # AFL Fantasy: the same summary, for the page's second game
         if af:
-            row['af'] = {'g': af['g'], 'avg': af['avg'], 'l5': af['l5']}
+            row['af'] = af
+            if af_share.get(name) is not None:
+                af['share'] = af_share[name]
         if not row['sc']:
             continue
         if pts_share.get(name) is not None:
@@ -357,42 +426,25 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixtur
             ps = season_of(old[name], 'supercoach')
             if ps:
                 row['prev'] = {'g': ps['g'], 'avg': ps['avg'], 'adj': ps['adj']}
+            pa = season_of(old[name], 'dreamteam')
+            if pa:
+                row['afPrev'] = {'g': pa['g'], 'avg': pa['avg'], 'adj': pa['adj']}
         row['role2'] = role_of(games)
         k = (kickins or {}).get(name)
         if isinstance(k, dict) and num(k.get('kiPct')) is not None:
             row['ki'] = {'perGame': r1(num(k.get('ki'))), 'share': r1(num(k.get('kiPct'))), 'g': k.get('m')}
         out.append(row)
     out.sort(key=lambda r: (-(r['sc']['avg'] or 0), r['name']))
-    # ---- prices and SuperCoach's own positions, when the file has been filled in
-    price_info = None
-    if prices:
-        by_name = {norm_name(r['name']): r for r in out}
-        matched, new = 0, []
-        for pr in prices:
-            row = by_name.get(norm_name(pr['name']))
-            if not row:
-                new.append({'name': pr['name'], 'team': pr['team'], 'pos': pr['pos'], 'price': pr['price']})
-                continue
-            matched += 1
-            row['price'] = pr['price']
-            if pr['pos']:
-                row['pos'] = pr['pos']
-                row['scPos'] = True
-        # What average is a dollar set on? Read it back from the prices themselves, off players who
-        # played a full season, rather than trusting a number someone remembers from last year.
-        ratios = [r['price'] / r['sc']['avg'] for r in out if r.get('price') and r['sc']['g'] >= MAGIC_MIN_GAMES and r['sc']['avg']]
-        magic = median(ratios)
-        for r in out:
-            if not r.get('price'):
-                continue
-            r['per100k'] = r1(r['sc']['avg'] / (r['price'] / 100000.0))
-            if magic:
-                r['pricedAt'] = r1(r['price'] / magic)
-                base = r['sc']['adj'] if r['sc']['adj'] is not None else r['sc']['avg']
-                r['gap'] = r1(base - r['pricedAt'])
-        new.sort(key=lambda x: -x['price'])
-        price_info = {'n': len(prices), 'matched': matched, 'skipped': prices_bad, 'perPoint': int(round(magic)) if magic else None,
-                      'from': len(ratios), 'new': new}
+    # The AFL Fantasy round list is nearly always the SuperCoach one over again (same games, same
+    # time on ground). Where it is, keep only the scores: the page lays them over sc.by.
+    for r in out:
+        af = r.get('af')
+        if af and [g[0] for g in af['by']] == [g[0] for g in r['sc']['by']]:
+            af['by'] = [g[1] for g in af['by']]
+    known = {t['team'] for t in teams}
+    price_info = price_up(out, prices, prices_bad, 'sc', known)
+    price_info_af = price_up(out, af_prices, af_prices_bad, 'af', known)
+    pos_af = {r['name']: (r.get('afx') or {}).get('pos') or r['pos'] for r in out}
     pos_of = {r['name']: r['pos'] for r in out}
     # ---- next season's draw, when its file is in the repo
     nxt = str(int(season) + 1)
@@ -402,7 +454,8 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixtur
             'sport': 'afl', 'season': season, 'prevSeason': prev, 'lastRound': cut.get(season),
             'rules': {'minGames': MIN_GAMES, 'shortTog': SHORT_TOG, 'lateGames': LATE_N,
                       'cbaShift': CBA_SHIFT, 'togShift': TOG_SHIFT, 'marks': list(MARKS)},
-            'against': against(ha(season), pos_of), 'prices': price_info, 'teams': teams, 'fixture': fixture,
+            'against': against(ha(season), pos_of), 'prices': price_info,
+            'againstAf': against(ha(season), pos_af, 'dreamteam'), 'pricesAf': price_info_af, 'teams': teams, 'fixture': fixture,
             'players': out}
 
 
@@ -520,6 +573,20 @@ def selftest():
     ok('a round he missed is a gap in the row and a nought in the average', [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['by'] == [20, 20, None, None] and [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['avg'] == 10.0, aa['cba'])
     ok('a player who moved is credited to the team he played each game for', [c['by'] for c in aa['cba'] if c['name'] == 'Mover'] == [[None, None, 40, None]] and [c['by'] for t in tp if t['team'] == 'BB' for c in t['cba'] if c['name'] == 'Mover'] == [[None, None, 100]], tp)
     ok('share of team points averages over the games he played', sh['Mid A'] == r1((60 + 60 + 50 + 100) / 4.0) and sh['Mid B'] == 40.0, sh)
+    # ---- the second game: AFL Fantasy rides the same players
+    ok('AFL Fantasy carries the same summary as SuperCoach', s['af']['g'] == 21 and s['af']['avg'] == 70.0 and s['af']['hit'] == {'80': 0, '100': 0, '120': 0} and len(s['af']['by']) == 21, s['af'])
+    ok('and its own season before', s.get('afPrev') == {'g': 10, 'avg': 70.0, 'adj': 70.0}, s.get('afPrev'))
+    ok('a role change carries AFL Fantasy scoring either side too', m.get('afEarly') == 70.0 and m.get('afLate') == 70.0, m)
+    afp = [{'name': 'Star', 'team': 'T9', 'pos': ['DEF'], 'price': 700000}, {'name': 'Mover', 'team': 'T1', 'pos': ['FWD'], 'price': 350000},
+           {'name': 'Mover', 'team': 'T7', 'pos': ['MID'], 'price': 200000},
+           {'name': 'Rookie', 'team': 'T5', 'pos': ['RUC'], 'price': 230000}]
+    out3 = build(logs, [{'name': 'Star', 'position': 'Midfielder'}], {}, prices=pr, prices_bad=bad, af_prices=afp)
+    b3 = {p['name']: p for p in out3['players']}
+    ok('each game keeps its own price and position', b3['Star']['price'] == 570000 and b3['Star']['pos'] == ['MID'] and b3['Star']['afx']['price'] == 700000 and b3['Star']['afx']['pos'] == ['DEF'], b3['Star'])
+    ok('a price row at another team finds him by name and says where he is now', b3['Star'].get('now') == 'T9' and 'now' not in b3['Mover'], b3['Star'].get('now'))
+    ok('two price rows with one name are not guessed between', b3['Mover']['afx']['price'] == 350000 and [n['team'] for n in out3['pricesAf']['new'] if n['name'] == 'Mover'] == ['T7'], out3['pricesAf']['new'])
+    ok('AFL Fantasy value is measured on AFL Fantasy scoring', b3['Star']['afx']['per100k'] == 10.0 and out3['pricesAf']['perPoint'] == 10000 and b3['Star']['afx']['pricedAt'] == 70.0, (b3['Star']['afx'], out3['pricesAf']['perPoint']))
+    ok('points against exist for both games', 'againstAf' in out3 and 'against' in out3)
     import tempfile
     fp = os.path.join(tempfile.mkdtemp(), 'fx.csv')
     open(fp, 'w').write('# note\nround,home,away\n1,AA,BB\n1,CC,AA\n1,CC,ZZ\n2,BB,CC\nx,AA,BB\n')
@@ -566,7 +633,8 @@ def main():
     if isinstance(players, dict):
         players = players.get('players', [])
     prices, bad = read_prices(a.prices or os.path.join(a.root, 'AFL', 'supercoach_prices.csv'))
-    out = build(logs, players, load('kickins.json', {}), prices=prices, prices_bad=bad,
+    afp, afbad = read_prices(os.path.join(a.root, 'AFL', 'aflfantasy_prices.csv'))
+    out = build(logs, players, load('kickins.json', {}), prices=prices, prices_bad=bad, af_prices=afp, af_prices_bad=afbad,
                 fixture_path=os.path.join(a.root, 'AFL', 'fixture_%s.csv'))
     fxo = out.get('fixture')
     print('fixture: ' + ('%s, %d rounds, %d games, %d rows skipped' % (fxo['season'], len(fxo['rounds']), sum(len(r['games']) for r in fxo['rounds']), fxo['skipped']) if fxo else 'none in the repo for next season'))
@@ -575,6 +643,8 @@ def main():
         print('prices: %d rows, %d matched to a player with games, %d new, %d skipped' % (pi['n'], pi['matched'], len(pi['new']), pi['skipped']))
     else:
         print('prices: none yet (AFL/supercoach_prices.csv has no rows)')
+    pa = out.get('pricesAf')
+    print('AFL Fantasy prices: ' + ('%d rows, %d matched, %d new, %d skipped, $%s a point off %d full-season players' % (pa['n'], pa['matched'], len(pa['new']), pa['skipped'], pa['perPoint'], pa['from']) if pa else 'none'))
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, 'w', encoding='utf-8') as f:
         json.dump(out, f, separators=(',', ':'))
