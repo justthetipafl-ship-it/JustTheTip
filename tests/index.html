@@ -27774,6 +27774,8 @@ function fanView(){
 function loadFantasy(){
   if (state.fantasy || state.fantasyLoading) return;
   state.fantasyLoading = true;
+  // the logos come from the AFL config, which is only loaded when someone opens AFL
+  if (state.sports.afl && !state.sports.afl.config) loadConfig('afl').then(function(){ if (state.view.tab === 'fantasy') render(); });
   fetch('/data/fantasy_afl.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
     .then(function(j){ state.fantasy = (j && Array.isArray(j.players)) ? fanApply(j) : { players:[], missing:true }; state.fantasyLoading = false; render(); })
     .catch(function(){ state.fantasy = { players:[], missing:true }; state.fantasyLoading = false; render(); });
@@ -28086,10 +28088,23 @@ function fanRun(){
 var FAN_CAT = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23'], FAN_CAT_REST = '#5b6573';
 function fanTeamNames(){ var F = state.fantasy; return ((F && F.teams) || []).map(function(t){ return t.team; }); }
 function fanTm(){ var v = fanView(), all = fanTeamNames(); if (all.indexOf(v.tm) < 0) v.tm = all.indexOf(v.team) >= 0 ? v.team : all[0]; return v.tm; }
-/* A team's logo, from the files already in the repo (AFL/assets/logos). Decoration beside a name
-   that is always written out too, so it carries no alt text and simply goes away if it fails. */
+/* A team's logo: the same one the rest of the site shows for AFL, resolved from AFL/config.js
+   (its logo source and its id for each team), so Fantasy can never drift from the Stats page.
+   Nothing is drawn until that config has loaded. If the source fails for a team, the small badge
+   in AFL/assets/logos stands in; if that fails too the image goes away. Decoration beside a name
+   that is always written out, so it carries no alt text. */
 function fanSlug(t){ return String(t || '').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''); }
-function fanLogo(t, cls){ return t && FAN_ABBR[t] ? '<img class="fan-lgo' + (cls ? ' ' + cls : '') + '" src="/AFL/assets/logos/' + fanSlug(t) + '.png" alt="" loading="lazy" onerror="this.remove()">' : ''; }
+function fanLogoUrl(t){
+  var cfg = (state.sports.afl || {}).config || {};
+  if (!cfg.logoCdn || !FAN_ABBR[t]) return '';
+  var id = cfg.teamIds && cfg.teamIds[t] != null ? cfg.teamIds[t] : String(t).toLowerCase();
+  return cfg.logoCdn + id + (cfg.logoCdnExt || cfg.logoExt || '.svg');
+}
+function fanLogo(t, cls){
+  var url = fanLogoUrl(t); if (!url) return '';
+  return '<img class="fan-lgo' + (cls ? ' ' + cls : '') + '" src="' + esc(url) + '" alt="" loading="lazy" '
+    + 'onerror="if(this.dataset.fb!==\'1\'){this.dataset.fb=\'1\';this.src=\'/AFL/assets/logos/' + fanSlug(t) + '.png\';}else{this.remove();}">';
+}
 function fanPL(name){ var p = fanPlayer(name); return p ? fanLogo(p.now || p.team) : ''; }
 function fanAb(t){ return FAN_ABBR[t] || String(t || '').slice(0, 3).toUpperCase(); }
 function fanOrd(n){ var s = ['th', 'st', 'nd', 'rd'], x = n % 100; return n + (s[(x - 20) % 10] || s[x] || s[0]); }

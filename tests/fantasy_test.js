@@ -358,11 +358,16 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
 
   // ---- logos
   LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
+  LAB.state.sports.afl.config = null; LAB.fanView('players'); await t.wait(100);
+  ok('no logo is drawn before the AFL config is in', !q('img.fan-lgo') && /Alpha Mid/.test(row('Alpha Mid').textContent));
+  LAB.state.sports.afl.config = { logoCdn: 'https://logos.example/', logoCdnExt: '.png', teamIds: { 'Carlton': 'Carlton', 'Sydney': 'Sydney', 'Greater Western Sydney': 'Giants' } };
+  LAB.fanView('players'); await t.wait(200);
   const lg = row('Alpha Mid').querySelector('img.fan-lgo');
-  ok('a player row carries his team\'s logo from the repo, as decoration', lg && /\/AFL\/assets\/logos\/carlton\.png$/.test(lg.getAttribute('src')) && lg.getAttribute('alt') === '' && /Alpha Mid/.test(row('Alpha Mid').textContent));
+  ok('a player row carries his team\'s logo from the same source as the rest of the site', lg && lg.getAttribute('src') === 'https://logos.example/Carlton.png' && lg.getAttribute('alt') === '', lg && lg.getAttribute('src'));
+  ok('if that fails the repo badge stands in, then nothing', /assets\/logos\/carlton\.png/.test(lg.getAttribute('onerror')) && /this\.remove\(\)/.test(lg.getAttribute('onerror')));
   LAB.fanTm('Carlton'); await t.wait(200);
-  ok('the team picker and heading carry logos too', qa('.fan-tmp img.fan-lgo').length === qa('.fan-tmp button').length && !!q('.fan-th img.fan-lgo') && /sydney\.png/.test(q('.fan-draw img.fan-lgo').getAttribute('src')));
-  ok('a multi-word team finds its file', /greater-western-sydney\.png/.test(LAB.fanLogoProbe('Greater Western Sydney')) && LAB.fanLogoProbe('Nowhere FC') === '');
+  ok('the team picker and heading carry logos too', qa('.fan-tmp img.fan-lgo').length === qa('.fan-tmp button').length && !!q('.fan-th img.fan-lgo') && /Sydney\.png/.test(q('.fan-draw img.fan-lgo').getAttribute('src')));
+  ok('a team is looked up by the config\'s own id', /logos\.example\/Giants\.png/.test(LAB.fanLogoProbe('Greater Western Sydney')) && LAB.fanLogoProbe('Nowhere FC') === '');
 
   // ---- no file
   LAB.fanSet({ players: [], missing: true }); await t.wait(100);
