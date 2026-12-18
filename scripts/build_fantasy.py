@@ -96,6 +96,34 @@ def read_prices(path):
     return rows, bad
 
 
+def read_fixture(path, teams):
+    """AFL/fixture_<year>.csv (round,home,away) -> ({round: [[home, away], ...]}, rows skipped).
+    A row naming a team the game logs do not know, or a team twice in a round, is skipped and
+    counted: a wrong opponent is worse than a gap."""
+    try:
+        lines = [l for l in open(path, encoding='utf-8-sig').read().splitlines() if l.strip() and not l.lstrip().startswith('#')]
+    except OSError:
+        return {}, 0
+    if len(lines) < 2:
+        return {}, 0
+    out, seen, bad = {}, {}, 0
+    for r in csv.DictReader(lines):
+        r = {str(k or '').strip().lower(): str(v or '').strip() for k, v in r.items()}
+        try:
+            rd = int(r.get('round') or '')
+        except ValueError:
+            bad += 1
+            continue
+        h, a = r.get('home'), r.get('away')
+        used = seen.setdefault(rd, set())
+        if not h or not a or h == a or h not in teams or a not in teams or h in used or a in used:
+            bad += 1
+            continue
+        used.update((h, a))
+        out.setdefault(rd, []).append([h, a])
+    return out, bad
+
+
 def median(a):
     a = sorted(a)
     if not a:
@@ -280,7 +308,7 @@ def role_of(games):
     return out
 
 
-def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
+def build(logs, players, kickins, season=None, prices=None, prices_bad=0, fixture_path=None):
     years = sorted({str(r.get('Year')) for r in logs if r.get('Year') is not None})
     if not years:
         return {'season': None, 'players': []}
@@ -366,11 +394,15 @@ def build(logs, players, kickins, season=None, prices=None, prices_bad=0):
         price_info = {'n': len(prices), 'matched': matched, 'skipped': prices_bad, 'perPoint': int(round(magic)) if magic else None,
                       'from': len(ratios), 'new': new}
     pos_of = {r['name']: r['pos'] for r in out}
+    # ---- next season's draw, when its file is in the repo
+    nxt = str(int(season) + 1)
+    fx, fx_bad = read_fixture(fixture_path % nxt if fixture_path else '', {t['team'] for t in teams})
+    fixture = {'season': nxt, 'skipped': fx_bad, 'rounds': [{'r': rd, 'games': fx[rd]} for rd in sorted(fx)]} if fx else None
     return {'updated': datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'),
             'sport': 'afl', 'season': season, 'prevSeason': prev, 'lastRound': cut.get(season),
             'rules': {'minGames': MIN_GAMES, 'shortTog': SHORT_TOG, 'lateGames': LATE_N,
                       'cbaShift': CBA_SHIFT, 'togShift': TOG_SHIFT, 'marks': list(MARKS)},
-            'against': against(ha(season), pos_of), 'prices': price_info, 'teams': teams,
+            'against': against(ha(season), pos_of), 'prices': price_info, 'teams': teams, 'fixture': fixture,
             'players': out}
 
 
@@ -488,6 +520,13 @@ def selftest():
     ok('a round he missed is a gap in the row and a nought in the average', [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['by'] == [20, 20, None, None] and [c for c in aa['cba'] if c['name'] == 'Mid B'][0]['avg'] == 10.0, aa['cba'])
     ok('a player who moved is credited to the team he played each game for', [c['by'] for c in aa['cba'] if c['name'] == 'Mover'] == [[None, None, 40, None]] and [c['by'] for t in tp if t['team'] == 'BB' for c in t['cba'] if c['name'] == 'Mover'] == [[None, None, 100]], tp)
     ok('share of team points averages over the games he played', sh['Mid A'] == r1((60 + 60 + 50 + 100) / 4.0) and sh['Mid B'] == 40.0, sh)
+    import tempfile
+    fp = os.path.join(tempfile.mkdtemp(), 'fx.csv')
+    open(fp, 'w').write('# note\nround,home,away\n1,AA,BB\n1,CC,AA\n1,CC,ZZ\n2,BB,CC\nx,AA,BB\n')
+    fxr, fxb = read_fixture(fp, {'AA', 'BB', 'CC'})
+    ok('the fixture file reads round by round, home first', fxr == {1: [['AA', 'BB']], 2: [['BB', 'CC']]}, fxr)
+    ok('a team twice in a round, an unknown team and a bad round are skipped and counted', fxb == 3, fxb)
+    ok('no file is no fixture, not an error', read_fixture('/nonexistent.csv', {'AA'}) == ({}, 0))
     print(('\nFAILED: ' + ', '.join(fails)) if fails else '\nall good')
     return 1 if fails else 0
 
@@ -527,7 +566,10 @@ def main():
     if isinstance(players, dict):
         players = players.get('players', [])
     prices, bad = read_prices(a.prices or os.path.join(a.root, 'AFL', 'supercoach_prices.csv'))
-    out = build(logs, players, load('kickins.json', {}), prices=prices, prices_bad=bad)
+    out = build(logs, players, load('kickins.json', {}), prices=prices, prices_bad=bad,
+                fixture_path=os.path.join(a.root, 'AFL', 'fixture_%s.csv'))
+    fxo = out.get('fixture')
+    print('fixture: ' + ('%s, %d rounds, %d games, %d rows skipped' % (fxo['season'], len(fxo['rounds']), sum(len(r['games']) for r in fxo['rounds']), fxo['skipped']) if fxo else 'none in the repo for next season'))
     if out.get('prices'):
         pi = out['prices']
         print('prices: %d rows, %d matched to a player with games, %d new, %d skipped' % (pi['n'], pi['matched'], len(pi['new']), pi['skipped']))
