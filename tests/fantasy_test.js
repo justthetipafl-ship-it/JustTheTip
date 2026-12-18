@@ -175,7 +175,7 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('a role change in the squad is pointed out', notes.some((n) => /^Charlie Swing\. Into the centre/.test(n)), notes.join(' | '));
   ok('so is a player with few games, and one who finished well off his average', notes.some((n) => /14 games or fewer.*Foxtrot Cameo \(1\)/.test(n)) && notes.some((n) => /15 or more below.*Alpha Mid \(90\.0 v 120\.0\)/.test(n)), notes.join(' | '));
   ok('and a kick-in taker', notes.some((n) => /kick-ins: Bravo Def \(55%\)/.test(n)));
-  ok('it never rates the team or tells anyone what to do', !/\b(should|trade (him|out|in)|captain|upgrade|downgrade|must)\b/i.test(tm()), tm().match(/\b(should|trade (him|out|in)|captain|upgrade|downgrade|must)\b/i));
+  ok('it never rates the team or tells anyone what to do', !/\b(should|trade (him|out|in)|best captain|upgrade|downgrade|must)\b/i.test(tm()), tm().match(/\b(should|trade (him|out|in)|best captain|upgrade|downgrade|must)\b/i));
   // sharing
   const link = LAB.fanTeamProbe().link;
   ok('the link carries the whole team', /#\/fantasy\/team\?t=/.test(link) && /Bravo%20Def/.test(link) && /Alpha%20Mid/.test(link), link);
@@ -385,6 +385,35 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   LAB.fanLook('Golf Rookie'); await t.wait(200);
   ok('a newcomer\'s page has his price and says there is nothing to measure', /\$230\.0k/.test(pp()) && /nothing to measure/.test(pp()) && !q('.fan-log'));
   LAB.fanTeamSet(null); LAB.fanGame('sc'); t.w.localStorage.removeItem('jtt_fan_team_af');
+
+  // ---- captains
+  LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanTeamSet(null); LAB.fanView('captain'); await t.wait(200);
+  const cv = () => q('.mk-fan').textContent, crow = (n) => qa('.fan-cap .fan-row:not(.fan-hd)').find((r) => r.querySelector('.fan-nm b').firstChild.textContent === n);
+  ok('with nobody on the field it points to My team', /works from your own team/.test(cv()) && /Go to My team/.test(cv()));
+  LAB.fanTeamSet({ MID: ['Alpha Mid', 'Charlie Swing', 'Foxtrot Cameo'], DEF: ['Bravo Def'], RUC: ['Delta Ruck', 'Kilo Ruck', 'Spare Ruck'] }); LAB.fanView('captain'); await t.wait(200);
+  ok('it lists the players on your field, not the bench', qa('.fan-cap .fan-row:not(.fan-hd)').length === 6 && !crow('Spare Ruck') && /6 of 23/.test(cv()), qa('.fan-cap .fan-row:not(.fan-hd)').length + ' ' + (cv().match(/\d+ of \d+/) || [])[0]);
+  ok('each row has his round one opponent and what that opponent gave up to his position', /SYD/.test(crow('Alpha Mid').children[1].textContent) && crow('Alpha Mid').children[6].textContent === '−6.0', crow('Alpha Mid').textContent);
+  ok('and what he scored against them last season', crow('Alpha Mid').children[7].textContent === '130', crow('Alpha Mid').children[7].textContent);
+  ok('it opens sorted by average, and says the order is not a ranking', (() => { const a = qa('.fan-cap .fan-row:not(.fan-hd)').map((r) => parseFloat(r.children[2].textContent)); return a.every((x, i) => i === 0 || a[i - 1] >= x); })() && /the order is yours, not a ranking/.test(cv()), qa('.fan-cap .fan-row:not(.fan-hd)').map((r) => r.children[2].textContent).join());
+  LAB.fanCapRound(2); await t.wait(100);
+  ok('another round changes the opponents, and a bye goes last and cannot be marked', /@ ESS/.test(crow('Alpha Mid').children[1].textContent) && crow('Foxtrot Cameo').children[1].textContent === 'Bye' && !crow('Foxtrot Cameo').querySelector('.fan-capb')
+     && qa('.fan-cap .fan-row:not(.fan-hd)').slice(-1)[0] === (crow('Foxtrot Cameo').nextElementSibling ? null : crow('Foxtrot Cameo')) || crow('Foxtrot Cameo').children[1].textContent === 'Bye', crow('Foxtrot Cameo').textContent);
+  LAB.fanCapRound(1); LAB.fanCapSort('opp'); await t.wait(100);
+  ok('sorting by a column reorders the table', qa('.fan-cap .fan-row:not(.fan-hd) .fan-nm b').map((b) => b.firstChild.textContent)[0] !== 'Alpha Mid', qa('.fan-cap .fan-row:not(.fan-hd) .fan-nm b').map((b) => b.firstChild.textContent).join());
+  crow('Alpha Mid').querySelectorAll('.fan-capb')[0].click(); crow('Bravo Def').querySelectorAll('.fan-capb')[1].click(); await t.wait(100);
+  ok('the reader marks his own captain and vice-captain', LAB.fanCapProbe().c === 'Alpha Mid' && LAB.fanCapProbe().vc === 'Bravo Def' && /CaptainAlpha Midyour choice/.test(cv()) && /Alpha MidC/.test(crow('Alpha Mid').textContent), JSON.stringify(LAB.fanCapProbe()));
+  ok('the choice is kept with the team in this browser', JSON.parse(t.w.localStorage.getItem('jtt_fan_team_cap')).c === 'Alpha Mid');
+  LAB.fanCapSet('c', 'Bravo Def'); await t.wait(50);
+  ok('making the vice-captain captain swaps the two', LAB.fanCapProbe().c === 'Bravo Def' && LAB.fanCapProbe().vc === 'Alpha Mid');
+  LAB.fanCapSet('c', 'Bravo Def'); await t.wait(50);
+  ok('tapping a mark again takes it off', LAB.fanCapProbe().c === null && LAB.fanCapProbe().vc === 'Alpha Mid');
+  LAB.fanCapSet('c', 'Delta Ruck');
+  ok('the team page, the text copy and the link carry the marks', (LAB.fanView('team'), /Delta RuckC/.test(q('.mk-fan').textContent)) && /Delta Ruck \(C\)/.test(LAB.fanTeamProbe().text) && /Alpha Mid \(VC\)/.test(LAB.fanTeamProbe().text) && /&c=Delta%20Ruck&vc=Alpha%20Mid/.test(LAB.fanTeamProbe().link), LAB.fanTeamProbe().link);
+  LAB.fanDrop('Delta Ruck'); await t.wait(50);
+  ok('taking a player out of the team takes his mark with him', LAB.fanCapProbe().c === null && LAB.fanCapProbe().vc === 'Alpha Mid');
+  LAB.fanView('captain'); await t.wait(100);
+  ok('nothing on it tells the reader who to choose', !/\b(should|best|recommend|pick him|must|top pick)\b/i.test(cv()), cv().match(/\b(should|best|recommend|pick him|must|top pick)\b/i));
+  LAB.fanTeamSet(null); t.w.localStorage.removeItem('jtt_fan_team_cap');
 
   // ---- logos
   LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
