@@ -412,6 +412,49 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('with no prices there is no cap bar and nothing is refused', !q('.fan-aff') && (LAB.fanTeamSet(null), LAB.fanAdd('Alpha Mid', 'MID'), count() === 1));
   LAB.fanTeamSet(null); LAB.state.view.fan.afford = false; LAB.state.view.fan.msg = null;
 
+  // ---- fill the rest
+  const FF = JSON.parse(JSON.stringify(PR)); FF.players = []; FF.prices.new = [{ name: 'Kid Ruck', team: 'Sydney', pos: ['RUC'], price: 100000 }, { name: 'Kid Def', team: 'Sydney', pos: ['DEF'], price: 100000 },
+    { name: 'Kid Mid A', team: 'Sydney', pos: ['MID'], price: 100000 }, { name: 'Kid Mid B', team: 'Sydney', pos: ['MID'], price: 100000 }, { name: 'Kid Mid C', team: 'Sydney', pos: ['MID'], price: 100000 },
+    { name: 'Kid Fwd A', team: 'Sydney', pos: ['FWD'], price: 100000 }, { name: 'Kid Fwd B', team: 'Sydney', pos: ['FWD'], price: 100000 }];
+  const mk = (name, pos, avg, price, g) => { const x = P(name, 'Carlton', pos, avg); x.sc.g = g == null ? 20 : g; x.sc.avg = avg; x.sc.adj = avg; x.sc.l5 = avg; x.price = price; x.ranked = true; FF.players.push(x); return x; };
+  mk('M1', ['MID'], 120, 600000); mk('M2', ['MID'], 110, 400000); mk('M3', ['MID'], 100, 300000); mk('M4', ['MID'], 95, 200000); mk('M5', ['MID'], 130, 650000, 4);
+  mk('F1', ['FWD'], 100, 500000); mk('F2', ['FWD'], 90, 250000); mk('F3', ['FWD'], 70, 150000);
+  mk('X1', ['MID', 'FWD'], 105, 350000); mk('R1', ['RUC'], 80, 300000);
+  const full = { DEF: ['d1', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'], MID: ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'], RUC: ['r1', 'r2'], FWD: ['f1', 'f2', 'f3', 'f4', 'f5'], FLX: [] };
+  // open: 2 mids and 1 forward on the field, the flex, and the bench for mids (3), rucks (1) and forwards (2)
+  LAB.fanSet(FF); LAB.fanGame('sc'); LAB.fanTeamSet(full); LAB.fanView('team'); await t.wait(200);
+  ok('the team page offers to fill the remaining spots', /Fill the remaining spots/.test(q('.mk-fan').textContent) && !!q('#fan-fillby'));
+  const brute = (budget, pool) => { let best = -1; const mids = pool.filter((x) => x.pos.includes('MID')), fwds = pool.filter((x) => x.pos.includes('FWD'));
+    for (const a of mids) for (const b of mids) { if (a.name >= b.name) continue; for (const f of fwds) { if (f === a || f === b) continue; for (const x of pool) { if (x === a || x === b || x === f) continue;
+      const c = a.price + b.price + f.price + x.price; if (c <= budget) best = Math.max(best, a.sc.avg + b.sc.avg + f.sc.avg + x.sc.avg); } } } return best; };
+  let plan = LAB.fanFill(); await t.wait(100);
+  const field = plan.adds.filter((a) => !a.bench), bn = plan.adds.filter((a) => a.bench);
+  ok('it fills every open spot: four on the field and six on the bench', !plan.err && field.length === 4 && bn.length === 6 && field.filter((a) => a.line === 'MID').length + field.filter((a) => a.line === 'FWD').length + field.filter((a) => a.line === 'FLX').length === 4 && field.filter((a) => a.line === 'FLX').length === 1, JSON.stringify(plan.adds || plan.err));
+  ok('nobody is used twice and the cap holds', new Set(plan.adds.map((a) => a.name)).size === plan.adds.length && plan.left >= 0 && plan.cost === plan.adds.reduce((x, a) => x + a.price, 0));
+  ok('the bench takes the cheapest eligible players, newcomers included', bn.some((a) => a.name === 'Kid Ruck' && a.line === 'RUC') && bn.every((a) => /^Kid /.test(a.name)), JSON.stringify(bn));
+  ok('a player with too few games is not put on the field', !field.some((a) => a.name === 'M5'));
+  const benchNames = new Set(bn.map((a) => a.name)), pool0 = FF.players.filter((x) => !benchNames.has(x.name) && x.sc.g >= 10);
+  ok('with plenty of money the field is the best there is', Math.abs(plan.field - brute(1e9, pool0)) < 0.01, plan.field + ' v ' + brute(1e9, pool0));
+  // squeeze the cap: give the unknown names prices by swapping in priced players
+  const tight = JSON.parse(JSON.stringify(FF)); tight.players.push(Object.assign(JSON.parse(JSON.stringify(FF.players[0])), { name: 'Anchor', price: 8000000, pos: ['DEF'] }));
+  LAB.fanSet(tight); LAB.fanTeamSet(Object.assign({}, full, { DEF: ['Anchor', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'] })); LAB.fanView('team'); await t.wait(100);
+  plan = LAB.fanFill(); await t.wait(100);
+  const f2 = plan.adds.filter((a) => !a.bench), b2 = new Set(plan.adds.filter((a) => a.bench).map((a) => a.name)), bcost = plan.adds.filter((a) => a.bench).reduce((x, a) => x + a.price, 0);
+  const pool2 = tight.players.filter((x) => !b2.has(x.name) && x.sc.g >= 10 && x.name !== 'Anchor'), want = brute(2000000 - bcost, pool2);
+  ok('under a tight cap it still finds the best field that fits', !plan.err && plan.left >= 0 && Math.abs(plan.field - want) < 0.01, (plan.err || plan.field) + ' v ' + want + ' left ' + plan.left);
+  ok('a player listed at two positions is used once', f2.filter((a) => a.name === 'X1').length <= 1);
+  ok('the preview says what it is and what it is not', /highest combined full-games average/.test(q('.fan-fill').textContent) && /totals about the same/.test(q('.fan-fill').textContent) && /not a forecast/.test(q('.fan-fill').textContent) && /Nothing is added until you say so/.test(q('.fan-fill').textContent) && count() === 21);
+  LAB.fanFillApply(); await t.wait(100);
+  ok('saying yes adds them, field and bench where planned', count() === 31 && /Added 10 players/.test(q('.fan-msg').textContent) && LAB.fanLeftProbe() >= 0 && !q('.fan-fill') && !/Fill the remaining spots/.test(q('.mk-fan').textContent), count() + ' ' + (q('.fan-msg') || {}).textContent);
+  LAB.fanTeamSet(Object.assign({}, full, { DEF: ['Anchor', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'] })); LAB.fanView('team'); LAB.fanFill(); LAB.fanFillBy('l5'); await t.wait(100);
+  ok('the measure can be changed and the preview follows', /highest combined last five games/.test(q('.fan-fill').textContent));
+  LAB.fanFillCancel(); await t.wait(50);
+  ok('cancel adds nothing', !q('.fan-fill') && count() === 21);
+  const broke = JSON.parse(JSON.stringify(tight)); broke.players.find((x) => x.name === 'Anchor').price = 9950000;
+  LAB.fanSet(broke); LAB.fanTeamSet(Object.assign({}, full, { DEF: ['Anchor', 'd2', 'd3', 'd4', 'd5', 'd6', 'd7', 'd8'] })); LAB.fanView('team'); plan = LAB.fanFill(); await t.wait(100);
+  ok('when the money cannot stretch it says so and adds nothing', !!plan.err && /Not enough left/.test(q('.fan-msg').textContent) && count() === 21, plan.err);
+  LAB.fanFillCancel(); LAB.fanTeamSet(null); LAB.state.view.fan.msg = null;
+
   // ---- captains
   LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanTeamSet(null); LAB.fanView('captain'); await t.wait(200);
   const cv = () => q('.mk-fan').textContent, crow = (n) => qa('.fan-cap .fan-row:not(.fan-hd)').find((r) => r.querySelector('.fan-nm b').firstChild.textContent === n);
