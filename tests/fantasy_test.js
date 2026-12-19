@@ -386,6 +386,32 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   ok('a newcomer\'s page has his price and says there is nothing to measure', /\$230\.0k/.test(pp()) && /nothing to measure/.test(pp()) && !q('.fan-log'));
   LAB.fanTeamSet(null); LAB.fanGame('sc'); t.w.localStorage.removeItem('jtt_fan_team_af');
 
+  // ---- the cap
+  const CAPF = JSON.parse(JSON.stringify(PR));
+  CAPF.players.find((x) => x.name === 'Alpha Mid').price = 6000000; CAPF.players.find((x) => x.name === 'Bravo Def').price = 3900000; CAPF.players.find((x) => x.name === 'Charlie Swing').price = 430000;
+  CAPF.players.find((x) => x.name === 'Echo Fwd').price = 90000;
+  LAB.fanSet(CAPF); LAB.fanGame('sc'); LAB.fanTeamSet(null); LAB.fanView('players'); LAB.fanPos('all'); LAB.fanQ(''); await t.wait(200);
+  ok('the players list says what is left under the cap', /\$10\.000m left of \$10m/.test(q('.fan-aff').textContent) && /31 spots to fill/.test(q('.fan-aff').textContent), q('.fan-aff') && q('.fan-aff').textContent);
+  LAB.fanAdd('Alpha Mid'); LAB.fanAdd('Bravo Def'); await t.wait(100);
+  ok('what is left comes down as players go in', LAB.fanLeftProbe() === 100000 && /\$100\.0k left/.test(q('.fan-aff').textContent), String(LAB.fanLeftProbe()));
+  ok('a player who costs more than that is marked', row('Charlie Swing').querySelector('.fan-add.no') && !row('Echo Fwd').querySelector('.fan-add.no') && !row('Delta Ruck').querySelector('.fan-add.no'));
+  row('Charlie Swing').querySelector('.fan-add').click(); await t.wait(100);
+  ok('and adding him is refused, with both numbers', count() === 2 && /Charlie Swing costs \$430\.0k and you have \$100\.0k left under the \$10m cap/.test(q('.fan-msg').textContent), q('.fan-msg') && q('.fan-msg').textContent);
+  LAB.fanAdd('Charlie Swing', 'FWD'); await t.wait(50);
+  ok('choosing a line does not get round it', count() === 2);
+  ok('it warns when what is left cannot fill the remaining spots at the cheapest price', /Not enough to fill the rest: the cheapest player is \$90\.0k, so 29 spots need at least \$2\.610m/.test(q('.fan-aff').textContent), q('.fan-aff').textContent);
+  LAB.fanAffordOnly(true); await t.wait(100);
+  ok('"players I can afford" leaves only priced players within what is left, not ones already picked', names().join() === 'Echo Fwd' && /Showing players I can afford/.test(q('.fan-aff').textContent), names().join());
+  LAB.fanAdd('Echo Fwd'); await t.wait(100);
+  ok('a player who fits goes in, and the list empties with a reason', count() === 3 && LAB.fanLeftProbe() === 10000 && /Nobody in this filter costs \$10\.0k or less/.test(q('.mk-fan').textContent), q('.mk-fan').textContent.slice(-200));
+  LAB.fanAffordOnly(false); LAB.fanAdd('Delta Ruck'); await t.wait(100);
+  ok('a player with no price can still be added', count() === 4);
+  LAB.fanTeamSet({ MID: ['Alpha Mid'], DEF: ['Bravo Def'], FWD: ['Charlie Swing'] }); LAB.fanView('players'); await t.wait(100);
+  ok('a team already over the cap is shown as over and can only shrink', /\$330\.0k over the \$10m cap/.test(q('.fan-aff').textContent) && (LAB.fanAdd('Echo Fwd'), /you have nothing left/.test(LAB.state.view.fan.msg)) && count() === 3, LAB.state.view.fan.msg);
+  LAB.fanSet(FILE); LAB.fanView('players'); await t.wait(100);
+  ok('with no prices there is no cap bar and nothing is refused', !q('.fan-aff') && (LAB.fanTeamSet(null), LAB.fanAdd('Alpha Mid', 'MID'), count() === 1));
+  LAB.fanTeamSet(null); LAB.state.view.fan.afford = false; LAB.state.view.fan.msg = null;
+
   // ---- captains
   LAB.fanSet(FX); LAB.fanGame('sc'); LAB.fanTeamSet(null); LAB.fanView('captain'); await t.wait(200);
   const cv = () => q('.mk-fan').textContent, crow = (n) => qa('.fan-cap .fan-row:not(.fan-hd)').find((r) => r.querySelector('.fan-nm b').firstChild.textContent === n);

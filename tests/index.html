@@ -726,6 +726,9 @@
   /* MY TEAM */
   .fan-row .fan-add, .fan-sugr .fan-add{font:inherit;font-size:16px;line-height:1;width:30px;height:30px;border-radius:50%;border:1px solid var(--border);background:none;color:var(--text);cursor:pointer;justify-self:end;text-align:center;padding:0;}
   .fan-add.in{background:var(--paper);color:var(--ink);border-color:var(--paper);font-size:14px;font-weight:700;}
+  .fan-row .fan-add.no, .fan-sugr .fan-add.no, .fan-ph .fan-add.no, .fan-ch .fan-add.no{color:var(--text-3);border-style:dashed;opacity:.6;}
+  .fan-aff{margin:0 0 10px;}
+  .fan-short{flex-basis:100%;font-size:13px;color:var(--bad);}
   .fan-add:focus-visible, .fan-btn:focus-visible, .fan-acts button:focus-visible, .fan-pick button:focus-visible, .fan-slot:focus-visible{outline:2px solid var(--paper);outline-offset:2px;}
   .fan-tbl:not(.fan-rl):not(.fan-ki):not(.fan-ag):not(.fan-val):not(.fan-new):not(.fan-tm):not(.fan-cap) .fan-row{grid-template-columns:minmax(190px,1.5fr) 44px repeat(8,minmax(52px,.5fr)) 34px;}
   .fan-pick{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid var(--border);background:var(--surface-2);font-size:13px;color:var(--text-2);}
@@ -27812,6 +27815,7 @@ function fanRows(){
   var rows = (F.players || []).filter(function(p){
     if (v.pos !== 'all' && (p.pos || []).indexOf(v.pos) < 0) return false;
     if (v.team !== 'all' && p.team !== v.team) return false;
+    if (v.afford && fanLeft() != null && (!p.price || p.price > fanLeft() || fanTeamLineOf(fanTeam(), p.name))) return false;   // priced, within what is left, not already picked
     if (q) return String(p.name).toLowerCase().indexOf(q) >= 0;
     return p.ranked;                    // one or two games is listed when you look him up, not ranked
   });
@@ -27864,9 +27868,19 @@ function fanRoleText(p){
   if (f.indexOf('togDown') >= 0) out.push('Less time on ground: ' + pc(r.togLate) + ' over his last ' + n + ', ' + pc(r.togEarly) + ' before');
   return out.join(' · ');
 }
+function fanAffordBar(){
+  var v = fanView(), left = fanLeft(); if (left == null) return '';
+  var n = fanTeamCount(fanTeam()), open = fanSize() - n, cheap = 0;
+  (state.fantasy.players || []).concat(fanNews()).forEach(function(p){ if (p.price && (!cheap || p.price < cheap)) cheap = p.price; });
+  return '<div class="fan-bar1 fan-aff"><button type="button" class="fan-btn' + (v.afford ? '' : ' x') + '" aria-pressed="' + !!v.afford + '" onclick="LAB.fanAffordOnly()">' + (v.afford ? 'Showing players I can afford \u00b7 show everyone' : 'Players I can afford') + '</button>'
+    + '<span class="mk-dim">' + (left < 0 ? fanMoney(-left) + ' over the ' + fanCapText() + ' cap' : fanMoney(left) + ' left of ' + fanCapText()) + ' \u00b7 ' + (open ? open + (open === 1 ? ' spot' : ' spots') + ' to fill' : 'squad full')
+    + (open > 1 && left > 0 ? ' \u00b7 ' + fanMoney(left / open) + ' a spot' : '') + '</span>'
+    + (open && cheap && left < open * cheap ? '<span class="fan-short">Not enough to fill the rest: the cheapest player is ' + fanMoney(cheap) + ', so ' + open + (open === 1 ? ' spot needs ' : ' spots need ') + 'at least ' + fanMoney(open * cheap) + '.</span>' : '')
+    + '</div>';
+}
 function fanList(){
   var v = fanView(), rows = fanRows(), shown = rows.slice(0, v.n);
-  if (!rows.length) return '<div class="sig-empty">' + (v.q ? 'Nobody by that name' + (v.pos !== 'all' || v.team !== 'all' ? ' in this filter' : '') + '.' : 'Nobody in this filter.') + '</div>';
+  if (!rows.length) return fanAffordBar() + '<div class="sig-empty">' + (v.afford && fanLeft() != null && !v.q ? 'Nobody in this filter costs ' + fanMoney(Math.max(0, fanLeft())) + ' or less. ' : '') + (v.q ? 'Nobody by that name' + (v.pos !== 'all' || v.team !== 'all' ? ' in this filter' : '') + '.' : 'Nobody in this filter.') + '</div>';
   var head = '<div class="fan-row fan-hd"><span class="fan-nm">' + rows.length + ' players</span>' + FAN_COLS.map(function(c){
       var on = v.sort === c[0];
       return '<button type="button" class="fan-sort' + (on ? ' on' : '') + '" onclick="LAB.fanSort(\'' + c[0] + '\')" aria-label="Sort by ' + c[1] + '">' + c[1] + (on ? (v.dir < 0 ? ' ↓' : ' ↑') : '') + '</button>'; }).join('') + '<span></span></div>';
@@ -27882,7 +27896,7 @@ function fanList(){
       + (v.pick === p.name ? fanPickRow(p.name) : '')
       + (open ? fanDetail(p) : '');
   }).join('');
-  return '<div class="fan-tbl">' + head + body + '</div>'
+  return fanAffordBar() + '<div class="fan-tbl">' + head + body + '</div>'
     + (rows.length > shown.length ? '<button type="button" class="mk-allg" onclick="LAB.fanMore()">Show ' + Math.min(FAN_PAGE, rows.length - shown.length) + ' more of ' + rows.length + '</button>' : '');
 }
 /* WHO MOVED. The same idea as the role note on a signal row, read for a different purpose: a
@@ -28515,6 +28529,7 @@ function fanTeamAdd(name, line){
   if (!p) return;
   if (fanTeamLineOf(t, name)){ v.msg = name + ' is already in your team.'; return; }
   if (fanTeamCount(t) >= fanSize()){ v.msg = 'Your team is full: ' + fanSize() + ' of ' + fanSize() + '. Take someone out first.'; return; }
+  if (!fanAfford(p)){ var left = fanLeft(); v.msg = name + ' costs ' + fanMoney(p.price) + ' and you have ' + (left < 0 ? 'nothing' : fanMoney(left)) + ' left under the ' + fanCapText() + ' cap' + (left < 0 ? ' (the team is ' + fanMoney(-left) + ' over)' : '') + '. Take someone out first.'; return; }
   var can = fanLinesFor(p, t), lines = can.filter(function(x){ return x !== 'FLX'; });
   if (line && can.indexOf(line) >= 0){ t[line].push(name); fanTeamSave(); return; }
   if (lines.length === 1){ t[lines[0]].push(name); fanTeamSave(); return; }
@@ -28580,8 +28595,16 @@ function fanTeamFacts(t){
   out.notes = notes;
   return out;
 }
+/* THE CAP. What the team has cost so far and what is left under the game's cap. A player with no
+   price in the file costs nothing here - the page cannot know it - so the figure is "at least".
+   Adding a player who costs more than what is left is refused, with the two numbers; a team that
+   is already over (one kept from a link, or after prices change) is left alone to be fixed. */
+function fanSpent(t){ var n = 0; FAN_SQUAD.forEach(function(l){ (t[l[0]] || []).forEach(function(x){ var p = fanPlayer(x); if (p && p.price) n += p.price; }); }); return n; }
+function fanLeft(){ var F = state.fantasy; return F && F.prices ? FAN_CAP - fanSpent(fanTeam()) : null; }
+function fanAfford(p){ var left = fanLeft(); return left == null || !p || !p.price || p.price <= left; }
 function fanAddBtn(name){
   var t = fanTeam(), at = fanTeamLineOf(t, name);
+  if (!at && !fanAfford(fanPlayer(name))) return '<button type="button" class="fan-add no" title="Costs more than you have left" aria-label="' + esc(name) + ' costs more than you have left under the cap" onclick="event.stopPropagation();LAB.fanAdd(\'' + jsq(name) + '\')">+</button>';
   return at ? '<button type="button" class="fan-add in" title="In your team: take him out" aria-label="Take ' + esc(name) + ' out of your team" onclick="event.stopPropagation();LAB.fanDrop(\'' + jsq(name) + '\')">✓</button>'
             : '<button type="button" class="fan-add" title="Add to your team" aria-label="Add ' + esc(name) + ' to your team" onclick="event.stopPropagation();LAB.fanAdd(\'' + jsq(name) + '\')">+</button>';
 }
@@ -35778,6 +35801,8 @@ window.LAB = {
   fanAgSort: function(ps){ var v = fanView(); if ((v.agSort || 'MID') === ps) v.agDir = -(v.agDir || -1); else { v.agSort = ps; v.agDir = -1; } fanRedraw(); },
   fanValSort: function(c){ var v = fanView(); if ((v.valSort || 'gap') === c) v.valDir = -(v.valDir || -1); else { v.valSort = c; v.valDir = -1; } fanRedraw(); },
   fanPos: function(x){ var v = fanView(); v.pos = x; v.n = FAN_PAGE; render(); },
+  fanAffordOnly: function(on){ var v = fanView(); v.afford = on == null ? !v.afford : !!on; v.n = FAN_PAGE; fanRedraw(); },
+  fanLeftProbe: function(){ return fanLeft(); },
   fanTeam: function(x){ var v = fanView(); v.team = x; v.n = FAN_PAGE; render(); },
   // typing redraws the list only: redrawing the page would take the box out from under the cursor
   fanQ: function(x){ var v = fanView(); v.q = String(x || ''); v.n = FAN_PAGE; fanRedraw(); },
