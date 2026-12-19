@@ -35,11 +35,12 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   LAB.bkForce(true); await t.wait(300);
 
   // ---- the gate
-  ok('on the live address there is no Fantasy tab', !tabs().includes('Fantasy'), tabs().join(', '));
+  ok('the Fantasy tab is live: there on the ordinary address, after the others', tabs().slice(-1)[0] === 'Fantasy' && tabs().length === 7, tabs().join(', '));
+  LAB.stageForce(false); await t.wait(200);
+  ok('it can still be switched off', !tabs().includes('Fantasy'), tabs().join(', '));
   LAB.tab('fantasy'); await t.wait(200);
-  ok('and asking for it there falls back to the fixture', !q('.mk-fan') && LAB.state.view.tab === 'fixture');
-  LAB.stageForce(true); await t.wait(200);
-  ok('on staging the tab is there, after the others', tabs().slice(-1)[0] === 'Fantasy' && tabs().length === 7, tabs().join(', '));
+  ok('and asking for it then falls back to the fixture', !q('.mk-fan') && LAB.state.view.tab === 'fixture');
+  LAB.stageForce(null); await t.wait(200);
   LAB.bkForce(false); await t.wait(200);
   ok('the old layout never shows it', !tabs().includes('Fantasy'));
   LAB.bkForce(true); await t.wait(200);
@@ -49,7 +50,7 @@ const FILE = { updated: '2026-12-16T00:00Z', sport: 'afl', season: '2026', prevS
   const names = () => qa('.fan-tbl .fan-row:not(.fan-hd) .fan-nm b').map((b) => b.childNodes[0].textContent);
   ok('it opens on the players, best average first', names().join(',') === 'Alpha Mid,Bravo Def,Delta Ruck,Charlie Swing,Echo Fwd', names().join(','));
   ok('a player with one game is not ranked', !names().includes('Foxtrot Cameo'));
-  ok('it says it is staging, and that it is research', /Staging/.test(q('.mk-fan').textContent) && /nothing here picks a side/.test(q('.mk-fan').textContent));
+  ok('it carries no staging badge, and says it is research', !q('.fan-stage') && /Research, not advice/.test(q('.mk-fan').textContent));
   ok('it says what is missing: prices and SuperCoach positions', /prices are not in yet/.test(q('.fan-foot').textContent) && /not SuperCoach/.test(q('.fan-foot').textContent));
   const row = (n) => qa('.fan-tbl .fan-row:not(.fan-hd)').find((r) => r.textContent.includes(n));
   ok('a row carries team, position and age', /CAR · MID · 25/.test(row('Alpha Mid').textContent), row('Alpha Mid').textContent);
