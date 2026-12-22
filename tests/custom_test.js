@@ -13,10 +13,12 @@ function file(rows, now, extra) {
   const t = await boot('nba'); const LAB = t.LAB, d = t.w.document, q = (s) => d.querySelector(s), qa = (s) => [...d.querySelectorAll(s)], txt = () => (q('.mk-cs') || { textContent: '' }).textContent;
   LAB.bkForce(true); await t.wait(200);
   const grid = () => (q('.cs-grid') || { textContent: '' }).textContent;
-  LAB.tab('crew'); await t.wait(100); o('the live address has none of it on Degen Crew', !q('.cs-grid') && !/New signal/.test(q('#app').textContent));
+  LAB.tab('crew'); await t.wait(100); o('it is live: Degen Crew offers it without being asked', /New signal/.test(grid()), grid());
+  LAB.crewOpen('mine'); await t.wait(60); o('with no staging label', !!q('.mk-cs') && !/Staging/.test(txt())); LAB.crewOpen(null);
+  LAB.csForce(false); await t.wait(60); o('switched off, there is none of it on Degen Crew', !q('.cs-grid') && !/New signal/.test(q('#app').textContent));
   LAB.crewOpen('mine'); await t.wait(100); o('and asking for it there shows the tiles', !q('.mk-cs') && !!q('.ct-grid')); LAB.crewOpen(null);
   LAB.csForce(true); await t.wait(100);
-  o('on staging it is a group on Degen Crew, not a tab', /New signal/.test(grid()) && !qa('.tab').some((x) => /My signals/.test(x.textContent)), grid());
+  o('switched on, it is a group on Degen Crew, not a tab', /New signal/.test(grid()) && !qa('.tab').some((x) => /My signals/.test(x.textContent)), grid());
 
   // 800 points overs at 2.00: the 400 in form win 60%, the rest 40%. 40 rebounds rows beside them.
   const rows = [];
@@ -114,7 +116,7 @@ function file(rows, now, extra) {
   o('and not on another game', !(LAB.bkProbe('nba', G1).sig.list || []).some((x) => /yours/.test(x.title)));
   LAB.tab('crew'); LAB.crewOpen(null); await t.wait(60); o('Degen Crew shows its card with how many fit', /1Streakers \(yours\)/.test(grid()), grid());
   o('and the rail lists it under its sport', /Streakers \(yours\)1NBA/.test(q('.mk-left').textContent), q('.mk-left').textContent.slice(0, 200));
-  LAB.csForce(false); await t.wait(40); o('none of that happens off staging', !(LAB.bkProbe('nba', G0).sig.list || []).some((x) => /yours/.test(x.title))); LAB.csForce(true);
+  LAB.csForce(false); await t.wait(40); o('none of that happens when it is switched off', !(LAB.bkProbe('nba', G0).sig.list || []).some((x) => /yours/.test(x.title))); LAB.csForce(true);
   LAB.csOpen(LAB.csProbe().saved[0].id); LAB.csDel(); LAB.csDel(); await t.wait(60);
   o('and it goes when he deletes it', !(LAB.bkProbe('nba', G0).sig.list || []).some((x) => /yours/.test(x.title)) && LAB.csProbe().saved.length === 0);
   N.data.fixture = keep.f; N.data.odds = keep.o;
