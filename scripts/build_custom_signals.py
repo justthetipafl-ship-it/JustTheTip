@@ -29,6 +29,7 @@ import datetime
 import glob
 import gzip
 import json
+import math
 import os
 import re
 import sys
@@ -58,6 +59,10 @@ SPORTS = {
 }
 # what an opponent has given up in a "longest" market is read off the yards behind it
 ALLOWED_AS = {'longRec': 'recYds', 'longRush': 'rushYds', 'longComp': 'passYds'}
+# Alt overs, one per player, market and price range: (from, up to, the price it is chosen nearest to).
+# A ladder of a dozen rungs mostly wins and loses together, so counting them all would make a rule
+# look far better tested than it is. The page's CS_BANDS must match.
+BANDS = [(1.0, 1.5, 1.3), (1.5, 2.0, 1.75), (2.0, 3.0, 2.5), (3.0, 5.0001, 3.9)]
 ADOT_MIN = 4             # targets needed before a depth of target means anything
 
 
@@ -321,8 +326,23 @@ def merge(a, b):
     return dict(a, over=max(a.get('over') or 0, b.get('over') or 0), under=max(a.get('under') or 0, b.get('under') or 0))
 
 
+def alt_rungs(rungs, main_line):
+    """rungs: [(line, over, seen)] for one player, market and game -> [(line, over) or None] per band."""
+    rungs = [r for r in rungs if r[0] != main_line]
+    if not rungs:
+        return None
+    latest = max(r[2] for r in rungs)
+    out = []
+    for lo, hi, mid in BANDS:
+        fit = [r for r in rungs if r[2] == latest and lo <= r[1] < hi]
+        best = min(fit, key=lambda r: (round(abs(math.log(r[1] / mid)), 9), r[0])) if fit else None
+        out.append(best[:2] if best else None)
+    return out if any(out) else None
+
+
 def match_prices(archive, logs, cfg=SPORTS['nba']):
-    """archive: iterable of daily archive files, oldest first. -> {(player, market, game utc): row}"""
+    """archive: iterable of daily archive files, oldest first.
+    -> {(player, market, game utc): the main line's row}, and the same keys with their alt overs"""
     sched = collections.defaultdict(set)
     by = collections.defaultdict(list)
     for r in logs:
@@ -336,11 +356,11 @@ def match_prices(archive, logs, cfg=SPORTS['nba']):
                 sched[g['home']].add(g['utc'][:16])
                 sched[g['away']].add(g['utc'][:16])
     sched = {k: sorted(v) for k, v in sched.items()}
-    seen = {}
+    seen, ladder = {}, {}
     for d in days_:
         for o in d.get('odds') or []:
             one = o.get('market') in cfg['one']
-            if o.get('market') not in cfg['markets'] or not o.get('seen') or not o.get('over') or not (o.get('under') or one):
+            if o.get('market') not in cfg['markets'] or not o.get('seen') or not o.get('over'):
                 continue
             name = who(o['player'])
             rs = by.get(name)
@@ -357,7 +377,10 @@ def match_prices(archive, logs, cfg=SPORTS['nba']):
             if i and (when(s) - when(games[i - 1])).total_seconds() < IN_PLAY_H * 3600:
                 continue
             k = (name, o['market'], games[i], float(o['line']))
-            seen[k] = merge(seen.get(k), o)
+            if not one and float(o['line']) % 1 == 0.5:
+                ladder[k] = merge(ladder.get(k), o)
+            if o.get('under') or one:
+                seen[k] = merge(seen.get(k), o)
     grouped = collections.defaultdict(list)
     for (p, m, u, _), o in seen.items():
         grouped[(p, m, u)].append(o)
@@ -366,19 +389,24 @@ def match_prices(archive, logs, cfg=SPORTS['nba']):
         best = main_lines(rows, k[1] in cfg['one'])
         if best:
             out[k] = best
-    return out
+    rungs = collections.defaultdict(list)
+    for (p, m, u, line), o in ladder.items():
+        if (p, m, u) in out:                                    # an alt borrows its facts from the main line's row
+            rungs[(p, m, u)].append((line, o['over'], o['seen']))
+    alts = {k: alt_rungs(v, float(out[k]['line'])) for k, v in rungs.items()}
+    return out, {k: v for k, v in alts.items() if v}
 
 
 def build(logs, archive, updated=None, sport='nba'):
-    """logs: from prep()."""
+    """logs: from prep(). -> (the main file, the alt lines file)"""
     cfg = SPORTS[sport]
     marks, cols = cfg['markets'], cols_of(cfg)
     logs = sorted(logs, key=lambda r: (r['Date'], str(r['MatchId'])))
     archive = list(archive)
-    prices, lines, pace = match_prices(archive, logs, cfg), game_lines(archive, cfg['tz']), Pace(sport)
+    (prices, alts), lines, pace = match_prices(archive, logs, cfg), game_lines(archive, cfg['tz']), Pace(sport)
     want = collections.defaultdict(dict)                       # (player, date) -> {market: row}
     for (p, m, u), o in prices.items():
-        want[(p, local_date(u, cfg['tz']))][m] = o
+        want[(p, local_date(u, cfg['tz']))][m] = dict(o, alts=alts.get((p, m, u)))
     hist, team_last, allowed = collections.defaultdict(list), {}, Allowed(cfg)
     dates = sorted({r['Date'] for r in logs})
     by_date = collections.defaultdict(list)
@@ -387,6 +415,8 @@ def build(logs, archive, updated=None, sport='nba'):
     players, pidx, rows = [], {}, []
     used_dates, didx = [], {}
     ranks = {}
+    hk = ['h%d' % k for k in cfg['wins']]
+    bands = [{k: [] for k in ['i', 'ln', 'o', 'w'] + hk} for _ in BANDS]      # i: which main row it borrows its facts from
     for d in dates:
         ranks, fast, extra = allowed.ranks(), pace.ranks(), pace.extras()
         for r in by_date[d]:
@@ -415,6 +445,12 @@ def build(logs, archive, updated=None, sport='nba'):
                              1 if (r.get(m) or 0) > float(o['line']) else 0] + hit + [av,
                              rk[mi] if rk else None, m10, mt, 1 if r.get('home') else 0, rest]
                             + att + trend + [started, fast.get(r['Opp']), extra.get(r['Opp'])] + list(game))
+                for band, a in zip(bands, o['alts'] or ()):
+                    if not a:
+                        continue
+                    hit, _ = line_facts([x.get(m) or 0 for x in prev], a[0], cfg)
+                    for k, v in zip(['i', 'ln', 'o', 'w'] + hk, [len(rows) - 1, int(round(a[0] * 10)), int(round(a[1] * 100)), 1 if (r.get(m) or 0) > a[0] else 0] + hit):
+                        band[k].append(v)
         for r in by_date[d]:                                    # only now does the day become history
             hist[r['Player']].append(r)
             allowed.add(r)
@@ -432,10 +468,12 @@ def build(logs, archive, updated=None, sport='nba'):
         now[p] = {'t': last['Team'], 'pos': last.get('pos'), 'n': len(prev), 'mn': m10, 'mt': mt, 'a': att, 'at': trend, 'ls': started,
                   's': [num(sum(x.get(b) or 0 for x in prev)) for b in cfg['base']],
                   'g': [[num(x.get(b)) for b in cfg['base']] for x in prev[-cfg['wins'][-1]:]]}
+    for band in bands:                                         # steps, not row numbers: a third of the size
+        band['i'] = [b - a for a, b in zip([0] + band['i'], band['i'])]
     return {'updated': updated, 'sport': sport, 'markets': marks, 'base': cfg['base'], 'vol': cfg['vol'], 'wins': cfg['wins'], 'tz': cfg['tz'], 'one': cfg['one'], 'dates': used_dates,
             'players': players, 'n': len(rows), 'minGames': cfg['minGames'], 'teams': len(allowed.games),
             'cols': {c: [r[i] for r in rows] for i, c in enumerate(cols)},
-            'now': now, 'opp': {'%s|%s' % k: v for k, v in sorted(ranks.items())}, 'last': team_last, 'pace': pace.ranks(), 'extra': pace.extras()}
+            'now': now, 'opp': {'%s|%s' % k: v for k, v in sorted(ranks.items())}, 'last': team_last, 'pace': pace.ranks(), 'extra': pace.extras()}, {'updated': updated, 'sport': sport, 'n': len(rows), 'bands': bands}
 
 
 def load_archive(root, sport):
@@ -489,7 +527,7 @@ def selftest():
         o(18.5, 1.9, 1.9, '2026-11-13T20:00Z'), o(19.5, 1.85, 1.95, '2026-11-13T23:50Z'), o(17.5, 1.5, 2.6, '2026-11-13T23:50Z'),
         o(20.0, 1.9, 1.9, '2026-11-13T23:50Z'), o(30.5, 4.0, None, '2026-11-13T23:50Z'),
         o(5.5, 1.9, 1.9, '2026-11-13T02:00Z', m='assists'), o(4.5, 1.9, 1.9, '2026-11-13T23:50Z', p='Dnp')]}]
-    out = build(played(logs), arch)
+    out, _ = build(played(logs), arch)
     row = {k: v[0] for k, v in out['cols'].items()} if out['n'] else {}
     ok('one row per player, market and game', out['n'] == 1, out['n'])
     ok('the main line is the closest two-sided line in the last pull, never a whole number', row.get('ln') == 195 and row.get('o') == 185, row)
@@ -532,10 +570,15 @@ def selftest():
         raw += [dict(b, Player='Wideout', targets=5.0 + i, airYds=10.0 * (5 + i), recYds=60.0, anytimeTd=i % 2), dict(b, Player='Passer', passAtt=30.0, targets=0, airYds=0),
                 dict(b, Player='Sat Out', snapPct=0.0)]
     pl = prep('nfl', raw, root)
-    nfl = build(pl, [{'fixture': [{'home': 'AA', 'away': 'BB', 'utc': '2026-10-18T17:00Z'}], 'odds': [
-        o(55.5, 1.9, 1.9, '2026-10-18T15:00Z', p='Wideout', m='recYds'), o(0.5, 2.5, None, '2026-10-18T15:00Z', p='Wideout', m='anytimeTd'), o(1.5, 9.0, None, '2026-10-18T16:00Z', p='Wideout', m='anytimeTd')]}], sport='nfl')
+    nfl, alt = build(pl, [{'fixture': [{'home': 'AA', 'away': 'BB', 'utc': '2026-10-18T17:00Z'}], 'odds': [
+        o(55.5, 1.9, 1.9, '2026-10-18T15:00Z', p='Wideout', m='recYds'),
+        o(44.5, 1.35, None, '2026-10-18T15:00Z', p='Wideout', m='recYds'), o(49.5, 1.48, None, '2026-10-18T15:00Z', p='Wideout', m='recYds'), o(74.5, 3.8, None, '2026-10-18T15:00Z', p='Wideout', m='recYds'), o(64.5, 2.6, None, '2026-10-18T11:00Z', p='Wideout', m='recYds'), o(99.5, 9.0, None, '2026-10-18T15:00Z', p='Wideout', m='recYds'), o(0.5, 2.5, None, '2026-10-18T15:00Z', p='Wideout', m='anytimeTd'), o(1.5, 9.0, None, '2026-10-18T16:00Z', p='Wideout', m='anytimeTd')]}], sport='nfl')
     c = nfl['cols']
     ok('football: targets, share of the field and depth, before the game', (nfl['n'], c['a0'][0], c['a2'][0], c['t0'][0]) == (2, 70, 100, 25), {k: v for k, v in c.items()})
+    b = alt['bands']
+    ok('one alt over per price range, the nearest to its middle', [x['ln'] for x in b] == [[445], [], [], [745]] and [x['o'] for x in b] == [[135], [], [], [380]], b)
+    ok('settled and form-checked on its own line', (b[0]['w'], b[3]['w'], b[0]['h5'], b[3]['h5']) == ([1], [0], [5], [0]), b)
+    ok('a rung gone from the last pull is not bet, and one over $5 is left out', not b[2]['ln'] and all(x < 995 for y in b for x in y['ln']))
     ok('a week off is days, not a cap of three', c['rs'][0] == 6, c['rs'])
     ok('an anytime touchdown is the yes at 0.5, with no under', (c['ln'][1], c['o'][1], c['u'][1], c['w'][1]) == (5, 250, 0, 1), c)
     ok('a passer\'s depth is where his team threw', nfl['now'] and [r['adot'] for r in pl if r['Player'] == 'Passer'][0] == (50.0, 5.0))
@@ -568,13 +611,15 @@ def main():
         logs = prep(sport, logs, a.root)
         if a.before:
             logs = [r for r in logs if r['Date'] < a.before]
-        out = build(logs, load_archive(a.root, sport), datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), sport)
+        out, alt = build(logs, load_archive(a.root, sport), datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), sport)
         if not out['n'] and os.path.exists(path):
             print('%s: nothing settled, keeping the file as it is' % sport)
             continue
         os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
         json.dump(out, open(path, 'w', encoding='utf-8'), separators=(',', ':'))
+        json.dump(alt, open(path.replace('.json', '_alt.json'), 'w', encoding='utf-8'), separators=(',', ':'))
         show(out)
+        print('alt overs by price: ' + ', '.join('$%.2f-%.2f %d (%+.1f%%)' % (lo, hi, len(b['o']), 100 * (sum(o / 100. for o, w in zip(b['o'], b['w']) if w) / max(1, len(b['o'])) - 1)) for (lo, hi, _), b in zip(BANDS, alt['bands'])))
     return 0
 
 

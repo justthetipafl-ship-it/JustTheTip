@@ -568,6 +568,7 @@
   .role-note{flex:1 1 100%;grid-column:1 / -1;width:100%;font-size:12px;line-height:1.35;color:var(--bad);padding:6px 0 0;text-align:left;font-weight:500;}
   /* whatever kind of row it lands in, the note takes a line of its own under the row */
   :has(> .role-note){flex-wrap:wrap;}
+  .role-note.back-note{color:var(--text-2);}
   .role-held{border-top:1px solid var(--border);margin-top:6px;}
   .role-held-h{padding:12px 12px 8px;}
   .role-held-h b{display:block;font-size:13px;color:var(--text);}
@@ -642,6 +643,7 @@
   .cs-k:first-child{margin-top:0;}
   .cs-two{display:flex;flex-wrap:wrap;gap:14px 28px;}
   .cs-look{margin:0 0 14px;} .cs-look h2{font-size:22px;margin:0 0 4px;color:var(--text);} .cs-look p{font-size:14px;line-height:1.5;color:var(--text-2);margin:0 0 12px;max-width:75ch;}
+  .back-x{padding:8px 2px 4px;}
   .cs-yours{font-size:12px;color:var(--text-3);margin-left:auto;padding:0 8px;}
   .cs-mine .gl-bet, .cs-live .gl-bet{white-space:normal;overflow:visible;}
   .cs-more{padding:10px 14px;border-top:1px solid var(--border);}
@@ -7981,6 +7983,104 @@ function roleShift(key, name){
   }
   return (memo.by[name] = out);
 }
+/* ===== WHO IS BACK (staging, 23 Dec 2026) ====================================================
+   The site said a lot about a regular being OUT and nothing about what his RETURN does to the men who
+   covered for him. Measured on 607 NBA team-games over three seasons (28+ minutes a game, two or
+   more missed): the model ran 0.66 points too high on his team-mates, against 0.18 too low on a
+   normal night, because half their last ten were played without him. Taking 5% off removed it, and
+   did again on this season's games, which were not used to choose it (typical miss 4.97 to 4.85
+   points; rebounds, assists and threes fell too). Leaving the games he missed out of their form
+   was tried and did worse. It is not an edge: their overs returned what overs always return, so
+   nothing is held back or hidden. The rows say it.
+
+   A return is only ever EXPECTED here. Before a game nobody publishes a list of who is playing, so
+   it is a regular who has missed at least two, is not listed out, and has prices up; or MAY BE when
+   he is listed day-to-day. The NBL's list is worked out from games missed, so it would call every
+   returning man out; there, prices alone decide. Hockey shows nothing like it, so it has none. */
+var RET_LIVE = false, STAGED_FORCE = null;
+function staged(){
+  if (STAGED_FORCE != null) return !!STAGED_FORCE;
+  try { if (localStorage.getItem('jtt_stage') === '1') return true; } catch(e){}
+  return /^\/tests(\/|$)/.test(location.pathname);
+}
+var BACK_CFG = { nba:{ min:28 }, nbl:{ min:25 } }, BACK_MISS = 2, BACK_GAMES = 5, BACK_TRIM = 0.95;
+function backOn(key){ return !!BACK_CFG[key] && bkOn(key) && (RET_LIVE || staged()); }
+function backMemo(key){
+  var S = state.sports[key], logs = S.data.gamelogs, M = S.idx.backMemo;
+  if (M && M.logs === logs && M.n === (logs || []).length && M.odds === S.data.odds && M.inj === S.data.injury) return M;
+  var yr = '', D = {};
+  (asArray(logs) || []).forEach(function(r){ if (String(r.Year) > yr) yr = String(r.Year); });
+  (asArray(logs) || []).forEach(function(r){                      // each team's dates this season, and who played on each
+    if (String(r.Year) !== yr || !((+r.minutes || 0) > 0) || (r.st != null && +r.st !== 2)) return;
+    var t = D[r.Team] = D[r.Team] || {}, d = String(r.Date).slice(0, 10); (t[d] = t[d] || {})[r.Player] = r;
+  });
+  return (S.idx.backMemo = { logs:logs, n:(logs || []).length, odds:S.data.odds, inj:S.data.injury, team:D, by:{}, split:{} });
+}
+/* The regulars expected back for this team's next game. */
+function backFor(key, team){
+  if (!backOn(key) || !team) return [];
+  var M = backMemo(key); if (M.by[team]) return M.by[team];
+  var T = M.team[team] || {}, dates = Object.keys(T).sort(), names = {}, out = [], S = state.sports[key];
+  dates.forEach(function(d){ Object.keys(T[d]).forEach(function(n){ names[n] = d; }); });          // the last date he played
+  Object.keys(names).forEach(function(n){
+    var miss = dates.filter(function(d){ return d > names[n]; }).length; if (miss < BACK_MISS) return;
+    var me = (S.idx.byName || {})[n]; if (me && me.team && me.team !== team) return;                // traded since, not hurt
+    var g = dates.filter(function(d){ return T[d][n]; }).map(function(d){ return T[d][n]; }); if (g.length < BACK_GAMES) return;
+    var l = g.slice(-10), av = function(f){ return l.reduce(function(a, r){ return a + (+r[f] || 0); }, 0) / l.length; };
+    if (av('minutes') < BACK_CFG[key].min) return;
+    var inj = injStatus(key, n, team), derived = inj && /derived/i.test(inj.raw), priced = hasAnyOddsFor(key, n);
+    if (inj && inj.st === 'out' && !derived) return;
+    if (!priced && !(inj && inj.st === 'doubt')) return;                                            // no sign either way
+    out.push({ name:n, miss:miss, maybe:!!(inj && !derived), min:av('minutes'), fga:av('fga'), pts:av('points'), injury:inj && !derived ? inj.injury : '' });
+  });
+  return (M.by[team] = out.sort(function(a, b){ return b.min - a.min; }));
+}
+/* A team-mate's games this season with him and without him, from the day they were first team-mates. */
+function backSplit(key, name, star, team){
+  var M = backMemo(key), ck = name + '|' + star + '|' + team; if (M.split[ck] !== undefined) return M.split[ck];
+  var T = M.team[team] || {}, dates = Object.keys(T).sort(), first = dates.filter(function(d){ return T[d][star]; })[0], w = [], o = [], seq = [];
+  dates.forEach(function(d){ if (!first || d < first || !T[d][name]) return; (T[d][star] ? w : o).push(T[d][name]); seq.push(!T[d][star]); });
+  var mean = function(a, f){ return a.reduce(function(t, r){ return t + (+r[f] || 0); }, 0) / a.length; };
+  return (M.split[ck] = { withN:w.length, withoutN:o.length, last:Math.min(5, seq.length), lastOff:seq.slice(-5).filter(Boolean).length,
+    of:function(f){ return w.length >= 3 && o.length >= 2 ? { on:mean(w, f), off:mean(o, f) } : null; } });
+}
+var BACK_STAT = { rebounds:['rebounds', 'Rebounds'], assists:['assists', 'Assists'], ra:['minutes', 'Minutes'], steals:['minutes', 'Minutes'], blocks:['minutes', 'Minutes'] };
+/* The line under a team-mate's bet. Empty when nobody is coming back, or none of his recent games were affected. */
+function backNote(key, name, team, mkt){
+  if (!name || !backOn(key)) return '';
+  if (!team){ var me = ((state.sports[key].idx || {}).byName || {})[name]; team = me && me.team; }
+  var B = backFor(key, team); if (!B.length || B.some(function(b){ return b.name === name; })) return '';
+  var b = B[0], sp = backSplit(key, name, b.name, team); if (sp.lastOff < 2) return '';                 // one game is not a run of form
+  var st = BACK_STAT[mkt] || ['fga', 'Shots'], v = sp.of(st[0]);
+  return b.name + (b.maybe ? ' may be' : ' is expected') + ' back after missing ' + b.miss + '. He was out for ' + (sp.lastOff === sp.last ? 'all' : sp.lastOff) + ' of ' + name + '\u2019s last ' + sp.last + ' games.'
+    + (v ? ' ' + st[1] + ' a game: ' + v.off.toFixed(1) + ' without him, ' + v.on.toFixed(1) + ' with.' : '');
+}
+/* What the model is told: 5% off a team-mate's projection when a regular is expected back. */
+function backTrim(key, p){
+  if (!p || !p.name || !backOn(key)) return 1;
+  var B = backFor(key, p.team).filter(function(b){ return !b.maybe; });
+  return B.length && !B.some(function(b){ return b.name === p.name; }) && backSplit(key, p.name, B[0].name, p.team).lastOff >= 2 ? BACK_TRIM : 1;
+}
+function backSection(key, g){
+  if (!g || !backOn(key)) return '';
+  var blocks = [g.away, g.home].map(function(team){
+    return backFor(key, team).slice(0, 3).map(function(b){
+      var M = backMemo(key), T = M.team[team] || {}, seen = {};
+      Object.keys(T).sort().slice(-5).forEach(function(d){ Object.keys(T[d]).forEach(function(n){ if (n !== b.name) seen[n] = 1; }); });
+      var rows = Object.keys(seen).map(function(n){ var sp = backSplit(key, n, b.name, team), f = sp.of('fga'), m = sp.of('minutes'), p = sp.of('points'); return f && sp.lastOff ? { n:n, sp:sp, f:f, m:m, p:p, d:f.off - f.on } : null; })
+        .filter(function(r){ return r && r.d >= 1; }).sort(function(a, b2){ return b2.d - a.d; }).slice(0, 4);
+      var c = function(l, v){ return '<span class="ww-c"><i>' + l + '</i>' + v.off.toFixed(1) + ' \u2192 <b>' + v.on.toFixed(1) + '</b></span>'; };
+      return '<div class="ww-blk"><div class="ww-out">' + esc(abbrOf(key, team)) + ' \u00b7 ' + esc(b.name) + (b.maybe ? ' may be back' : ' expected back') + '</div>'
+        + '<div class="deg-note" style="padding:0 2px 8px">Missed the last ' + b.miss + (b.injury ? ' (' + esc(b.injury) + ')' : '') + '. Before that: ' + b.min.toFixed(0) + ' minutes, ' + b.fga.toFixed(1) + ' shots and ' + b.pts.toFixed(1) + ' points a game.</div>'
+        + (rows.length ? rows.map(function(r){ return '<div class="ww-row"><div class="ww-hd"><b>' + esc(r.n) + '</b><span>' + r.sp.withoutN + (r.sp.withoutN === 1 ? ' game' : ' games') + ' without \u00b7 ' + r.sp.withN + ' with</span></div><div class="ww-cells">' + c('Shots', r.f) + c('Min', r.m) + c('Pts', r.p) + '</div></div>'; }).join('')
+            : '<div class="deg-note" style="padding:0 2px 8px">Nobody\u2019s shots clearly rose while he was out.</div>') + '</div>';
+    }).join('');
+  }).join('');
+  if (!blocks) return '';
+  return '<div class="dayband"><span>Who is back</span></div>' + blocks
+    + '<div class="av-note">Team-mates whose shots rose while he was out: a game without him \u2192 a game with him, this season. \u201cExpected\u201d means he is not listed out and has prices up, not that his team has said so. '
+    + 'Bookmakers usually allow for a return, so treat it as context for recent form, not a reason to bet.</div>';
+}
 /* What a rendered row is a row OF, read from the button every bet row carries. */
 function rowSpecOf(html){
   var m = /data-d="([^"]*)"/.exec(String(html || '')); if (!m) return null;
@@ -8000,17 +8100,17 @@ function roleRows(title, rows){
     var sp = rowSpecOf(h), on = sp ? bkOn(sp.key) : bkOn((state.view.focus || {}).sport);
     if (!on){ out.keep.push(h); return; }
     h = rowRelabel(h);
-    var rs = sp ? roleShift(sp.key, sp.name) : null;
-    if (!rs){ out.keep.push(h); return; }
+    var rs = sp ? roleShift(sp.key, sp.name) : null, bn = sp ? backNote(sp.key, sp.name, sp.team, sp.mkt) : '';
+    if (!rs && !bn){ out.keep.push(h); return; }
     /* ALREADY SAID (16 Dec 2026). Degen Crew draws its tiles from rows that have been through
        here once, each wrapped in a row of its own, and passes them through again. The second
        pass wrote a second note - and wrote it into the wrapper, a single-line flex row, where a
        full-width line crushed the player's name, chips and price into a sliver down the left.
        A row that carries its note is finished: it was counted or held the first time. */
-    if (/class="role-note"/.test(h)){ out.keep.push(h); return; }
+    if (/class="role-note/.test(h)){ out.keep.push(h); return; }
     var cut = h.lastIndexOf('</div>');
-    if (cut > 0) h = h.slice(0, cut) + '<div class="role-note" data-role="' + rs.flags.join(' ') + '">' + esc(rs.text) + '</div>' + h.slice(cut);
-    if (ROLE_HOLD_TILES[title] && ROLE_HOLD_SPORTS[sp.key] && sp.side !== 'under') out.held.push(h);
+    if (cut > 0) h = h.slice(0, cut) + (bn ? '<div class="role-note back-note">' + esc(bn) + '</div>' : '') + (rs ? '<div class="role-note" data-role="' + rs.flags.join(' ') + '">' + esc(rs.text) + '</div>' : '') + h.slice(cut);
+    if (rs && ROLE_HOLD_TILES[title] && ROLE_HOLD_SPORTS[sp.key] && sp.side !== 'under') out.held.push(h);
     else out.keep.push(h);
   });
   // a divider note left with no row under it says nothing
@@ -11664,6 +11764,7 @@ var MODEL_SOURCE = null;      // how the last modelProbAt answer was reached, fo
 function modelProbAt(key, p, mkt, line, opp){
   var S = state.sports[key], raw = null;
   MODEL_SOURCE = null;
+  if (BACK_CFG[key] && S.scoring && S.scoring.setTrim) S.scoring.setTrim(function(q){ return backTrim(key, q); });
   try { if (S.scoring && S.scoring.prob) raw = S.scoring.prob(p, mkt, line, opp); } catch(e){}
   if (raw == null){
     try { var sc = S.scoring && S.scoring.scoreCMP ? S.scoring.scoreCMP(p, mkt, line, opp) : null;
@@ -24513,7 +24614,8 @@ function availSide(key, team){
 }
 /* The body on its own, because the Players card hosts it next to the team sheet - the sheet says
    who is named and this says who is hurt, which is one question asked twice. */
-function availBody(key, g){
+function availBody(key, g){ return (backSection(key, g) || '') + (availList(key, g) || ''); }
+function availList(key, g){
   if (!g || !g.home || !g.away) return '';
   var inj = asArray(state.sports[key].data.injury) || [];
   if (!inj.length) return '';
@@ -27149,7 +27251,7 @@ function bkExpand(key, g, mkt, r){
       return '<button type="button" role="tab" class="' + (t[0] === want ? 'on' : '') + '" onclick="LAB.bkX(\'' + t[0] + '\')">' + t[1] + '</button>';
     }).join('')
     + '<button type="button" class="out" onclick="LAB.player(\'' + key + '\',\'' + jsq(r.name) + '\')">Full profile <i class="ti ti-arrow-up-right"></i></button>'
-    + '</div>' + chips + body + '</div>';
+    + '</div>' + (function(n){ return n ? '<div class="mk-dim back-x">' + esc(n) + '</div>' : ''; })(backNote(key, r.name, r.team, mkt)) + chips + body + '</div>';
 }
 /* ===== THE RAILS (desktop) ===================================================================
    Left: tonight's games in this sport, and the other sports. Right: the slip and this game's
@@ -27886,6 +27988,13 @@ function csNums(a, f){ return a.map(function(n){ return [n, f ? f(n) : String(n)
 function csTops(P){ return csNums(P.tops, function(n){ return 'top ' + n; }); }
 var CS_PRICES = [1.5, 1.6, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2, 2.1, 2.25, 2.5, 3, 4, 5], CS_WINP = [1.3, 1.5, 1.7, 1.9, 2.1, 2.5, 3];
 function csRank(v, x, c, top){ return v == null ? false : c[1] === top ? v <= c[2] : v > x.teams - c[2]; }
+/* ALT OVERS (staging, 23 Dec 2026). A rule can be run on alt overs in one price range instead of the
+   main line. One alt per player and market, the one priced nearest the middle of the range: a ladder's
+   rungs win and lose together, and counting a dozen would make a rule look far better tested than it
+   is. Overs only, since hardly any alt has an under. It stops at $5: past there nearly every rule
+   loses. Must match BANDS in the builder: [reads as, from, up to, priced nearest to]. */
+var ALT_LIVE = false, CS_BANDS = [['under $1.50', 1, 1.5, 1.3], ['$1.50 to $2', 1.5, 2, 1.75], ['$2 to $3', 2, 3, 2.5], ['$3 to $5', 3, 5.0001, 3.9]];
+function csAltOn(){ return ALT_LIVE || staged(); }
 /* Each kind of condition: name, default, choices, how it reads, and the test. x is one row's facts;
    ov is true for an over. A fact that was not known (too few games) never passes. `opts` can lean on
    the choices already made (targets and air yards need different numbers), so it is given them. */
@@ -27967,11 +28076,12 @@ function csClean(r){
     if (x[0] === 'att' && x.length === 3) x = [x[0], x[1], 'min', x[2]];                 // saved before "at most" was a choice
     return csCondClean(P, x);
   }).filter(Boolean).slice(0, CS_MAX_CONDS);
-  return { k:k, n:String(r.n == null ? '' : r.n).slice(0, 40), s:r.s === 'under' ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0; }), c:c };
+  var b = CS_BANDS[+r.b - 1] ? +r.b : 0;                             // 0 is the main line
+  return { k:k, n:String(r.n == null ? '' : r.n).slice(0, 40), b:b, s:r.s === 'under' && !b ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0 && !(b && (P.one || {})[id]); }), c:c };
 }
-function csRuleKey(r){ return JSON.stringify([r.k, r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()]); }
-function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c, r.k])); }
-function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3], k:a[4] }) : null; } catch(e){ return null; } }
+function csRuleKey(r){ return JSON.stringify([r.k, r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()].concat(r.b ? [r.b] : [])); }
+function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c, r.k].concat(r.b ? [r.b] : []))); }
+function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3], k:a[4], b:a[5] }) : null; } catch(e){ return null; } }
 var CS_MEM = null;
 function csSaved(k){
   if (!CS_MEM){
@@ -28000,7 +28110,17 @@ function csView(){
   return v;
 }
 function csFile(k){ var F = (state.customs || {})[k]; return F && !F.missing ? F : null; }
-function loadCustom(k){
+/* The alt lines borrow every fact from the main file by row number, so the two must be from one build. */
+function csAlt(k){ var F = csFile(k), A = (state.customAlts || {})[k]; return F && A && A.bands && A.updated === F.updated ? A : null; }
+function csReady(r){ return !!csFile(r.k) && (!r.b || !!csAlt(r.k)); }
+function loadAlt(k){
+  var C = state.customAlts = state.customAlts || {}; if (C[k]) return; C[k] = { loading:true };
+  fetch('/data/custom_' + k + '_alt.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){ csSetAlt(j, k); render(); }).catch(function(){ csSetAlt(null, k); render(); });
+}
+function csSetAlt(j, k){ (state.customAlts = state.customAlts || {})[k] = j && j.bands ? j : { missing:true }; CS_CACHE = {}; csBump(); }
+function loadCustom(k, alt){
+  if (alt) loadAlt(k);
   if (state.view.active[k]) ensureSport(k);
   var C = state.customs = state.customs || {}, L = state.customsLoading = state.customsLoading || {};
   if (C[k] || L[k]) return;
@@ -28021,27 +28141,30 @@ function csPass(rule, x){
    them all lost 86%, so with them in the comparison any rule at all looked brilliant. */
 var CS_ONE_MAX = 10;
 function csLong(P, m, price){ return !!(P.one || {})[m] && price > CS_ONE_MAX; }
-function csWants(rule, m){ return rule.m.length ? rule.m.indexOf(m) >= 0 : !(csP(rule).one || {})[m]; }
+function csWants(rule, m){ return rule.b && (csP(rule).one || {})[m] ? false : rule.m.length ? rule.m.indexOf(m) >= 0 : !(csP(rule).one || {})[m]; }
 /* Run a rule over the settled lines. `from` keeps only games after that date. */
 function csRun(rule, from){
-  var F = csFile(rule.k); if (!F) return null;
+  var F = csFile(rule.k), A = rule.b ? csAlt(rule.k) : null, B = A ? A.bands[rule.b - 1] : null; if (!F || (rule.b && !B)) return null;
   var key = csRuleKey(rule) + '|' + (from || ''); if (CS_CACHE[key]) return CS_CACHE[key];
   var C = F.cols, ov = rule.s === 'over', want = {};
   F.markets.forEach(function(m, i){ want[i] = csWants(rule, m); });
   var facts = Object.keys(C).filter(function(k){ return !/^[dpmw]$/.test(k); }).map(function(k){ return [k, C[k]]; });
   var needs = rule.c.map(function(c){ return CS_KINDS[c[0]].needs; }).filter(Boolean);
   var x = { teams:F.teams }, n = 0, w = 0, ret = 0, sum = 0, bn = 0, bret = 0, hits = [], games = {}, half = Math.floor(F.dates.length / 2), H = [[0, 0], [0, 0]];
-  for (var i = 0; i < F.n; i++){
+  var own = B ? Object.keys(B).filter(function(k){ return /^h\d/.test(k); }) : [];
+  for (var j = 0, i = B ? 0 : -1; j < (B ? B.o.length : F.n); j++){
+    i = B ? i + B.i[j] : j;                                         // an alt's row in the main file, for everything but its line, price and form
     if (!want[C.m[i]] || (from && F.dates[C.d[i]] <= from)) continue;
-    var pr = (ov ? C.o[i] : C.u[i]) / 100; if (!pr || csLong(csP(rule), F.markets[C.m[i]], pr)) continue;                          // an anytime scorer nobody priced the other way
-    var won = C.w[i] === (ov ? 1 : 0), r = won ? pr - 1 : -1;
+    var pr = (B ? B.o[j] : ov ? C.o[i] : C.u[i]) / 100; if (!pr || csLong(csP(rule), F.markets[C.m[i]], pr)) continue;                          // an anytime scorer nobody priced the other way
+    var won = (B ? B.w[j] : C.w[i]) === (ov ? 1 : 0), r = won ? pr - 1 : -1;
     for (var q = 0; q < facts.length; q++) x[facts[q][0]] = facts[q][1][i];
+    if (B){ x.ln = B.ln[j]; x.o = B.o[j]; x.u = 0; for (var h2 = 0; h2 < own.length; h2++) x[own[h2]] = B[own[h2]][j]; }
     // a rule on the game total is compared with the games that had one saved, not the whole season
     var known = true; for (var z = 0; z < needs.length; z++) if (x[needs[z]] == null) known = false;
     if (!known) continue;
     bn++; bret += r;
     if (!csPass(rule, x)) continue;
-    n++; if (won) w++; ret += r; sum += pr; hits.push(i);
+    n++; if (won) w++; ret += r; sum += pr; hits.push({ i:i, ln:B ? B.ln[j] : C.ln[i], pr:pr, won:won });
     var g = C.p[i] * 1000 + C.d[i]; (games[g] = games[g] || []).push(r);
     var h = H[C.d[i] < half ? 0 : 1]; h[0]++; h[1] += r;
   }
@@ -28059,8 +28182,8 @@ function csRun(rule, from){
 /* The coming games' main lines with the same facts the file's rows carry. The best price any of the
    reader's bookmakers has on each line, then the two-sided line whose prices are closest together.
    Kept for a minute, since every saved signal on every page asks for it. */
-function csToday(k){
-  k = k || 'nba';
+function csToday(k, b){
+  k = k || 'nba'; if (b) return csAltToday(k, b);
   var F = csFile(k), S = state.sports[k], P = CS_SP[k]; if (!F || !S || S.t2 !== 'ready') return null;
   var od = S.data.odds || {}, now = Date.now(), was = CS_NOW[k], min = Math.floor(now / 60e3);
   if (was && was.F === F && was.od === od && was.fx === S.data.fixture && was.min === min) return was.out;
@@ -28090,30 +28213,51 @@ function csToday(k){
       rs:last ? Math.min(P.cap, Math.max(0, Math.round((Date.parse(csDt(k, g.ms)) - Date.parse(last)) / 864e5) - 1)) : null };
     P.wins.forEach(function(n){ x['h' + n] = vals.length >= n ? vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; });
     P.vol.forEach(function(v, i){ x['a' + i] = N.a ? nz(N.a[i]) : null; x['t' + i] = N.at ? nz(N.at[i]) : null; });
-    best.x = x; best.team = tm; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = N.pos; best.g = g.g;
+    best.vals = vals; best.rungs = {}; Object.keys(by[id]).forEach(function(l){ best.rungs[l] = { over:by[id][l].over, overBook:by[id][l].overBook, line:+l }; }); best.x = x; best.team = tm; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = N.pos; best.g = g.g;
     return best;
   }).filter(Boolean);
   CS_NOW[k] = { F:F, od:od, fx:S.data.fixture, min:min, out:out };
   return out;
 }
+/* The same players on their alt over in one price range, form counted on the alt's own line. */
+function csAltToday(k, b){
+  var T = csToday(k); if (!T) return null;
+  var P = CS_SP[k], band = CS_BANDS[b - 1], ck = k + '|' + b, was = CS_NOW[ck]; if (was && was.T === T) return was.out;
+  var out = T.map(function(o){
+    if ((P.one || {})[o.m]) return null;
+    var best = null, far = 0;
+    Object.keys(o.rungs).map(Number).sort(function(a, c){ return a - c; }).forEach(function(l){
+      var r = o.rungs[l]; if (l === o.line || !(r.over >= band[1] && r.over < band[2])) return;
+      var d = Math.abs(Math.log(r.over / band[3])); if (!best || d < far - 1e-9){ best = r; far = d; } });
+    if (!best) return null;
+    var c = {}, x = {}; Object.keys(o).forEach(function(q){ c[q] = o[q]; }); Object.keys(o.x).forEach(function(q){ x[q] = o.x[q]; });
+    c.line = best.line; c.over = best.over; c.overBook = best.overBook; c.under = 0; c.underBook = '';
+    x.ln = Math.round(best.line * 10); x.o = Math.round(best.over * 100); x.u = 0;
+    P.wins.forEach(function(n){ x['h' + n] = o.vals.length >= n ? o.vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; });
+    c.x = x; return c;
+  }).filter(Boolean);
+  CS_NOW[ck] = { T:T, out:out }; return out;
+}
 /* Who fits: everywhere, or in one game. null while there is nothing to judge by yet. */
 function csLive(rule, g){
-  var T = csToday(rule.k); if (!T) return null;
+  var T = csToday(rule.k, rule.b); if (!T) return null;
   return T.filter(function(o){ return csWants(rule, o.m) && (rule.s === 'over' ? o.over : o.under) && !csLong(csP(rule), o.m, rule.s === 'over' ? o.over : o.under) && (!g || (o.g.home === g.home && o.g.away === g.away && o.ms === gameStart(g).ms)) && csPass(rule, o.x); })
     .sort(function(a, b){ return a.ms - b.ms || (a.p < b.p ? -1 : a.p > b.p ? 1 : a.m < b.m ? -1 : 1); });
 }
 function csMkName(k, m){ return (CS_SP[k].mk.filter(function(x){ return x[0] === m; })[0] || [m, m])[1]; }
 function csSayC(r){ var P = csP(r); return r.c.map(function(c){ return CS_KINDS[c[0]].say(c, P); }).join(', '); }
-function csSay(r){ return (r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(function(m){ return csMkName(r.k, m); }).join(', ') : 'any market') + (r.c.length ? ': ' + csSayC(r) : ''); }
+function csSay(r){ return (r.b ? 'Alt overs at ' + CS_BANDS[r.b - 1][0] : r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(function(m){ return csMkName(r.k, m); }).join(', ') : 'any market') + (r.c.length ? ': ' + csSayC(r) : ''); }
 function csPct(v){ return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(1) + '%'; }
 function csBetTxt(k, m, line, s){ return (CS_SP[k].one || {})[m] ? (s === 'over' ? csMkName(k, m) : 'No ' + csMkName(k, m).toLowerCase()) : (s === 'over' ? 'Over ' : 'Under ') + line + ' ' + csMkName(k, m); }
 function csBuilder(){
   var v = csView(), r = v.rule, P = csP(r), used = {}; r.c.forEach(function(c){ used[c[0]] = (used[c[0]] || 0) + 1; });
   var sel = function(opts, cur, call, label){ return '<select class="gg-sel" aria-label="' + esc(label) + '" onchange="' + call + '">' + opts.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
   var seg = function(os, cur, fn){ return '<div class="fan-seg cs-side">' + os.map(function(o){ return '<button type="button" class="' + (cur === o[0] ? 'on' : '') + '" aria-pressed="' + (cur === o[0]) + '" onclick="LAB.' + fn + '(\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'; };
-  return '<div class="cs-box"><div class="cs-two"><div><div class="cs-k">Sport</div>' + seg(Object.keys(CS_SP).map(function(k){ return [k, SPORTS[k].name]; }), r.k, 'csSport') + '</div><div><div class="cs-k">Side</div>' + seg([['over','Over'],['under','Under']], r.s, 'csSide') + '</div></div>'
-    + '<div class="cs-k">Markets</div><div class="cs-chips"><button type="button" class="cs-chip' + (r.m.length ? '' : ' on') + '" aria-pressed="' + !r.m.length + '" onclick="LAB.csMkt(null)">Any' + (P.one ? ' over/under' : '') + '</button>'
-    + P.mk.map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
+  return '<div class="cs-box"><div class="cs-two"><div><div class="cs-k">Sport</div>' + seg(Object.keys(CS_SP).map(function(k){ return [k, SPORTS[k].name]; }), r.k, 'csSport') + '</div>' + (csAltOn() || r.b ? '<div><div class="cs-k">Line</div>' + seg([['main','Main line'],['alt','Alt line']], r.b ? 'alt' : 'main', 'csLine') + '</div>' : '')
+      + (r.b ? '<div><div class="cs-k">Alt price</div>' + seg(CS_BANDS.map(function(b, i){ return [String(i + 1), b[0].charAt(0).toUpperCase() + b[0].slice(1)]; }), String(r.b), 'csBand') + '</div>' : '<div><div class="cs-k">Side</div>' + seg([['over','Over'],['under','Under']], r.s, 'csSide') + '</div>') + '</div>'
+    + (r.b ? '<div class="mk-dim" style="margin-top:8px">Overs only: hardly any alt line has an under. Each player counts once per market, on the alt priced nearest $' + CS_BANDS[r.b - 1][3].toFixed(2) + '. Conditions about form look at the alt line, not the main one.</div>' : '')
+    + '<div class="cs-k">Markets</div><div class="cs-chips"><button type="button" class="cs-chip' + (r.m.length ? '' : ' on') + '" aria-pressed="' + !r.m.length + '" onclick="LAB.csMkt(null)">Any' + (P.one && !r.b ? ' over/under' : '') + '</button>'
+    + P.mk.filter(function(m){ return !(r.b && (P.one || {})[m[0]]); }).map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
     + '<div class="cs-k">Conditions <span>' + r.c.length + ' of ' + CS_MAX_CONDS + ', all must be true</span></div>'
     + r.c.map(function(c, i){ var K = CS_KINDS[c[0]], nm = K.name(P), since = K.needs && csSince(r.k, K.needs);
         return '<div class="cs-cond"><b>' + esc(nm) + (K.needs ? '<i>' + (since ? 'saved since ' + esc(csDay(since)) + ' only' : 'none saved yet') + '</i>' : '') + '</b><span>' + K.opts(P, c).map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', nm); }).join('') + '</span>'
@@ -28124,14 +28268,14 @@ function csBuilder(){
 }
 function csResult(rule, R, title, since){
   var need = CS_MIN - R.n, t = function(k, b, i){ return '<div class="fan-t"><span>' + k + '</span><b>' + b + '</b><i>' + i + '</i></div>'; };
-  var rowTxt = function(i){ var F = csFile(rule.k), C = F.cols, ov = rule.s === 'over', won = C.w[i] === (ov ? 1 : 0);
-    return '<li class="' + (won ? 'won' : '') + '"><b>' + esc(F.players[C.p[i]]) + '</b> ' + esc(csBetTxt(rule.k, F.markets[C.m[i]], C.ln[i] / 10, rule.s)) + ' at $' + ((ov ? C.o[i] : C.u[i]) / 100).toFixed(2) + '<i>' + (won ? 'Hit' : 'Missed') + ' \u00b7 ' + esc(csDay(F.dates[C.d[i]])) + '</i></li>'; };
+  var rowTxt = function(t){ var F = csFile(rule.k), C = F.cols, i = t.i;
+    return '<li class="' + (t.won ? 'won' : '') + '"><b>' + esc(F.players[C.p[i]]) + '</b> ' + esc(csBetTxt(rule.k, F.markets[C.m[i]], t.ln / 10, rule.s)) + ' at $' + t.pr.toFixed(2) + '<i>' + (t.won ? 'Hit' : 'Missed') + ' \u00b7 ' + esc(csDay(F.dates[C.d[i]])) + '</i></li>'; };
   if (!R.n) return '<div class="mk-sec fan-sec"><h2>' + title + '</h2><div class="sig-empty">' + (since ? 'Nothing has settled since you saved it. Games count from the day after.' : 'No settled bet this season fits all of that. Take a condition off or loosen one.') + '</div></div>';
   var held = need > 0, inRange = R.roi >= R.lo && R.roi <= R.hi;
   return '<div class="mk-sec fan-sec"><h2>' + title + '<span>' + R.n.toLocaleString() + (R.n === 1 ? ' bet' : ' bets') + '</span></h2><div class="fan-ts" style="margin-top:0">'
     + t('Hit', R.w.toLocaleString() + ' of ' + R.n.toLocaleString(), (R.w * 100 / R.n).toFixed(1) + '%, average price $' + R.price.toFixed(2) + ' needs ' + (100 / R.price).toFixed(1) + '%')
     + t('Return', held ? 'Not yet' : csPct(R.roi), held ? 'shows at ' + CS_MIN + ' bets, ' + need + ' to go' : 'on level stakes at the best price')
-    + t('Every ' + (rule.s === 'over' ? 'over' : 'under') + ' in ' + (rule.m.length ? 'these markets' : 'any market'), csPct(R.base), R.baseN.toLocaleString() + ' bets, no conditions' + (R.thin ? ', since ' + csDay(R.thin) : ''))
+    + t('Every ' + (rule.b ? 'alt over at ' + CS_BANDS[rule.b - 1][0] : rule.s === 'over' ? 'over' : 'under') + ' in ' + (rule.m.length ? 'these markets' : 'any market'), csPct(R.base), R.baseN.toLocaleString() + ' bets, no conditions' + (R.thin ? ', since ' + csDay(R.thin) : ''))
     + t('Luck alone', held ? '\u2014' : csPct(R.lo) + ' to ' + csPct(R.hi), held ? 'too few bets to say' : 'where a rule with no logic usually lands at this size') + '</div>'
     + '<div class="cs-read">' + (held ? 'Too few to judge. Short runs swing hard: when we picked 100 NBA bets at random 200 times, the best set returned +18% with no logic behind it.'
         : inRange ? 'That is inside the range luck alone would produce, so this rule has not shown anything yet.'
@@ -28158,6 +28302,7 @@ function csFacts(o, rule){
   if (asks.total) out.push('game total ' + (x.tt / 10));
   if (asks.spread) out.push(o.team + ' ' + (x.sp > 0 ? '+' : x.sp < 0 ? '\u2212' : '') + Math.abs(x.sp / 10));
   if (asks.win) out.push(o.team + ' $' + (x.ml / 100).toFixed(2) + ' to win');
+  var bk = backFor(rule.k, o.team).filter(function(b){ return b.name !== o.p; })[0]; if (bk && backSplit(rule.k, o.p, bk.name, o.team).lastOff > 1) out.push(bk.name + (bk.maybe ? ' may be back' : ' expected back') + ' after missing ' + bk.miss);
   if (asks.rest) out.push(x.rs === 0 ? 'back to back' : x.rs + (x.rs === 1 ? ' day off' : ' days off'));
   return out;
 }
@@ -28178,7 +28323,7 @@ function csMyTiles(k, g){
   if (!csOn() || !CS_SP[k]) return [];
   return csSaved(k).map(function(r){ var L = csLive(r, g); return { id:r.id, k:k, title:csTitle(r), icon:CS_ICON, desc:csSay(r), rule:r, n:L ? L.length : null, rows:(L || []).map(function(o){ return csRow(o, r); }) }; });
 }
-function csWarm(ks){ if (csOn()) ks.forEach(function(k){ if (CS_SP[k] && csSaved(k).length) loadCustom(k); }); }
+function csWarm(ks){ if (csOn()) ks.forEach(function(k){ if (CS_SP[k] && csSaved(k).length) loadCustom(k, csSaved(k).some(function(r){ return r.b; })); }); }
 function csTileHtml(t, link){
   return '<details class="sig-tile bld-card cs-mine" open><summary class="sig-head"><span class="sig-ico"><i class="ti ' + t.icon + '"></i></span><span><span class="sig-ttl">' + esc(t.title) + '</span><span class="sig-desc">' + esc(t.desc) + '</span></span>'
     + '<span class="cs-yours">Yours</span><span class="sig-n">' + (t.n == null ? '\u2026' : t.n) + '</span></summary>' + t.rows.join('')
@@ -28207,13 +28352,13 @@ function csBody(){
   var cur = csSaved().filter(function(x){ return x.id === v.id; })[0], changed = cur && csRuleKey(cur) !== csRuleKey(r), blank = !r.c.length, look = cur && !changed && !v.edit;
   var head = (v.msg ? '<div class="fan-msg" role="status">' + esc(v.msg) + '</div>' : '')
     + (v.shared ? '<div class="fan-shared"><b>This signal came from a link.</b><span>Save it to keep it. Your own signals are untouched.</span></div>' : '');
-  var tail = function(){ return '<div class="wo-hint fan-foot">Tested on ' + nm + ' main lines only: the two-sided line with the closest prices in the last pull before the start, at the best price any bookmaker had, so most people would have got slightly less. '
-      + (P.one ? 'Anytime scorers have no two-sided line, so those use the yes price, and only at $' + CS_ONE_MAX + ' or shorter. ' : '') + 'Every condition uses this season\u2019s games played before that day, so rules on a player\u2019s last ' + P.wins[2] + ' only have recent games to go on. ' + P.note + ' Players who sat out are left out. '
+  var tail = function(){ return '<div class="wo-hint fan-foot">' + (r.b ? 'Tested on one ' + nm + ' alt over per player and market, the one priced nearest $' + CS_BANDS[r.b - 1][3].toFixed(2) + ' in the last pull before the start' : 'Tested on ' + nm + ' main lines only: the two-sided line with the closest prices in the last pull before the start') + ', at the best price any bookmaker had, so most people would have got slightly less. '
+      + (P.one && !r.b ? 'Anytime scorers have no two-sided line, so those use the yes price, and only at $' + CS_ONE_MAX + ' or shorter. ' : '') + 'Every condition uses this season\u2019s games played before that day, so rules on a player\u2019s last ' + P.wins[2] + ' only have recent games to go on. ' + P.note + ' Players who sat out are left out. '
       + 'Settled up to ' + esc(csDay(F.dates[F.dates.length - 1])) + '. Your signals are kept in this browser only and are not part of the site\u2019s signal record. A record is history, not a forecast.</div>'; };
   var btn = function(t, call, plain){ return '<button type="button" class="fan-btn' + (plain ? ' x' : '') + '" onclick="' + call + '">' + t + '</button>'; };
   if (look){
     head += '<div class="cs-look"><h2>' + esc(csTitle(cur)) + '</h2><p>' + esc(nm + '. ' + csSay(cur)) + '.</p><div class="cs-save">' + btn('Edit', 'LAB.csEdit()') + btn(v.copied ? 'Link copied' : 'Copy link', 'LAB.csShare()', 1) + btn(v.delAsk ? 'Tap again to delete' : 'Delete', 'LAB.csDel()', 1) + '</div></div>';
-    if (!F) return head + csNoFile(k);
+    if (!csReady(r)) return head + csNoFile(k, r.b);
     return head + csLiveBlock(r) + csResult(r, csRun(r, cur.at), 'Since you saved it, ' + esc(csDay(cur.at)), true) + csResult(r, csRun(r), 'This season so far', false) + tail();
   }
   var save = '<div class="cs-save"><input class="fan-q" id="cs-name" type="text" maxlength="40" placeholder="Name your signal" aria-label="Name your signal" value="' + esc(r.n) + '" oninput="LAB.csName(this.value)">'
@@ -28222,22 +28367,22 @@ function csBody(){
     + (changed ? '<div class="mk-dim">Saving a changed rule starts its \u201csince you saved it\u201d record again.</div>' : '');
   var start = blank && !cur ? '<div class="cs-ex"><span class="mk-dim">Or start from an example. They show how it works; they are not recommendations.</span>' + P.ex.map(function(e, i){ return btn(esc(e[0]), 'LAB.csExample(' + i + ')', 1); }).join('') + '</div>' : '';
   head += csBuilder() + start + save;
-  if (!F) return head + csNoFile(k);
+  if (!csReady(r)) return head + csNoFile(k, r.b);
   if (!blank && !(cur && !changed)) v.tried[csRuleKey(r)] = 1;
   var tried = Object.keys(v.tried).length;
-  return head + (blank ? '<div class="sig-empty">Add a condition to test it on ' + F.n.toLocaleString() + ' settled ' + nm + ' lines since ' + esc(csDay(F.dates[0])) + '.</div>'
+  return head + (blank ? '<div class="sig-empty">Add a condition to test it on ' + (r.b ? csAlt(k).bands[r.b - 1].o.length : F.n).toLocaleString() + ' settled ' + nm + (r.b ? ' alt' : '') + ' lines since ' + esc(csDay(F.dates[0])) + '.</div>'
       : csResult(r, csRun(r), 'How it would have gone this season', false)
         + (tried > 1 && !(cur && !changed) ? '<div class="mk-dim cs-tried">You have tried ' + tried + ' versions this visit. The more you try, the likelier one looks good by luck.</div>' : '')
         + csLiveBlock(r)) + tail();
 }
-function csNoFile(k){ return '<div class="sig-empty">' + ((state.customs || {})[k] ? 'The settled ' + SPORTS[k].name + ' prices are not on the site yet. They are built once a day.' : 'Loading the settled ' + SPORTS[k].name + ' prices\u2026') + '</div>'; }
-function csRedraw(){ var el = document.getElementById('cs-body'); loadCustom(csView().rule.k); if (el) el.innerHTML = csBody(); else render(); }
+function csNoFile(k, b){ var A = (state.customAlts || {})[k]; return '<div class="sig-empty">' + ((state.customs || {})[k] && !(b && csFile(k) && (!A || A.loading)) ? 'The settled ' + SPORTS[k].name + ' prices are not on the site yet. They are built once a day.' : 'Loading the settled ' + SPORTS[k].name + ' prices\u2026') + '</div>'; }
+function csRedraw(){ var el = document.getElementById('cs-body'); loadCustom(csView().rule.k, csView().rule.b); if (el) el.innerHTML = csBody(); else render(); }
 /* The page a tile opens to, inside Degen Crew. crewTile is 'mine' for a new one, 'mine:<id>' for a saved one. */
 function csIsMine(open){ return csOn() && /^mine(:|$)/.test(open || ''); }
 function csPage(open){
   var v = csView(), id = open.slice(5) || null;
   if (id !== (v.id || null)){ var r = id && csSaved().filter(function(x){ return x.id === id; })[0]; if (r) csPick(r); else if (v.id) csBlank(); }      // arrived by a link or the Back button
-  loadCustom(v.rule.k);
+  loadCustom(v.rule.k, v.rule.b);
   return '<div class="mk-fan mk-cs">' + (v.id ? '' : '<div class="mk-hero fan-hero">' + (CS_LIVE ? '' : '<span class="fan-stage">Staging</span>') + '<h1>Write your own signal</h1><p>Pick a sport and some conditions, see how it would have gone this season, and who fits it now. Save it and it shows on Degen Crew and on each game\u2019s page. Research, not advice.</p></div>')
     + '<div id="cs-body">' + csBody() + '</div></div>';
 }
@@ -36405,7 +36550,16 @@ window.LAB = {
   csSet: function(j, k){ csSet(j, k); render(); },
   csSport: function(k){ var v = csView(), r = v.rule; if (!CS_SP[k] || k === r.k) return; if (v.id) return void LAB.csNew(k);      // a saved signal keeps its sport
     // conditions both sports have come along; targets mean nothing in the NHL, so usage does not
-    v.rule = csClean({ k:k, n:r.n, s:r.s, m:r.m, c:r.c.filter(function(c){ return c[0] !== 'att' && c[0] !== 'attt'; }) }); v.tried = {}; csTouch(); },
+    v.rule = csClean({ k:k, n:r.n, b:r.b, s:r.s, m:r.m, c:r.c.filter(function(c){ return c[0] !== 'att' && c[0] !== 'attt'; }) }); v.tried = {}; csTouch(); },
+  csLine: function(w){ var v = csView(); v.rule.b = w === 'alt' ? v.rule.b || 3 : 0; v.rule = csClean(v.rule); csTouch(); },
+  csBand: function(b){ var v = csView(); if (!CS_BANDS[+b - 1]) return; v.rule.b = +b; csTouch(); },
+  csSetAlt: function(j, k){ csSetAlt(j, k); render(); },
+  csAltToday: function(k, b){ return csToday(k, b); },
+  stagedForce: function(on){ STAGED_FORCE = on; csBump(); Object.keys(state.sports).forEach(function(k){ if (state.sports[k].idx) state.sports[k].idx.calMain = {}; }); render(); },
+  backProbe: function(key, team){ return backFor(key, team); },
+  backNoteProbe: function(key, name, team, mkt){ return backNote(key, name, team, mkt); },
+  backSectionProbe: function(key, g){ return backSection(key, g); },
+  backTrimProbe: function(key, name){ return backTrim(key, ((state.sports[key].idx || {}).byName || {})[name]); },
   csSide: function(s){ var v = csView(); v.rule.s = s === 'under' ? 'under' : 'over'; csTouch(); },
   csMkt: function(m){ var r = csView().rule, i = r.m.indexOf(m); if (!m) r.m = []; else if (i >= 0) r.m.splice(i, 1); else r.m.push(m);
     r.m = csP(r).mk.map(function(x){ return x[0]; }).filter(function(x){ return r.m.indexOf(x) >= 0; }); csTouch(); },
@@ -36423,7 +36577,7 @@ window.LAB = {
   csEdit: function(){ csView().edit = true; csRedraw(); },
   csSave: function(){ var v = csView(), S = csSaved(), r = csClean(v.rule), cur = S.filter(function(x){ return x.id === v.id; })[0]; if (!r.c.length) return;
     r.n = r.n.trim() || 'Untitled';
-    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayDt(r.k); cur.n = r.n; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
+    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayDt(r.k); cur.n = r.n; cur.b = r.b; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
     else { if (S.length >= CS_MAX_SAVED){ v.msg = 'You have ' + CS_MAX_SAVED + ' signals saved, which is the most it keeps. Delete one first.'; csRedraw(); return; }
       r.id = csId(); r.at = csTodayDt(r.k); S.push(r); cur = r; }
     csPick(cur); v.msg = csStore() ? 'Saved in this browser. It now shows on Degen Crew and on each ' + SPORTS[r.k].name + ' game\u2019s page.' : 'This browser would not store it. Copy the link to keep it.'; csGo('mine:' + cur.id); },

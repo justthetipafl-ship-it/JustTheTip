@@ -367,6 +367,8 @@ window.JTTScoring = (function () {
     for(let i = 0; i < k; i++){ cum += term; term = term*(size+i)/(i+1)*(1-pp); }
     return Math.max(0, Math.min(1, 1-cum));
   }
+  let TRIM = null;
+  function setTrim(f){ TRIM = f; }
   function prob(p, statKey, line, opp){
     if(!p || !statKey || line == null) return null;
     // three season files are merged by the shell, so order by date rather than trust file order
@@ -383,6 +385,7 @@ window.JTTScoring = (function () {
     const pos = POS_TO_DVP[p.position] || p.position;
     const pct = opp ? getDVPPct(opp, pos, statKey) : null;
     if(pct != null) mu *= Math.max(0.75, Math.min(1.3, 1 + (pct/100)*P_DVP_W));
+    if(TRIM){ const f = +TRIM(p); if(f > 0) mu *= f; }          // a regular expected back takes some of it back (backTrim in the page)
     return Math.max(0.01, Math.min(0.99, _countAtLeast(mu, Math.ceil(line), hist)));
   }
   // Calibration places its test line here; returning null below 1 excluded threes, steals and
@@ -671,6 +674,6 @@ window.JTTScoring = (function () {
   return {
     configure, scoreCMP, cmpFactors, getContextSignals, scoreOverLine, scoreUnderLine,
     verdict, drLine, getDVPPct, dvpRanked, getDVPAvg, muPct, muInfo,
-    getL5Avg, getRecentAvg, getHitRate, prob, POS_TO_DVP
+    getL5Avg, getRecentAvg, getHitRate, prob, setTrim, POS_TO_DVP
   };
 })();

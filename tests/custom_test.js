@@ -125,6 +125,23 @@ function file(rows, now, extra) {
   const page = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8'), dup = (re) => { const n = {}; (page.match(re) || []).forEach((x) => { n[x] = (n[x] || 0) + 1; }); return Object.keys(n).filter((x) => n[x] > 1); };
   o('no function or setting beginning cs is defined twice', !dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).length, dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).join());
 
+  // alt overs
+  const F2 = file(rows, {}, {}), alt = { updated: F2.updated, sport: 'nba', n: F2.n, bands: [1, 2, 3, 4].map(() => ({ i: [], ln: [], o: [], w: [], h5: [], h10: [], h20: [] })) };
+  for (let i = 0; i < 400; i++) { const b = alt.bands[2]; b.i.push(i ? 2 : 0); b.ln.push(275); b.o.push(250); b.w.push(i % 4 === 0 ? 1 : 0); b.h5.push(3); b.h10.push(i % 2 ? 8 : 2); b.h20.push(null); }
+  LAB.csSet(F2, 'nba'); LAB.csSetAlt(alt, 'nba'); LAB.stagedForce(false); LAB.csNew('nba'); await t.wait(40);
+  o('the alt line switch is not offered on the live site yet', !/Alt line/.test(txt())); LAB.stagedForce(true); await t.wait(40);
+  o('it is on staging', /Main lineAlt line/.test(txt()));
+  LAB.csSide('under'); LAB.csLine('alt'); LAB.csCondAdd('hit'); await t.wait(40); P = LAB.csProbe();
+  o('alts are overs only, $2 to $3 to begin with', P.rule.s === 'over' && P.rule.b === 3 && !/UnderAny|Under\b.*Markets/.test(txt().slice(0, 300)), JSON.stringify(P.rule));
+  o('tested on the alt: its own price, result and form', P.run.baseN === 400 && P.run.n === 200 && P.run.price === 2.5 && P.run.w === 0, [P.run.baseN, P.run.n, P.run.w, P.run.price].join());
+  o('against every alt at that price, and says so', /Every alt over at \$2 to \$3/.test(txt()) && Math.abs(P.run.base - -37.5) < 1e-9, P.run.base);
+  LAB.csBand('4'); await t.wait(20); o('another range is another test', LAB.csProbe().run.baseN === 0); LAB.csBand('3');
+  const u3 = LAB.csShare(); LAB.csNew('nba'); t.w.location.hash = u3.slice(u3.indexOf('#')); await t.wait(300); o('a link keeps the alt range', LAB.csProbe().rule.b === 3);
+  LAB.csSetAlt(Object.assign({}, alt, { updated: 'other' }), 'nba'); await t.wait(20); o('files from two different builds are never mixed', LAB.csProbe().run === null && /not on the site yet/.test(txt()));
+  LAB.csLine('main'); await t.wait(20); o('and the main line still works', LAB.csProbe().run && LAB.csProbe().rule.b === 0);
+  const pyB = [...require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'build_custom_signals.py'), 'utf8').match(/^BANDS = \[(.*)\]$/m)[1].matchAll(/\(([\d.]+), ([\d.]+), ([\d.]+)\)/g)].map((x) => x.slice(1).map(Number).join());
+  o('the price ranges match the builder', pyB.join('|') === [...page.match(/CS_BANDS = \[(.*?)\]\];/)[1].matchAll(/, ([\d.]+), ([\d.]+), ([\d.]+)/g)].map((x) => x.slice(1).map(Number).join()).join('|'), pyB.join('|'));
+
   // the other sports
   const SP = LAB.csSpec(), py = require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'build_custom_signals.py'), 'utf8');
   const args = Object.keys(SP).map((k) => { const m = new RegExp("'" + k + "': \\{[\\s\\S]*?'wins': \\(([^)]*)\\), 'lv': (\\d+), 'rec': (\\d+)[\\s\\S]*?'vol': \\[([^\\]]*)\\][\\s\\S]*?'restCap': (\\d+)").exec(py); return [k, m && [m[1], m[2], m[3], m[4].replace(/'/g, ''), m[5]].join('|') === [SP[k].wins.join(', '), SP[k].lv, SP[k].rec, SP[k].vol.map((v) => v[0]).join(', '), SP[k].cap].join('|')]; });
