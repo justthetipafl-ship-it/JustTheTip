@@ -11,9 +11,12 @@ can ask what was public before tip-off.
 
 A day's file is added to through the day. A pull is stamped with the report's own time where the
 sport has an injury_meta.json, so a fetch that was skipped or failed does not look like a fresh one.
+A sport without one (NFL) is only kept when the report has changed since the last pull kept, stamped
+with the time the change was noticed: an old list sitting there is not a new report.
 """
 import datetime
 import gzip
+import hashlib
 import json
 import os
 import sys
@@ -52,12 +55,18 @@ def run(root, sport, now):
     rows = read(os.path.join(root, sport, 'data', 'injury.json'))
     if not isinstance(rows, list) or not rows:
         return '%s: no report' % sport
-    stamp = (read(os.path.join(root, sport, 'data', 'injury_meta.json')) or {}).get('updated') or now
-    path = os.path.join(root, sport, 'injury-history', stamp[:10] + '.json.gz')
+    own = (read(os.path.join(root, sport, 'data', 'injury_meta.json')) or {}).get('updated')
+    stamp, folder = own or now, os.path.join(root, sport, 'injury-history')
+    path = os.path.join(folder, stamp[:10] + '.json.gz')
+    sig = hashlib.sha1(json.dumps(rows, sort_keys=True).encode('utf-8')).hexdigest()[:12]
+    if not own:
+        kept = sorted(f for f in (os.listdir(folder) if os.path.isdir(folder) else []) if f.endswith('.json.gz'))
+        if kept and (read(os.path.join(folder, kept[-1])) or {}).get('sig') == sig:
+            return '%s: unchanged since it was last kept' % sport
     day = merge(read(path), rows, stamp)
     if day is None:
         return '%s: %s already kept' % (sport, stamp)
-    day['sport'] = sport
+    day['sport'], day['sig'] = sport, sig
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'wb') as raw, gzip.GzipFile(fileobj=raw, mode='wb', mtime=0) as gz:   # same content, same bytes
         gz.write(json.dumps(day, separators=(',', ':')).encode('utf-8'))
@@ -89,6 +98,16 @@ def selftest():
     put([{'Team': 'A', 'Player': 'P', 'Status': 'Out'}], '2026-12-22T23:30Z')
     run(root, 'nba', 'x')
     ok('a status still standing moves its last time only', [r['last'] for r in read(f)['rows'] if r['Status'] == 'Out'] == ['2026-12-22T23:30Z'] and len(read(f)['pulls']) == 3)
+    os.makedirs(os.path.join(root, 'nfl', 'data'))
+    g = os.path.join(root, 'nfl', 'data', 'injury.json')
+    json.dump([{'Team': 'B', 'Player': 'Q', 'Status': 'Out'}], open(g, 'w'))
+    run(root, 'nfl', '2026-12-22T05:00Z')
+    same = [run(root, 'nfl', t) for t in ('2026-12-22T05:30Z', '2026-12-23T05:30Z')]
+    json.dump([{'Team': 'B', 'Player': 'Q', 'Status': 'Doubtful'}], open(g, 'w'))
+    run(root, 'nfl', '2026-12-23T06:00Z')
+    ok('a report with no time of its own is kept only when it changes', all('unchanged' in x for x in same) and
+       read(os.path.join(root, 'nfl', 'injury-history', '2026-12-22.json.gz'))['pulls'] == ['2026-12-22T05:00Z'] and
+       read(os.path.join(root, 'nfl', 'injury-history', '2026-12-23.json.gz'))['pulls'] == ['2026-12-23T06:00Z'], same)
     ok('a sport with no report is left alone', 'no report' in run(root, 'nhl', 'x'))
     print(('\nFAILED: ' + ', '.join(bad)) if bad else '\nall good')
     return 1 if bad else 0
