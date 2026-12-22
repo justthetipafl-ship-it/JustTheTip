@@ -28014,6 +28014,10 @@ function csPass(rule, x){
 }
 /* "Any market" leaves out an anytime scorer: its prices are long and mostly lose, and mixed in with
    two-way lines it would drown them. Asked for by name, it is there. */
+/* Half the anytime touchdown prices are backups at $20 and up who score one time in two hundred. Backing
+   them all lost 86%, so with them in the comparison any rule at all looked brilliant. */
+var CS_ONE_MAX = 10;
+function csLong(P, m, price){ return !!(P.one || {})[m] && price > CS_ONE_MAX; }
 function csWants(rule, m){ return rule.m.length ? rule.m.indexOf(m) >= 0 : !(csP(rule).one || {})[m]; }
 /* Run a rule over the settled lines. `from` keeps only games after that date. */
 function csRun(rule, from){
@@ -28026,7 +28030,7 @@ function csRun(rule, from){
   var x = { teams:F.teams }, n = 0, w = 0, ret = 0, sum = 0, bn = 0, bret = 0, hits = [], games = {}, half = Math.floor(F.dates.length / 2), H = [[0, 0], [0, 0]];
   for (var i = 0; i < F.n; i++){
     if (!want[C.m[i]] || (from && F.dates[C.d[i]] <= from)) continue;
-    var pr = (ov ? C.o[i] : C.u[i]) / 100; if (!pr) continue;                          // an anytime scorer nobody priced the other way
+    var pr = (ov ? C.o[i] : C.u[i]) / 100; if (!pr || csLong(csP(rule), F.markets[C.m[i]], pr)) continue;                          // an anytime scorer nobody priced the other way
     var won = C.w[i] === (ov ? 1 : 0), r = won ? pr - 1 : -1;
     for (var q = 0; q < facts.length; q++) x[facts[q][0]] = facts[q][1][i];
     // a rule on the game total is compared with the games that had one saved, not the whole season
@@ -28092,7 +28096,7 @@ function csToday(k){
 /* Who fits: everywhere, or in one game. null while there is nothing to judge by yet. */
 function csLive(rule, g){
   var T = csToday(rule.k); if (!T) return null;
-  return T.filter(function(o){ return csWants(rule, o.m) && (rule.s === 'over' ? o.over : o.under) && (!g || (o.g.home === g.home && o.g.away === g.away && o.ms === gameStart(g).ms)) && csPass(rule, o.x); })
+  return T.filter(function(o){ return csWants(rule, o.m) && (rule.s === 'over' ? o.over : o.under) && !csLong(csP(rule), o.m, rule.s === 'over' ? o.over : o.under) && (!g || (o.g.home === g.home && o.g.away === g.away && o.ms === gameStart(g).ms)) && csPass(rule, o.x); })
     .sort(function(a, b){ return a.ms - b.ms || (a.p < b.p ? -1 : a.p > b.p ? 1 : a.m < b.m ? -1 : 1); });
 }
 function csMkName(k, m){ return (CS_SP[k].mk.filter(function(x){ return x[0] === m; })[0] || [m, m])[1]; }
@@ -28201,7 +28205,7 @@ function csBody(){
   var head = (v.msg ? '<div class="fan-msg" role="status">' + esc(v.msg) + '</div>' : '')
     + (v.shared ? '<div class="fan-shared"><b>This signal came from a link.</b><span>Save it to keep it. Your own signals are untouched.</span></div>' : '');
   var tail = function(){ return '<div class="wo-hint fan-foot">Tested on ' + nm + ' main lines only: the two-sided line with the closest prices in the last pull before the start, at the best price any bookmaker had, so most people would have got slightly less. '
-      + (P.one ? 'Anytime scorers have no two-sided line, so those use the yes price. ' : '') + 'Every condition uses this season\u2019s games played before that day, so rules on a player\u2019s last ' + P.wins[2] + ' only have recent games to go on. ' + P.note + ' Players who sat out are left out. '
+      + (P.one ? 'Anytime scorers have no two-sided line, so those use the yes price, and only at $' + CS_ONE_MAX + ' or shorter. ' : '') + 'Every condition uses this season\u2019s games played before that day, so rules on a player\u2019s last ' + P.wins[2] + ' only have recent games to go on. ' + P.note + ' Players who sat out are left out. '
       + 'Settled up to ' + esc(csDay(F.dates[F.dates.length - 1])) + '. Your signals are kept in this browser only and are not part of the site\u2019s signal record. A record is history, not a forecast.</div>'; };
   var btn = function(t, call, plain){ return '<button type="button" class="fan-btn' + (plain ? ' x' : '') + '" onclick="' + call + '">' + t + '</button>'; };
   if (look){

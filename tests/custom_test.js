@@ -143,10 +143,11 @@ function file(rows, now, extra) {
   LAB.csNew('nfl'); LAB.csCondAdd('hit'); LAB.csCondAdd('att'); LAB.csSport('nhl'); await t.wait(20); C = LAB.csProbe().rule;
   o('changing sport keeps what still makes sense', C.k === 'nhl' && C.c.length === 1 && C.c[0][0] === 'hit', JSON.stringify(C));
   // anytime touchdowns: the yes only, and left out of "any"
-  const td = file([[0, 1, 0, 5, 250, 0, 1], [0, 2, 0, 5, 300, 0, 0], [0, 3, 1, 505, 190, 190, 1]].map((r) => r.concat(Array(21).fill(1))), {}, { markets: ['anytimeTd', 'recYds'], base: ['anytimeTd', 'recYds'] });
+  const td = file([[0, 1, 0, 5, 250, 0, 1], [0, 2, 0, 5, 300, 0, 0], [0, 4, 0, 5, 3400, 0, 0], [0, 3, 1, 505, 190, 190, 1]].map((r) => r.concat(Array(21).fill(1))), {}, { markets: ['anytimeTd', 'recYds'], base: ['anytimeTd', 'recYds'] });
   LAB.csSet(td, 'nfl'); LAB.csNew('nfl'); LAB.csCondAdd('venue'); const any = LAB.csProbe().run.n; LAB.csMkt('anytimeTd'); const yes = LAB.csProbe().run.n; LAB.csSide('under'); const no = LAB.csProbe().run.n;
   o('anytime touchdowns are asked for by name, and have no under to bet', any === 1 && yes === 2 && no === 0, [any, yes, no].join());
-  LAB.csSide('over'); const u2 = LAB.csShare(); LAB.csNew('nba'); t.w.location.hash = u2.slice(u2.indexOf('#')); await t.wait(400);
+  LAB.csSide('over'); await t.wait(20); o('and a $34 backup is in neither the test nor what it is compared with', LAB.csProbe().run.baseN === 2 && /only at \$10 or shorter/.test(txt()), LAB.csProbe().run.baseN);
+  const u2 = LAB.csShare(); LAB.csNew('nba'); t.w.location.hash = u2.slice(u2.indexOf('#')); await t.wait(400);
   o('a link carries its sport', LAB.csProbe().rule.k === 'nfl' && LAB.csProbe().rule.m.join() === 'anytimeTd');
   o('it never tells anyone to bet', !/\b(best bet|lock|must bet|you should|recommended)\b/i.test(txt()));
   LAB.csNew('nba'); LAB.csSet(null); await t.wait(50); o('with no file it says so', /not on the site yet/.test(txt()));
