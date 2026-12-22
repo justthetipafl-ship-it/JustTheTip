@@ -128,9 +128,10 @@ function file(rows, now, extra) {
   // alt overs
   const F2 = file(rows, {}, {}), alt = { updated: F2.updated, sport: 'nba', n: F2.n, bands: [1, 2, 3, 4].map(() => ({ i: [], ln: [], o: [], w: [], h5: [], h10: [], h20: [] })) };
   for (let i = 0; i < 400; i++) { const b = alt.bands[2]; b.i.push(i ? 2 : 0); b.ln.push(275); b.o.push(250); b.w.push(i % 4 === 0 ? 1 : 0); b.h5.push(3); b.h10.push(i % 2 ? 8 : 2); b.h20.push(null); }
-  LAB.csSet(F2, 'nba'); LAB.csSetAlt(alt, 'nba'); LAB.stagedForce(false); LAB.csNew('nba'); await t.wait(40);
-  o('the alt line switch is not offered on the live site yet', !/Alt line/.test(txt())); LAB.stagedForce(true); await t.wait(40);
-  o('it is on staging', /Main lineAlt line/.test(txt()));
+  LAB.csSet(F2, 'nba'); LAB.csSetAlt(alt, 'nba'); LAB.csNew('nba'); await t.wait(40);
+  o('the alt line switch is live', /Main lineAlt line/.test(txt())); LAB.stagedForce(false); await t.wait(40);
+  o('and can be switched off', !/Alt line/.test(txt())); LAB.stagedForce(true); await t.wait(40);
+  o('and back on', /Main lineAlt line/.test(txt()));
   LAB.csSide('under'); LAB.csLine('alt'); LAB.csCondAdd('hit'); await t.wait(40); P = LAB.csProbe();
   o('alts are overs only, $2 to $3 to begin with', P.rule.s === 'over' && P.rule.b === 3 && !/UnderAny|Under\b.*Markets/.test(txt().slice(0, 300)), JSON.stringify(P.rule));
   o('tested on the alt: its own price, result and form', P.run.baseN === 400 && P.run.n === 200 && P.run.price === 2.5 && P.run.w === 0, [P.run.baseN, P.run.n, P.run.w, P.run.price].join());

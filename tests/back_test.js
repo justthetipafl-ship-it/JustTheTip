@@ -1,4 +1,4 @@
-/* WHO IS BACK (staging) - 23 Dec 2026
+/* WHO IS BACK - 23 Dec 2026
  *
  *   node tests/back_test.js
  *
@@ -12,7 +12,7 @@ let pass = 0, fail = 0;
 const ok = (what, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + what); } else { fail++; console.log('  FAIL ' + what + ' ' + String(extra === undefined ? '' : extra).slice(0, 400)); } };
 (async () => {
   const t = await boot('nba'); await t.focus(0);
-  const LAB = t.LAB, S = t.S; LAB.bkForce(true); LAB.stagedForce(true); await t.wait(300);
+  const LAB = t.LAB, S = t.S; LAB.bkForce(true); await t.wait(300);
   const all = S.data.gamelogs, yr = all.reduce((a, r) => String(r.Year) > a ? String(r.Year) : a, ''), day = (r) => String(r.Date).slice(0, 10);
   const cur = all.filter((r) => String(r.Year) === yr && +r.minutes > 0 && (r.st == null || +r.st === 2));
   const priced = new Set([].concat(S.data.odds.lines || [], S.data.odds.alt || []).map((o) => o.player)), listed = new Set((S.data.injury || []).map((r) => r.Player));
@@ -59,6 +59,6 @@ const ok = (what, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + 
   const dtd = put('Day-To-Day'); ok('day-to-day is only "may be back", and the model waits', dtd && dtd.maybe === true && (B.length > 1 || LAB.backTrimProbe('nba', mate) === 1));
   const der = put('Missed last 3 games (derived from box scores)'); ok('a list worked out from missed games cannot rule him out', der && !der.maybe);
   S.data.injury = inj; S.idx.injIdx = null;
-  LAB.stagedForce(false); ok('none of it is on the live site yet', LAB.backProbe('nba', team).length === 0 && LAB.backSectionProbe('nba', g0) === '' && LAB.backTrimProbe('nba', mate) === 1);
+  LAB.stagedForce(false); ok('switched off, none of it shows', LAB.backProbe('nba', team).length === 0 && LAB.backSectionProbe('nba', g0) === '' && LAB.backTrimProbe('nba', mate) === 1);
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL', e.stack); process.exit(1); });
