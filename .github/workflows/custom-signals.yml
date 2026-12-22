@@ -1,0 +1,44 @@
+name: Custom signals file
+
+# The settled NBA prices behind My signals: every main line this season with what was known before
+# tip-off. scripts/build_custom_signals.py does the reasoning; this runs it and publishes the result.
+# It reads the odds archive and the NBA game logs already on the data branch and calls no feed.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    # the real workflow name, copied from nba-data.yml's own `name:`
+    workflows: ["JTT NBA — data refresh (advanced)"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: ['scripts/build_custom_signals.py', '.github/workflows/custom-signals.yml']
+  schedule:
+    - cron: '35 10 * * *'        # 20:35 Brisbane: a daily backstop, after the day's games are logged
+
+permissions:
+  contents: write
+
+concurrency:
+  group: custom-signals
+  cancel-in-progress: false
+
+jobs:
+  custom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/data-in
+
+      - name: Custom signals selftest
+        run: python3 scripts/build_custom_signals.py --selftest
+
+      - name: Build
+        run: python3 scripts/build_custom_signals.py
+
+      - name: Publish data
+        uses: ./.github/actions/data-out
+        with:
+          message: "Custom signals file"
+          paths: data/custom_nba.json
