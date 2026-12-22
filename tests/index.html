@@ -647,6 +647,7 @@
   .cs-chip i{font-style:normal;color:var(--text-3);margin-left:4px;}
   .cs-cond{display:grid;grid-template-columns:minmax(0,300px) minmax(0,1fr) 34px;gap:8px 12px;align-items:center;padding:9px 0;border-top:1px solid var(--border);}
   .cs-cond b{font-size:14px;font-weight:600;color:var(--text);}
+  .cs-cond b i{display:block;font-style:normal;font-weight:500;font-size:12px;color:var(--text-3);}
   .cs-cond span{display:flex;flex-wrap:wrap;gap:6px;}
   .cs-x{font:inherit;font-size:13px;width:32px;height:32px;border-radius:50%;border:1px solid var(--border);background:none;color:var(--text-2);cursor:pointer;padding:0;}
   .cs-add{margin-top:8px;}
@@ -27832,6 +27833,9 @@ var CS_PARTS = { pra:[0,1,2], pr:[0,1], pa:[0,2], ra:[1,2], points:[0], rebounds
 /* Each kind of condition: its choices, and the test. x is one row's facts; ov is true for an over.
    A fact that was not known (too few games) never passes. */
 var CS_PRICES = [1.5, 1.6, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2, 2.1, 2.25, 2.5, 3];
+var CS_LINES = [1.5, 2.5, 3.5, 5.5, 7.5, 10.5, 12.5, 15.5, 20.5, 25.5, 30.5, 35.5];
+var CS_ATT = [['fga','Shots',0,3], ['threesAtt','Threes',1,1.5], ['fta','Free throws',2,1.5]];      // log field, name, place in the file, the move that counts
+function csAtt(k){ return CS_ATT.filter(function(a){ return a[0] === k; })[0] || CS_ATT[0]; }
 var CS_KINDS = {
   hit: { name:'Recent hit rate', def:[10, 70], opts:[[[5,'last 5'],[10,'last 10'],[20,'last 20']], [[50,'50% or more'],[60,'60% or more'],[70,'70% or more'],[80,'80% or more'],[90,'90% or more']]],
     say:function(c){ return 'hit in ' + c[2] + '%+ of his last ' + c[1]; },
@@ -27846,6 +27850,28 @@ var CS_KINDS = {
   opp: { name:'What the opponent gives up to his position', def:['most', 10], opts:[[['most','among the most'],['least','among the fewest']], [[5,'top 5'],[10,'top 10'],[15,'top 15']]],
     say:function(c){ return 'opponent gives up top-' + c[2] + (c[1] === 'most' ? ' most' : ' fewest') + ' to his position'; },
     test:function(x, c){ if (x.op == null) return false; return c[1] === 'most' ? x.op <= c[2] : x.op > x.teams - c[2]; } },
+  lnmin: { name:'Line at least', def:[15.5], opts:[CS_LINES.map(function(l){ return [l, String(l)]; })],
+    say:function(c){ return 'line of ' + c[1] + ' or more'; }, test:function(x, c){ return x.ln >= c[1] * 10; } },
+  lnmax: { name:'Line at most', def:[15.5], opts:[CS_LINES.map(function(l){ return [l, String(l)]; })],
+    say:function(c){ return 'line of ' + c[1] + ' or less'; }, test:function(x, c){ return x.ln <= c[1] * 10; } },
+  att: { name:'Attempts a game, last 10', def:['fga', 12], opts:[CS_ATT.map(function(a){ return [a[0], a[1]]; }), [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 18, 20].map(function(n){ return [n, n + ' or more']; })],
+    say:function(c){ return c[2] + '+ ' + csAtt(c[1])[1].toLowerCase() + ' a game'; },
+    test:function(x, c){ var v = x['a' + csAtt(c[1])[2]]; return v != null && v >= c[2] * 10; } },
+  /* a real move is three shots, but one and a half threes or free throws: there are fewer of them */
+  attt: { name:'Attempts, last 3 against before', def:['up', 'fga'], opts:[[['up','up by at least'],['flat','steady, within'],['down','down by at least']], CS_ATT.map(function(a){ return [a[0], a[3] + ' ' + a[1].toLowerCase()]; })],
+    say:function(c){ var a = csAtt(c[2]); return a[1].toLowerCase() + (c[1] === 'flat' ? ' steady' : ' ' + c[1] + ' ' + a[3] + '+'); },
+    test:function(x, c){ var a = csAtt(c[2]), v = x['t' + a[2]], k = a[3] * 10; if (v == null) return false; return c[1] === 'up' ? v >= k : c[1] === 'down' ? v <= -k : v > -k && v < k; } },
+  start: { name:'Started his last game', def:['yes'], opts:[[['yes','yes'],['no','no, came off the bench']]],
+    say:function(c){ return c[1] === 'yes' ? 'started his last game' : 'came off the bench last game'; }, test:function(x, c){ return x.ls === (c[1] === 'yes' ? 1 : 0); } },
+  pace: { name:'Opponent\u2019s pace', def:['fast', 10], opts:[[['fast','among the fastest'],['slow','among the slowest']], [[5,'top 5'],[10,'top 10'],[15,'top 15']]],
+    say:function(c){ return 'opponent among the ' + c[2] + (c[1] === 'fast' ? ' fastest' : ' slowest'); },
+    test:function(x, c){ if (x.pc == null) return false; return c[1] === 'fast' ? x.pc <= c[2] : x.pc > x.teams - c[2]; } },
+  total: { name:'Game total', needs:'tt', def:['min', 230.5], opts:[[['min','at least'],['max','at most']], [215.5, 220.5, 225.5, 230.5, 235.5, 240.5].map(function(n){ return [n, String(n)]; })],
+    say:function(c){ return 'game total ' + c[2] + (c[1] === 'min' ? ' or more' : ' or less'); },
+    test:function(x, c){ if (x.tt == null) return false; return c[1] === 'min' ? x.tt >= c[2] * 10 : x.tt <= c[2] * 10; } },
+  spread: { name:'Spread', needs:'sp', def:['near', 5], opts:[[['fav','his team favoured by at least'],['dog','his team the underdog by at least'],['near','either side within']], [[3,'3'],[5,'5'],[7,'7'],[10,'10']]],
+    say:function(c){ return c[1] === 'near' ? 'spread within ' + c[2] : (c[1] === 'fav' ? 'favoured' : 'underdog') + ' by ' + c[2] + '+'; },
+    test:function(x, c){ if (x.sp == null) return false; var k = c[2] * 10; return c[1] === 'fav' ? x.sp <= -k : c[1] === 'dog' ? x.sp >= k : Math.abs(x.sp) <= k; } },
   mins: { name:'Average minutes, last 10', def:[25], opts:[[[15,'15 or more'],[20,'20 or more'],[25,'25 or more'],[30,'30 or more'],[34,'34 or more']]],
     say:function(c){ return c[1] + '+ minutes a game'; }, test:function(x, c){ return x.mn != null && x.mn >= c[1] * 10; } },
   trend: { name:'Minutes, last 3 against before', def:['up'], opts:[[['up','up 3 or more'],['flat','within 3 either way'],['down','down 3 or more']]],
@@ -27857,7 +27883,14 @@ var CS_KINDS = {
     say:function(c){ return c[1] === '0' ? 'on a back to back' : c[1] === '1' ? 'one day off' : 'two or more days off'; },
     test:function(x, c){ if (x.rs == null) return false; return c[1] === '2' ? x.rs >= 2 : x.rs === +c[1]; } }
 };
-var CS_ORDER = ['hit', 'avg', 'min$', 'max$', 'opp', 'mins', 'trend', 'venue', 'rest'];
+var CS_GROUPS = [['Form', ['hit', 'avg']], ['Line and price', ['lnmin', 'lnmax', 'min$', 'max$']], ['Attempts', ['att', 'attt']], ['Role', ['mins', 'trend', 'start']], ['Matchup', ['opp', 'pace', 'total', 'spread', 'venue', 'rest']]];
+var CS_TWICE = { hit:2, att:3, attt:3 };                 // these can be asked more than once: last 5 and last 20, shots and threes
+/* Some facts were not saved from the start of the season. The first date a column holds anything. */
+function csSince(col){
+  var F = state.custom; if (!F || !F.cols) return null; F._since = F._since || {};
+  if (F._since[col] === undefined){ var a = F.cols[col] || [], i = 0; while (i < a.length && a[i] == null) i++; F._since[col] = i < a.length ? F.dates[F.cols.d[i]] : null; }
+  return F._since[col];
+}
 var CS_EXAMPLES = [
   { n:'In form at a fair price', s:'over', m:[], c:[['hit', 10, 70], ['min$', 1.8]] },
   { n:'Soft matchup, minutes up', s:'over', m:[], c:[['opp', 'most', 10], ['trend', 'up']] },
@@ -27868,7 +27901,7 @@ function csClean(r){
   var ids = CS_MK.map(function(m){ return m[0]; }), seen = {};
   var c = (Array.isArray(r.c) ? r.c : []).map(function(x){
     var K = Array.isArray(x) && Object.prototype.hasOwnProperty.call(CS_KINDS, x[0]) ? CS_KINDS[x[0]] : null; if (!K) return null;
-    if (seen[x[0]] && x[0] !== 'hit') return null; seen[x[0]] = 1;
+    seen[x[0]] = (seen[x[0]] || 0) + 1; if (seen[x[0]] > (CS_TWICE[x[0]] || 1)) return null;
     return [x[0]].concat(K.opts.map(function(os, i){ var hit = os.filter(function(o){ return String(o[0]) === String(x[i + 1]); })[0]; return hit ? hit[0] : K.def[i]; }));
   }).filter(Boolean).slice(0, CS_MAX_CONDS);
   return { n:String(r.n == null ? '' : r.n).slice(0, 40), s:r.s === 'under' ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0; }), c:c };
@@ -27914,12 +27947,17 @@ function csRun(rule, from){
   var key = csRuleKey(rule) + '|' + (from || ''); if (CS_CACHE[key]) return CS_CACHE[key];
   var C = F.cols, ov = rule.s === 'over', want = {}, all = !rule.m.length;
   F.markets.forEach(function(m, i){ want[i] = all || rule.m.indexOf(m) >= 0; });
+  var facts = ['ln', 'o', 'u', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs', 'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'].map(function(k){ return [k, C[k] || []]; });
+  var needs = rule.c.map(function(c){ return CS_KINDS[c[0]].needs; }).filter(Boolean);
   var x = { teams:F.teams }, n = 0, w = 0, ret = 0, sum = 0, bn = 0, bret = 0, hits = [], games = {}, half = Math.floor(F.dates.length / 2), H = [[0, 0], [0, 0]];
   for (var i = 0; i < F.n; i++){
     if (!want[C.m[i]] || (from && F.dates[C.d[i]] <= from)) continue;
     var pr = (ov ? C.o[i] : C.u[i]) / 100, won = C.w[i] === (ov ? 1 : 0), r = won ? pr - 1 : -1;
+    for (var q = 0; q < facts.length; q++) x[facts[q][0]] = facts[q][1][i];
+    // a rule on the game total is compared with the games that had one saved, not the whole season
+    var known = true; for (var z = 0; z < needs.length; z++) if (x[needs[z]] == null) known = false;
+    if (!known) continue;
     bn++; bret += r;
-    x.ln = C.ln[i]; x.o = C.o[i]; x.u = C.u[i]; x.h5 = C.h5[i]; x.h10 = C.h10[i]; x.h20 = C.h20[i]; x.av = C.av[i]; x.op = C.op[i]; x.mn = C.mn[i]; x.mt = C.mt[i]; x.hm = C.hm[i]; x.rs = C.rs[i];
     if (!csPass(rule, x)) continue;
     n++; if (won) w++; ret += r; sum += pr; hits.push(i);
     var g = C.p[i] * 1000 + C.d[i]; (games[g] = games[g] || []).push(r);
@@ -27932,7 +27970,7 @@ function csRun(rule, from){
   G.forEach(function(g){ var t = 0; games[g].forEach(function(r){ t += r - mean; }); vs += t * t; });
   var se = n ? Math.sqrt(vs) / n : 0, base = bn ? bret / bn : 0;
   var out = { n:n, w:w, roi:mean * 100, price:n ? sum / n : null, games:G.length, base:base * 100, baseN:bn, lo:(base - 2 * se) * 100, hi:(base + 2 * se) * 100,
-    halves:H.map(function(h){ return { n:h[0], roi:h[0] ? h[1] / h[0] * 100 : null }; }), rows:hits.slice(-8).reverse() };
+    thin:needs.map(csSince).filter(Boolean).sort().slice(-1)[0] || null, halves:H.map(function(h){ return { n:h[0], roi:h[0] ? h[1] / h[0] * 100 : null }; }), rows:hits.slice(-8).reverse() };
   var ks = Object.keys(CS_CACHE); if (ks.length > 60) CS_CACHE = {};
   return (CS_CACHE[key] = out);
 }
@@ -27943,7 +27981,9 @@ function csToday(){
   var od = S.data.odds || {}, now = Date.now(), next = {};
   (asArray(S.data.fixture) || []).forEach(function(g){
     var ms = Date.parse(g.utc); if (!(ms > now) || ms > now + 36 * 3600e3) return;
-    [[g.home, g.away, 1], [g.away, g.home, 0]].forEach(function(t){ if (!next[t[0]] || ms < next[t[0]].ms) next[t[0]] = { ms:ms, opp:t[1], home:t[2] }; }); });
+    var mo = matchOddsFor('nba', g) || {}, tot = +(mo.total || {}).points, ln = mo.line || {};
+    [[g.home, g.away, 1], [g.away, g.home, 0]].forEach(function(t){ if (next[t[0]] && ms >= next[t[0]].ms) return;
+      var sp = t[2] ? ln.home : ln.away; next[t[0]] = { ms:ms, opp:t[1], home:t[2], tt:tot ? Math.round(tot * 10) : null, sp:sp != null ? Math.round(sp * 10) : null }; }); });
   var by = {};
   (od.lines || []).concat(od.alt || []).concat(od.books || []).forEach(function(o){
     var ln = +o.line; if (!CS_PARTS[o.market] || !(Math.abs(ln % 1) === 0.5) || !F.now[o.player] || !next[F.now[o.player].t]) return;
@@ -27957,8 +27997,9 @@ function csToday(){
     var vals = P.g.map(add), hit = function(n){ return vals.length >= n ? vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; };
     var rk = F.opp[g.opp + '|' + P.pos], last = F.last[P.t];
     best.x = { teams:F.teams, ln:Math.round(best.line * 10), o:Math.round(best.over * 100), u:Math.round(best.under * 100), h5:hit(5), h10:hit(10), h20:hit(20),
-      av:P.n >= F.minGames ? Math.round(add(P.s) / P.n * 10) : null, op:rk ? rk[F.markets.indexOf(best.m)] : null, mn:P.mn, mt:P.mt, hm:g.home,
+      av:P.n >= F.minGames ? Math.round(add(P.s) / P.n * 10) : null, op:rk ? rk[F.markets.indexOf(best.m)] : null, mn:P.mn, mt:P.mt, hm:g.home, tt:g.tt, sp:g.sp, ls:P.ls == null ? null : P.ls, pc:(F.pace || {})[g.opp] || null,
       rs:last ? Math.min(3, Math.max(0, Math.round((Date.parse(csEt(g.ms)) - Date.parse(last)) / 864e5) - 1)) : null };
+    [0, 1, 2].forEach(function(i){ best.x['a' + i] = P.a ? P.a[i] : null; best.x['t' + i] = P.at ? P.at[i] : null; });
     best.team = P.t; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = P.pos;
     return best;
   }).filter(Boolean);
@@ -27976,10 +28017,11 @@ function csBuilder(){
     + CS_MK.map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
     + '<div class="cs-k">Conditions <span>' + r.c.length + ' of ' + CS_MAX_CONDS + ', all must be true</span></div>'
     + r.c.map(function(c, i){ var K = CS_KINDS[c[0]];
-        return '<div class="cs-cond"><b>' + esc(K.name) + '</b><span>' + K.opts.map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', K.name); }).join('') + '</span>'
+        var since = K.needs && csSince(K.needs);
+        return '<div class="cs-cond"><b>' + esc(K.name) + (K.needs ? '<i>' + (since ? 'saved since ' + esc(csDay(since)) + ' only' : 'none saved yet') + '</i>' : '') + '</b><span>' + K.opts.map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', K.name); }).join('') + '</span>'
           + '<button type="button" class="cs-x" aria-label="Take off: ' + esc(K.name) + '" onclick="LAB.csCondOff(' + i + ')">\u2715</button></div>'; }).join('')
     + (r.c.length < CS_MAX_CONDS ? '<select class="gg-sel cs-add" aria-label="Add a condition" onchange="LAB.csCondAdd(this.value)"><option value="">+ Add a condition</option>'
-        + CS_ORDER.filter(function(k){ return !used[k] || (k === 'hit' && used[k] < 2); }).map(function(k){ return '<option value="' + k + '">' + esc(CS_KINDS[k].name) + '</option>'; }).join('') + '</select>' : '')
+        + CS_GROUPS.map(function(g){ var ks = g[1].filter(function(k){ return (used[k] || 0) < (CS_TWICE[k] || 1); }); return ks.length ? '<optgroup label="' + g[0] + '">' + ks.map(function(k){ return '<option value="' + k + '">' + esc(CS_KINDS[k].name) + '</option>'; }).join('') + '</optgroup>' : ''; }).join('') + '</select>' : '')
     + '</div>';
 }
 function csResult(rule, R, title, since){
@@ -27991,23 +28033,29 @@ function csResult(rule, R, title, since){
   return '<div class="mk-sec fan-sec"><h2>' + title + '<span>' + R.n.toLocaleString() + (R.n === 1 ? ' bet' : ' bets') + '</span></h2><div class="fan-ts" style="margin-top:0">'
     + t('Hit', R.w.toLocaleString() + ' of ' + R.n.toLocaleString(), (R.w * 100 / R.n).toFixed(1) + '%, average price $' + R.price.toFixed(2) + ' needs ' + (100 / R.price).toFixed(1) + '%')
     + t('Return', held ? 'Not yet' : csPct(R.roi), held ? 'shows at ' + CS_MIN + ' bets, ' + need + ' to go' : 'on level stakes at the best price')
-    + t('Every ' + (rule.s === 'over' ? 'over' : 'under') + ' in ' + (rule.m.length ? 'these markets' : 'any market'), csPct(R.base), R.baseN.toLocaleString() + ' bets, no conditions')
+    + t('Every ' + (rule.s === 'over' ? 'over' : 'under') + ' in ' + (rule.m.length ? 'these markets' : 'any market'), csPct(R.base), R.baseN.toLocaleString() + ' bets, no conditions' + (R.thin ? ', since ' + csDay(R.thin) : ''))
     + t('Luck alone', held ? '\u2014' : csPct(R.lo) + ' to ' + csPct(R.hi), held ? 'too few bets to say' : 'where a rule with no logic usually lands at this size') + '</div>'
     + '<div class="cs-read">' + (held ? 'Too few to judge. Short runs swing hard: when we picked 100 bets at random 200 times, the best set returned +18% with no logic behind it.'
         : inRange ? 'That is inside the range luck alone would produce, so this rule has not shown anything yet.'
         : R.roi > R.hi && R.roi <= 0 ? 'That is better than luck alone usually manages, but it still lost money.'
         : R.roi > R.hi ? 'That is better than luck alone usually manages. It can still be luck, more so the more versions you try, so watch what it does after you save it.'
         : 'That is worse than betting every one of them.')
-      + (!held && !since && R.halves[0].n && R.halves[1].n ? ' First half of the season ' + csPct(R.halves[0].roi) + ' from ' + R.halves[0].n.toLocaleString() + ', second half ' + csPct(R.halves[1].roi) + ' from ' + R.halves[1].n.toLocaleString() + '.' : '') + '</div>'
+      + (!held && !since && !R.thin && R.halves[0].n && R.halves[1].n ? ' First half of the season ' + csPct(R.halves[0].roi) + ' from ' + R.halves[0].n.toLocaleString() + ', second half ' + csPct(R.halves[1].roi) + ' from ' + R.halves[1].n.toLocaleString() + '.' : '') + '</div>'
     + '<details class="cs-last"><summary>Last ' + R.rows.length + ' to settle</summary><ul>' + R.rows.map(rowTxt).join('') + '</ul></details></div>';
 }
 function csDay(d){ var a = String(d).split('-'); return (+a[2]) + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+a[1] - 1]; }
-function csFacts(o, s){
-  var x = o.x, ov = s === 'over', out = [];
+function csFacts(o, s, rule){
+  var x = o.x, ov = s === 'over', out = [], asks = {}; (rule ? rule.c : []).forEach(function(c){ asks[c[0] + (c[0] === 'att' ? csAtt(c[1])[2] : c[0] === 'attt' ? csAtt(c[2])[2] : '')] = 1; });
   if (x.h10 != null) out.push((ov ? x.h10 : 10 - x.h10) + ' of last 10'); else if (x.h5 != null) out.push((ov ? x.h5 : 5 - x.h5) + ' of last 5');
   if (x.av != null) out.push('averages ' + (x.av / 10).toFixed(1));
   if (x.op != null) out.push(o.opp + ' give up ' + (x.op <= x.teams / 2 ? (x.op === 1 ? 'the most' : fanOrd(x.op) + ' most') : (x.op >= x.teams ? 'the fewest' : fanOrd(x.teams + 1 - x.op) + ' fewest')) + ' to his position');
   if (x.mt != null && Math.abs(x.mt) >= 30) out.push('minutes ' + (x.mt > 0 ? 'up ' : 'down ') + Math.abs(x.mt / 10).toFixed(1));
+  // and whatever else the rule asked about
+  CS_ATT.forEach(function(a){ var lv = x['a' + a[2]], tr = x['t' + a[2]];
+    if (asks['att' + a[2]] || asks['attt' + a[2]]) out.push((lv / 10).toFixed(1) + ' ' + a[1].toLowerCase() + ' a game' + (asks['attt' + a[2]] ? ', last 3 ' + (tr < 0 ? 'down ' : 'up ') + Math.abs(tr / 10).toFixed(1) : '')); });
+  if (asks.pace) out.push(o.opp + (x.pc <= x.teams / 2 ? ' ' + (x.pc === 1 ? '' : fanOrd(x.pc) + ' ') + 'fastest' : ' ' + (x.pc >= x.teams ? '' : fanOrd(x.teams + 1 - x.pc) + ' ') + 'slowest'));
+  if (asks.total) out.push('game total ' + (x.tt / 10));
+  if (asks.spread) out.push(o.team + ' ' + (x.sp > 0 ? '+' : x.sp < 0 ? '\u2212' : '') + Math.abs(x.sp / 10));
   return out.join(' \u00b7 ');
 }
 function csLiveBlock(rule){
@@ -28019,7 +28067,7 @@ function csLiveBlock(rule){
       : '<div class="mk-dim">Who fits the rule in the next 36 hours, at the best price from your bookmakers. A list of matches, not picks.</div><div class="cs-live">' + show.map(function(o){
         var ov = rule.s === 'over';
         return '<button type="button" class="cs-row" onclick="LAB.player(\'nba\',\'' + jsq(o.p) + '\')"><span class="cs-w"><b>' + esc(o.p) + '</b><i>' + esc((o.home ? o.opp + ' @ ' + o.team : o.team + ' @ ' + o.opp) + ' \u00b7 ' + csTime(o.ms)) + '</i></span>'
-          + '<span class="cs-b"><b>' + esc(csBetTxt(o.m, o.line, rule.s)) + '</b><i>' + esc(csFacts(o, rule.s)) + '</i></span>'
+          + '<span class="cs-b"><b>' + esc(csBetTxt(o.m, o.line, rule.s)) + '</b><i>' + esc(csFacts(o, rule.s, rule)) + '</i></span>'
           + '<span class="cs-p"><b>$' + (ov ? o.over : o.under).toFixed(2) + '</b><i>' + esc(ov ? o.overBook : o.underBook) + '</i></span></button>'; }).join('') + '</div>'
         + (L.length > show.length ? '<div class="fan-bar1" style="margin-top:10px"><button type="button" class="fan-btn x" onclick="LAB.csMore()">Show all ' + L.length + '</button></div>' : '')) + '</div>';
 }
@@ -28047,7 +28095,7 @@ function csBody(){
         + (tried > 1 && !(cur && !changed) ? '<div class="mk-dim cs-tried">You have tried ' + tried + ' versions this visit. The more you try, the likelier one looks good by luck.</div>' : '')
         + csLiveBlock(r))
     + '<div class="wo-hint fan-foot">Tested on NBA main lines only: the two-sided line with the closest prices in the last pull before tip-off, at the best price any bookmaker had, so most people would have got slightly less. '
-      + 'Every condition uses this season\u2019s games played before that day, so rules with \u201clast 20\u201d only have recent games to go on. Players who sat out are left out. '
+      + 'Every condition uses this season\u2019s games played before that day, so rules with \u201clast 20\u201d only have recent games to go on. Pace is possessions a game estimated from the box scores. Players who sat out are left out. '
       + 'Settled up to ' + esc(csDay(F.dates[F.dates.length - 1])) + '. Your signals are kept in this browser only and are not part of the site\u2019s signal record. A record is history, not a forecast.</div>';
 }
 function csRedraw(){ var el = document.getElementById('cs-body'); if (el) el.innerHTML = csBody(); else render(); csRail(); }
@@ -36233,7 +36281,10 @@ window.LAB = {
   csSide: function(s){ var v = csView(); v.rule.s = s === 'under' ? 'under' : 'over'; csTouch(); },
   csMkt: function(m){ var r = csView().rule, i = r.m.indexOf(m); if (!m) r.m = []; else if (i >= 0) r.m.splice(i, 1); else r.m.push(m);
     r.m = CS_MK.map(function(x){ return x[0]; }).filter(function(x){ return r.m.indexOf(x) >= 0; }); csTouch(); },
-  csCondAdd: function(k){ var r = csView().rule; if (!Object.prototype.hasOwnProperty.call(CS_KINDS, k) || r.c.length >= CS_MAX_CONDS) return; r.c.push([k].concat(CS_KINDS[k].def)); csTouch(); },
+  csCondAdd: function(k){ var r = csView().rule; if (!Object.prototype.hasOwnProperty.call(CS_KINDS, k) || r.c.length >= CS_MAX_CONDS) return; if (r.c.filter(function(c){ return c[0] === k; }).length >= (CS_TWICE[k] || 1)) return;
+    var c = [k].concat(CS_KINDS[k].def), at = k === 'attt' ? 2 : 1, was = r.c.filter(function(x){ return x[0] === k; }).map(function(x){ return x[at]; });
+    if (was.length){ var free = CS_KINDS[k].opts[at - 1].filter(function(o){ return was.indexOf(o[0]) < 0; })[0]; if (free) c[at] = free[0]; if (k === 'att') c[2] = 5; }   // a second one starts on something not asked yet
+    r.c.push(c); csTouch(); },
   csCond: function(i, j, val){ var c = csView().rule.c[i]; if (!c) return; var o = CS_KINDS[c[0]].opts[j].filter(function(o){ return String(o[0]) === String(val); })[0]; if (o) c[j + 1] = o[0]; csTouch(); },
   csCondOff: function(i){ csView().rule.c.splice(i, 1); csTouch(); },
   csName: function(x){ csView().rule.n = String(x || '').slice(0, 40); },

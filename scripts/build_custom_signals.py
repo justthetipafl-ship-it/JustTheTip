@@ -36,7 +36,9 @@ MIN_GAMES = 5            # games before an average, minutes or an opponent's rec
 MAX_AHEAD_H = 36         # a price further from the next game than this is not matched to it
 IN_PLAY_H = 4            # a price seen this soon after his team started is an in-play one
 TEAMS_FOR_RANK = 25      # teams with MIN_GAMES before the opponent ranking is used
-COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs']
+COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs',
+        'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp']
+ATTEMPTS = ['fga', 'threesAtt', 'fta']       # a0-a2 a game over his last 10, t0-t2 last 3 against before
 
 
 def when(s):
@@ -56,14 +58,60 @@ def played(logs):
     return [r for r in logs if r.get('st', 2) == 2 and (r.get('minutes') or 0) > 0]
 
 
+def level(vals):
+    """(a game over the last 10, last 3 against the 10 before them), both x10; None until enough games."""
+    last, before = vals[-10:], vals[-13:-3]
+    lv = round(sum(last) / float(len(last)) * 10) if len(vals) >= MIN_GAMES else None
+    tr = round((sum(vals[-3:]) / 3.0 - sum(before) / float(len(before))) * 10) if len(before) >= MIN_GAMES else None
+    return lv, tr
+
+
 def player_facts(prev):
-    """What is known about a player from the games in `prev` (oldest first), whatever the line."""
-    mins = [r['minutes'] for r in prev]
-    n = len(prev)
-    m10 = round(sum(mins[-10:]) / len(mins[-10:]) * 10) if n >= MIN_GAMES else None
-    before = mins[-13:-3]
-    mt = round((sum(mins[-3:]) / 3.0 - sum(before) / float(len(before))) * 10) if len(before) >= MIN_GAMES else None
-    return m10, mt
+    """What is known about a player from the games in `prev` (oldest first), whatever the line:
+    minutes, minutes trend, [attempts a game], [attempt trends], and whether he started his last game."""
+    m10, mt = level([r['minutes'] for r in prev])
+    att = [level([r.get(k) or 0 for r in prev]) for k in ATTEMPTS]
+    return m10, mt, [a[0] for a in att], [a[1] for a in att], (1 if prev[-1].get('starter') else 0) if prev else None
+
+
+class Pace:
+    """Possessions a game in each team's games so far, estimated from the box score."""
+
+    def __init__(self):
+        self.games = collections.defaultdict(list)
+
+    def add_day(self, logs):
+        by = collections.defaultdict(lambda: collections.defaultdict(float))
+        for r in logs:
+            by[r['MatchId']][r['Team']] += (r.get('fga') or 0) + 0.44 * (r.get('fta') or 0) - (r.get('oreb') or 0) + (r.get('turnovers') or 0)
+        for teams in by.values():
+            for t in teams:
+                self.games[t].append(sum(teams.values()) / len(teams))
+
+    def ranks(self):
+        """{team: rank}, 1 = the fastest games. {} until enough teams have enough games."""
+        avg = {t: sum(v) / len(v) for t, v in self.games.items() if len(v) >= MIN_GAMES}
+        return {t: 1 + sum(1 for x in avg.values() if x > avg[t]) for t in avg} if len(avg) >= TEAMS_FOR_RANK else {}
+
+
+def game_lines(archive):
+    """{(team, date): (game total x10, the team's own spread x10)} as last seen before the start.
+    A negative spread is the favourite. The archive only holds these from 12 December 2026."""
+    best = {}
+    for d in archive:
+        for m in d.get('matchOdds') or []:
+            st, seen = m.get('start'), m.get('seen')
+            if not st or not seen or when(seen) > when(st):
+                continue
+            k = (m['home'], m['away'], et_date(st))
+            if k not in best or best[k]['seen'] <= seen:
+                best[k] = m
+    out = {}
+    for (h, a, dt), m in best.items():
+        tot, ln = (m.get('total') or {}).get('points'), m.get('line') or {}
+        for t, side in ((h, 'home'), (a, 'away')):
+            out[(t, dt)] = (int(round(float(tot) * 10)) if tot else None, int(round(float(ln[side]) * 10)) if ln.get(side) is not None else None)
+    return out
 
 
 def line_facts(vals, line):
@@ -157,7 +205,8 @@ def match_prices(archive, logs):
 
 def build(logs, archive, updated=None):
     logs = sorted(played(logs), key=lambda r: (r['Date'], str(r['MatchId'])))
-    prices = match_prices(archive, logs)
+    archive = list(archive)
+    prices, lines, pace = match_prices(archive, logs), game_lines(archive), Pace()
     want = collections.defaultdict(dict)                       # (player, date) -> {market: row}
     for (p, m, u), o in prices.items():
         want[(p, et_date(u))][m] = o
@@ -170,13 +219,14 @@ def build(logs, archive, updated=None):
     used_dates, didx = [], {}
     ranks = {}
     for d in dates:
-        ranks = allowed.ranks()
+        ranks, fast = allowed.ranks(), pace.ranks()
         for r in by_date[d]:
             got = want.get((r['Player'], d))
             if not got:
                 continue
             prev = hist[r['Player']]
-            m10, mt = player_facts(prev)
+            m10, mt, att, trend, started = player_facts(prev)
+            tot, spread = lines.get((r['Team'], d), (None, None))
             rest = min(3, days(team_last[r['Team']], d) - 1) if r['Team'] in team_last else None
             rk = ranks.get((r['Opp'], r['pos']))
             for m in MARKETS:
@@ -194,24 +244,26 @@ def build(logs, archive, updated=None):
                 rows.append([didx[d], pidx[r['Player']], mi, int(round(float(o['line']) * 10)),
                              int(round(o['over'] * 100)), int(round(o['under'] * 100)),
                              1 if (r.get(m) or 0) > float(o['line']) else 0, h5, h10, h20, av,
-                             rk[mi] if rk else None, m10, mt, 1 if r.get('home') else 0, rest])
+                             rk[mi] if rk else None, m10, mt, 1 if r.get('home') else 0, rest]
+                            + att + trend + [started, fast.get(r['Opp']), tot, spread])
         for r in by_date[d]:                                    # only now does the day become history
             hist[r['Player']].append(r)
             allowed.add(r)
         for r in by_date[d]:
             team_last[r['Team']] = d
+        pace.add_day(by_date[d])
     ranks = allowed.ranks()
     now = {}
     for p, prev in hist.items():
-        m10, mt = player_facts(prev)
+        m10, mt, att, trend, started = player_facts(prev)
         last = prev[-1]
-        now[p] = {'t': last['Team'], 'pos': last['pos'], 'n': len(prev), 'mn': m10, 'mt': mt,
+        now[p] = {'t': last['Team'], 'pos': last['pos'], 'n': len(prev), 'mn': m10, 'mt': mt, 'a': att, 'at': trend, 'ls': started,
                   's': [sum(x.get(b) or 0 for x in prev) for b in BASE],
                   'g': [[x.get(b) or 0 for b in BASE] for x in prev[-20:]]}
     return {'updated': updated, 'sport': 'nba', 'markets': MARKETS, 'base': BASE, 'dates': used_dates,
             'players': players, 'n': len(rows), 'minGames': MIN_GAMES, 'teams': len(allowed.games),
             'cols': {c: [r[i] for r in rows] for i, c in enumerate(COLS)},
-            'now': now, 'opp': {'%s|%s' % k: v for k, v in sorted(ranks.items())}, 'last': team_last}
+            'now': now, 'opp': {'%s|%s' % k: v for k, v in sorted(ranks.items())}, 'last': team_last, 'pace': pace.ranks()}
 
 
 def load_archive(root):
@@ -233,7 +285,7 @@ def show(out):
         out['n'], out['dates'][0] if out['dates'] else '-', out['dates'][-1] if out['dates'] else '-', len(out['dates']), len(out['players']), len(out['now']), len(out['opp'])))
     if rows:
         print('every over %.1f%%, every under %.1f%%' % (roi(rows, 'over'), roi(rows, 'under')))
-        print('known before tip: ' + ', '.join('%s %d%%' % (k, 100 * sum(1 for x in c[k] if x is not None) / len(rows)) for k in ('h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'rs')))
+        print('known before tip: ' + ', '.join('%s %d%%' % (k, 100 * sum(1 for x in c[k] if x is not None) / len(rows)) for k in ('h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'rs', 'a0', 't0', 'ls', 'pc', 'tt', 'sp')))
 
 
 def selftest():
@@ -247,7 +299,7 @@ def selftest():
     def log(p, team, opp, d, pts, mins=30, home=1, pos='G', st=2):
         return {'Player': p, 'Team': team, 'Opp': opp, 'Date': d, 'MatchId': d + '-'.join(sorted((team, opp))), 'st': st, 'minutes': mins,
                 'home': home, 'pos': pos, 'points': pts, 'rebounds': 5, 'assists': 5, 'threes': 1, 'steals': 1, 'blocks': 0,
-                'pra': pts + 10, 'pr': pts + 5, 'pa': pts + 5, 'ra': 10}
+                'fga': pts, 'threesAtt': 2, 'fta': 4, 'oreb': 0, 'turnovers': 0, 'starter': 1 if mins > 25 else 0, 'pra': pts + 10, 'pr': pts + 5, 'pa': pts + 5, 'ra': 10}
 
     def o(line, over, under, seen, p='Al', m='points'):
         return {'player': p, 'market': m, 'line': line, 'over': over, 'under': under, 'seen': seen}
@@ -256,7 +308,8 @@ def selftest():
     logs.append(log('Al', 'AA', 'BB', '2026-11-13', 25))
     logs.append(log('Dnp', 'AA', 'BB', '2026-11-13', 0, mins=0))
     fx = [{'home': 'AA', 'away': 'BB', 'utc': '2026-11-13T00:30Z'}, {'home': 'AA', 'away': 'BB', 'utc': '2026-11-14T00:30Z'}]
-    arch = [{'fixture': fx, 'odds': [
+    mo = {'home': 'AA', 'away': 'BB', 'start': '2026-11-14T00:30:00'}
+    arch = [{'fixture': fx, 'matchOdds': [dict(mo, seen='2026-11-13T23:00Z', total={'points': 221.5}, line={'home': -4.5, 'away': 4.5}), dict(mo, seen='2026-11-14T01:30Z', total={'points': 250.5}, line={'home': -20.5, 'away': 20.5})], 'odds': [
         o(18.5, 1.9, 1.9, '2026-11-13T20:00Z'), o(19.5, 1.85, 1.95, '2026-11-13T23:50Z'), o(17.5, 1.5, 2.6, '2026-11-13T23:50Z'),
         o(20.0, 1.9, 1.9, '2026-11-13T23:50Z'), o(30.5, 4.0, None, '2026-11-13T23:50Z'),
         o(5.5, 1.9, 1.9, '2026-11-13T02:00Z', m='assists'), o(4.5, 1.9, 1.9, '2026-11-13T23:50Z', p='Dnp')]}]
@@ -269,6 +322,9 @@ def selftest():
     ok('hit counts look only at earlier games', row.get('h5') == 2 and row.get('h10') == 2 and row.get('h20') is None, row)
     ok('the average leaves the game itself out', row.get('av') == 155, row)
     ok('minutes and their trend come from earlier games', row.get('mn') == 236 and row.get('mt') == 120, row)
+    ok('attempts and their trend come from earlier games', (row.get('a0'), row.get('a1'), row.get('t0')) == (165, 20, 60), row)
+    ok('starting is what he did last game, not this one', row.get('ls') == 1 and row.get('pc') is None, row)
+    ok('the game total and spread are the last ones before the start', (row.get('tt'), row.get('sp')) == (2215, -45), row)
     ok('back to back is nought days of rest', row.get('rs') == 0, row)
     ok('no opponent rank until enough teams have played', row.get('op') is None, row)
     ok('a player who did not play is not a row', 'Dnp' not in out['players'], out['players'])
@@ -279,6 +335,10 @@ def selftest():
         for i, t in enumerate(names):
             a.add(log('x', 'ZZ', t, '2026-11-%02d' % (g + 1), i))
     rk = a.ranks()
+    pc = Pace()
+    for g in range(5):
+        pc.add_day([log('x%d' % i, 'T%02d' % i, 'T%02d' % (i ^ 1), '2026-11-%02d' % (g + 1), i - i % 2) for i in range(30)])
+    ok('pace rank one plays the fastest games, both teams in a game alike', pc.ranks()['T28'] == 1 and pc.ranks()['T29'] == 1 and pc.ranks()['T00'] == 29, pc.ranks())
     ok('rank one gives up the most', rk[('T29', 'G')][0] == 1 and rk[('T00', 'G')][0] == 30, (rk[('T29', 'G')], rk[('T00', 'G')]))
     ok('a level rank is shared', rk[('T10', 'G')][1] == 1, rk[('T10', 'G')])
     ok('a preseason or playoff game is not counted', len(played([log('a', 'A', 'B', '2026-11-01', 1, st=1)])) == 0)

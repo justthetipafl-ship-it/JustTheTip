@@ -2,7 +2,7 @@
 const { boot, ok, wait } = require('./harness');
 let pass = 0, fail = 0;
 const o = (n, c, d) => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n + (d !== undefined ? '  ' + d : '')); } };
-const COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs'];
+const COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs', 'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'];
 const MK = ['points', 'rebounds', 'assists', 'threes', 'steals', 'blocks', 'pra', 'pr', 'pa', 'ra'];
 function file(rows, now, extra) {
   const cols = {}; COLS.forEach((c, i) => { cols[c] = rows.map((r) => r[i]); });
@@ -23,7 +23,7 @@ function file(rows, now, extra) {
 
   // 800 points overs at 2.00: the 400 in form win 60%, the rest 40%. 40 rebounds rows beside them.
   const rows = [];
-  for (let i = 0; i < 800; i++) { const hot = i < 400, k = i % 10; rows.push([Math.floor(i % 4), i, 0, 205, 200, 180, (hot ? k < 6 : k < 4) ? 1 : 0, hot ? 4 : 1, hot ? 8 : 3, null, 250, hot ? 3 : 28, 320, 0, i % 2, 1]); }
+  for (let i = 0; i < 800; i++) { const hot = i < 400, k = i % 10; rows.push([Math.floor(i % 4), i, 0, 205, 200, 180, (hot ? k < 6 : k < 4) ? 1 : 0, hot ? 4 : 1, hot ? 8 : 3, null, 250, hot ? 3 : 28, 320, 0, i % 2, 1, hot ? 180 : 60, hot ? 70 : 10, 30, hot ? 35 : 0, 0, hot ? 15 : 0, hot ? 1 : 0, hot ? 2 : 29, i % 4 === 3 ? (hot ? 2355 : 2155) : null, i % 4 === 3 ? (hot ? -75 : 75) : null]); }
   for (let i = 0; i < 40; i++) rows.push([3, i, 1, 55, 190, 190, 1, null, null, null, null, null, null, null, 0, null]);
   LAB.csSet(file(rows)); LAB.csNew(); await t.wait(100);
   o('a blank rule asks for a condition and offers examples', /Add a condition to test it on 840 settled/.test(txt()) && /not recommendations/.test(txt()) && q('.cs-save .fan-btn').disabled);
@@ -49,6 +49,25 @@ function file(rows, now, extra) {
   ['min$', 'max$', 'avg', 'mins', 'trend'].forEach((k) => LAB.csCondAdd(k)); await t.wait(50);
   o('five conditions is the most', LAB.csProbe().rule.c.length === 5 && !q('.cs-add'));
   o('it counts the versions tried', LAB.csProbe().tried > 3 && /You have tried \d+ versions/.test(txt()), LAB.csProbe().tried);
+
+  // attempts, pace, starts, line, total and spread
+  const only = async (k, vals) => { LAB.csNew(); LAB.csMkt('points'); LAB.csCondAdd(k); (vals || []).forEach((v, j) => { if (v != null) LAB.csCond(0, j, v); }); await t.wait(30); const p = LAB.csProbe(); return p.run ? [p.run.n, p.run.w].join() : null; };
+  o('shots a game', await only('att', ['fga', 15]) === '400,240');
+  o('threes and free throws read their own numbers', await only('att', ['threesAtt', 7]) === '400,240' && await only('att', ['fta', 3]) === '800,400' && await only('att', ['fta', 4]) === '0,0');
+  o('shots up is three or more', await only('attt', ['up', 'fga']) === '400,240' && await only('attt', ['flat', 'fga']) === '400,160');
+  o('free throws up is one and a half or more', await only('attt', ['up', 'fta']) === '400,240' && await only('attt', ['up', 'threesAtt']) === '0,0');
+  o('started or came off the bench', await only('start', ['yes']) === '400,240' && await only('start', ['no']) === '400,160');
+  o('fast and slow opponents', await only('pace', ['fast', 5]) === '400,240' && await only('pace', ['slow', 5]) === '400,160');
+  o('the size of the line', await only('lnmin', [20.5]) === '800,400' && await only('lnmin', [25.5]) === '0,0' && await only('lnmax', [20.5]) === '800,400');
+  o('the spread is read from his own team\'s side', await only('spread', ['fav', 7]) === '100,40' || (await only('spread', ['fav', 7])).startsWith('100,'), await only('spread', ['fav', 7]));
+  const tot = await only('total', ['min', 235.5]); P = LAB.csProbe();
+  o('a game total only counts games that had one saved, and so does what it is compared with', tot.startsWith('100,') && P.run.baseN === 200, tot + ' ' + P.run.baseN);
+  o('and it says how far back they go', /saved since 4 Dec only/.test(txt()) && /no conditions, since 4 Dec/.test(txt()), (txt().match(/saved since.{0,20}/) || [])[0]);
+  LAB.csNew(); ['att', 'att', 'att', 'att'].forEach((k) => LAB.csCondAdd(k)); await t.wait(30);
+  o('attempts can be asked three times, each starting on a different stat', LAB.csProbe().rule.c.map((c) => c[1]).join() === 'fga,threesAtt,fta', JSON.stringify(LAB.csProbe().rule.c));
+
+  LAB.csNew(); ['attt', 'attt', 'attt'].forEach((k) => LAB.csCondAdd(k)); await t.wait(30);
+  o('and so can their trend', LAB.csProbe().rule.c.map((c) => c.join()).join('|') === 'attt,up,fga|attt,up,threesAtt|attt,up,fta', JSON.stringify(LAB.csProbe().rule.c));
 
   // saving
   LAB.csNew(); LAB.csMkt('points'); LAB.csCondAdd('hit'); LAB.csName('Hot <b>hand</b>'); LAB.csSave(); await t.wait(100); P = LAB.csProbe();
@@ -78,13 +97,16 @@ function file(rows, now, extra) {
   const N = LAB.state.sports.nba, keep = { f: N.data.fixture, o: N.data.odds }, W = t.w.Date, at = W.now() + 5 * 3600e3, et = (ms) => new Date(ms - 5 * 3600e3).toISOString().slice(0, 10);
   N.data.fixture = [{ home: 'BOS', away: 'NY', utc: new Date(at).toISOString() }, { home: 'BOS', away: 'LAL', utc: new Date(at + 24 * 3600e3).toISOString() }];
   N.data.odds = { lines: [{ player: 'Al One', market: 'points', line: 20.5, over: 1.9, under: 1.85, book: 'TAB' }, { player: 'Al One', market: 'points', line: 20.5, over: 1.95, under: 1.8, book: 'Bet365' }, { player: 'Al One', market: 'points', line: 24.5, over: 2.6, under: 1.45, book: 'TAB' },
-    { player: 'Al One', market: 'pr', line: 26.0, over: 1.9, under: 1.9, book: 'TAB' }, { player: 'No Facts', market: 'points', line: 9.5, over: 1.9, under: 1.9, book: 'TAB' }], alt: [], books: [] };
+    { player: 'Al One', market: 'pr', line: 26.0, over: 1.9, under: 1.9, book: 'TAB' }, { player: 'No Facts', market: 'points', line: 9.5, over: 1.9, under: 1.9, book: 'TAB' }], alt: [], books: [], matchOdds: [{ home: 'BOS', away: 'NY', start: new Date(at).toISOString(), total: { points: 228.5 }, line: { home: -6.5, away: 6.5 } }] };
   const g = Array.from({ length: 12 }, (_, i) => [i < 4 ? 15 : 25, 5, 5, 1, 1, 0]);
-  LAB.csSet(file(rows, { 'Al One': { t: 'NY', pos: 'G', n: 12, mn: 330, mt: 40, s: [260, 60, 60, 12, 12, 0], g } }, { opp: { 'BOS|G': [2, 1, 1, 1, 1, 1, 1, 1, 1, 1] }, last: { NY: et(at - 24 * 3600e3) } }));
+  LAB.csSet(file(rows, { 'Al One': { t: 'NY', pos: 'G', n: 12, mn: 330, mt: 40, a: [152, 61, 40], at: [31, 5, -20], ls: 1, s: [260, 60, 60, 12, 12, 0], g } }, { opp: { 'BOS|G': [2, 1, 1, 1, 1, 1, 1, 1, 1, 1] }, last: { NY: et(at - 24 * 3600e3) }, pace: { BOS: 29 } }));
   LAB.csNew(); LAB.csCondAdd('hit'); await t.wait(100); P = LAB.csProbe();
   o('today\'s main line is the closest pair, at the best price across bookmakers', P.today.length === 1 && P.today[0].line === 20.5 && P.today[0].over === 1.95 && P.today[0].overBook === 'Bet365' && P.today[0].under === 1.85, JSON.stringify(P.today));
   o('with the facts the test uses', JSON.stringify([P.today[0].x.h5, P.today[0].x.h10, P.today[0].x.h20, P.today[0].x.av, P.today[0].x.op, P.today[0].x.hm, P.today[0].x.rs]) === '[5,8,null,217,2,0,0]', JSON.stringify(P.today[0].x));
   o('and who fits is listed with his price and bookmaker', P.live.length === 1 && /Fits today1/.test(txt()) && /Al One/.test(q('.cs-row').textContent) && /\$1\.95Bet365/.test(q('.cs-row').textContent) && /8 of last 10/.test(q('.cs-row').textContent), (q('.cs-row') || {}).textContent);
+  o('attempts, pace, total and spread come through for today', JSON.stringify(['a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'].map((k) => P.today[0].x[k])) === '[152,61,40,31,5,-20,1,29,2285,65]', JSON.stringify(P.today[0].x));
+  LAB.csCondAdd('attt'); LAB.csCondAdd('pace'); LAB.csCond(2, 0, 'slow'); LAB.csCondAdd('spread'); LAB.csCond(3, 0, 'dog'); await t.wait(50);
+  o('and the row shows what the rule asked about', /15\.2 shots a game, last 3 up 3\.1 · BOS 2nd slowest · NY \+6\.5/.test((q('.cs-row') || {}).textContent), (q('.cs-row') || {}).textContent);
   LAB.csCondAdd('venue'); await t.wait(50); o('nobody fitting says so', LAB.csProbe().live.length === 0 && /Nobody fits it/.test(txt()));
   N.data.fixture = keep.f; N.data.odds = keep.o;
   o('it never tells anyone to bet', !/\b(best bet|lock|must bet|you should|recommended)\b/i.test(txt()));
