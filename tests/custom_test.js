@@ -2,7 +2,7 @@
 const { boot, ok, wait } = require('./harness');
 let pass = 0, fail = 0;
 const o = (n, c, d) => { if (c) { pass++; console.log('  ok   ' + n); } else { fail++; console.log('  FAIL ' + n + (d !== undefined ? '  ' + d : '')); } };
-const COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs', 'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'];
+const COLS = ['d', 'p', 'm', 'ln', 'o', 'u', 'w', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs', 'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp', 'px', 'ml'];
 const MK = ['points', 'rebounds', 'assists', 'threes', 'steals', 'blocks', 'pra', 'pr', 'pa', 'ra'];
 function file(rows, now, extra) {
   const cols = {}; COLS.forEach((c, i) => { cols[c] = rows.map((r) => r[i]); });
@@ -12,14 +12,11 @@ function file(rows, now, extra) {
 (async () => {
   const t = await boot('nba'); const LAB = t.LAB, d = t.w.document, q = (s) => d.querySelector(s), qa = (s) => [...d.querySelectorAll(s)], txt = () => (q('.mk-cs') || { textContent: '' }).textContent;
   LAB.bkForce(true); await t.wait(200);
-  const tabs = () => qa('.tab').map((x) => x.textContent.trim());
-  o('the live address has no My signals tab', !tabs().includes('My signals'), tabs().join());
-  LAB.tab('mysig'); await t.wait(100);
-  o('and asking for it there falls back', !q('.mk-cs'));
-  LAB.tab('crew'); await t.wait(100); o('nor a strip on Degen Crew', !q('.cs-strip'));
+  const grid = () => (q('.cs-grid') || { textContent: '' }).textContent;
+  LAB.tab('crew'); await t.wait(100); o('the live address has none of it on Degen Crew', !q('.cs-grid') && !/New signal/.test(q('#app').textContent));
+  LAB.crewOpen('mine'); await t.wait(100); o('and asking for it there shows the tiles', !q('.mk-cs') && !!q('.ct-grid')); LAB.crewOpen(null);
   LAB.csForce(true); await t.wait(100);
-  o('on staging it sits after Degen Crew', tabs()[2] === 'My signals', tabs().join());
-  o('and Degen Crew offers it', /My signals/.test((q('.cs-strip') || {}).textContent || ''));
+  o('on staging it is a group on Degen Crew, not a tab', /New signal/.test(grid()) && !qa('.tab').some((x) => /My signals/.test(x.textContent)), grid());
 
   // 800 points overs at 2.00: the 400 in form win 60%, the rest 40%. 40 rebounds rows beside them.
   const rows = [];
@@ -52,8 +49,9 @@ function file(rows, now, extra) {
 
   // attempts, pace, starts, line, total and spread
   const only = async (k, vals) => { LAB.csNew(); LAB.csMkt('points'); LAB.csCondAdd(k); (vals || []).forEach((v, j) => { if (v != null) LAB.csCond(0, j, v); }); await t.wait(30); const p = LAB.csProbe(); return p.run ? [p.run.n, p.run.w].join() : null; };
-  o('shots a game', await only('att', ['fga', 15]) === '400,240');
-  o('threes and free throws read their own numbers', await only('att', ['threesAtt', 7]) === '400,240' && await only('att', ['fta', 3]) === '800,400' && await only('att', ['fta', 4]) === '0,0');
+  o('shots a game', await only('att', ['fga', 'min', 15]) === '400,240');
+  o('threes and free throws read their own numbers', await only('att', ['threesAtt', 'min', 7]) === '400,240' && await only('att', ['fta', 'min', 3]) === '800,400' && await only('att', ['fta', 'min', 4]) === '0,0');
+  o('or at most', await only('att', ['fga', 'max', 10]) === '400,160');
   o('shots up is three or more', await only('attt', ['up', 'fga']) === '400,240' && await only('attt', ['flat', 'fga']) === '400,160');
   o('free throws up is one and a half or more', await only('attt', ['up', 'fta']) === '400,240' && await only('attt', ['up', 'threesAtt']) === '0,0');
   o('started or came off the bench', await only('start', ['yes']) === '400,240' && await only('start', ['no']) === '400,160');
@@ -72,15 +70,16 @@ function file(rows, now, extra) {
   // saving
   LAB.csNew(); LAB.csMkt('points'); LAB.csCondAdd('hit'); LAB.csName('Hot <b>hand</b>'); LAB.csSave(); await t.wait(100); P = LAB.csProbe();
   o('it saves in the browser, dated', P.saved.length === 1 && /^\d{4}-\d\d-\d\d$/.test(P.saved[0].at) && JSON.parse(t.w.localStorage.getItem('jtt_my_signals'))[0].n === 'Hot <b>hand</b>');
-  o('a name is text, never markup', !q('.mk-cs b b') && /Hot <b>hand<\/b>/.test(q('.mk-left').textContent));
+  o('a name is text, never markup', !q('.mk-cs b b') && /Hot <b>hand<\/b>/.test(q('.mk-left').textContent), txt().slice(0, 200));
   o('nothing has settled since', /Since you saved it/.test(txt()) && /Nothing has settled since you saved it/.test(txt()));
   const st = JSON.parse(t.w.localStorage.getItem('jtt_my_signals')); st[0].at = '2026-12-02'; t.w.localStorage.setItem('jtt_my_signals', JSON.stringify(st)); LAB.csReload(); LAB.csOpen(st[0].id); await t.wait(100);
-  o('results after saving are counted apart from the test', /200 bets/.test(qa('.mk-cs .fan-sec h2')[0].textContent) && /400 bets/.test(qa('.mk-cs .fan-sec h2')[1].textContent), qa('.mk-cs .fan-sec h2').map((x) => x.textContent).join('|'));
-  LAB.csName('Renamed'); LAB.csSave(); await t.wait(50);
+  o('results after saving are counted apart from the test', /200 bets/.test(qa('.mk-cs .fan-sec h2')[1].textContent) && /400 bets/.test(qa('.mk-cs .fan-sec h2')[2].textContent), qa('.mk-cs .fan-sec h2').map((x) => x.textContent).join('|'));
+  o('a saved signal opens on who fits and its record, not the form', !q('.cs-box') && /Since you saved it/.test(txt()) && /Edit/.test(txt()));
+  LAB.csEdit(); LAB.csName('Renamed'); LAB.csSave(); await t.wait(50);
   o('a new name keeps that record', LAB.csProbe().saved[0].at === '2026-12-02' && LAB.csProbe().saved[0].n === 'Renamed');
-  LAB.csCond(0, 1, 80); await t.wait(50); o('a changed rule warns first', /starts its .since you saved it. record again/.test(txt()));
+  LAB.csEdit(); LAB.csCond(0, 1, 80); await t.wait(50); o('a changed rule warns first', /starts its .since you saved it. record again/.test(txt()));
   LAB.csSave(); await t.wait(50); o('and then starts it again', LAB.csProbe().saved[0].at !== '2026-12-02');
-  LAB.tab('crew'); await t.wait(100); o('saved signals show on Degen Crew as the reader\'s own', /Renamed/.test(q('.cs-strip').textContent) && /not the site/.test(q('.cs-strip').textContent));
+  LAB.tab('crew'); LAB.crewOpen(null); await t.wait(100); o('saved signals show on Degen Crew as the reader\'s own', /Renamed/.test(grid()));
 
   // links
   LAB.csOpen(LAB.csProbe().saved[0].id); const u = LAB.csShare(); LAB.csNew(); await t.wait(50);
@@ -103,14 +102,54 @@ function file(rows, now, extra) {
   LAB.csNew(); LAB.csCondAdd('hit'); await t.wait(100); P = LAB.csProbe();
   o('today\'s main line is the closest pair, at the best price across bookmakers', P.today.length === 1 && P.today[0].line === 20.5 && P.today[0].over === 1.95 && P.today[0].overBook === 'Bet365' && P.today[0].under === 1.85, JSON.stringify(P.today));
   o('with the facts the test uses', JSON.stringify([P.today[0].x.h5, P.today[0].x.h10, P.today[0].x.h20, P.today[0].x.av, P.today[0].x.op, P.today[0].x.hm, P.today[0].x.rs]) === '[5,8,null,217,2,0,0]', JSON.stringify(P.today[0].x));
-  o('and who fits is listed with his price and bookmaker', P.live.length === 1 && /Fits today1/.test(txt()) && /Al One/.test(q('.cs-row').textContent) && /\$1\.95Bet365/.test(q('.cs-row').textContent) && /8 of last 10/.test(q('.cs-row').textContent), (q('.cs-row') || {}).textContent);
+  o('and who fits is listed with his price and bookmaker', P.live.length === 1 && /Fits now1/.test(txt()) && /Al One/.test(q('.cs-live .gl-row').textContent) && /\$1\.95 Bet365/.test(q('.cs-live .gl-row').textContent) && /8\/10LAST 10/.test(q('.cs-live .gl-row').textContent), (q('.cs-live .gl-row') || {}).textContent);
   o('attempts, pace, total and spread come through for today', JSON.stringify(['a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'].map((k) => P.today[0].x[k])) === '[152,61,40,31,5,-20,1,29,2285,65]', JSON.stringify(P.today[0].x));
   LAB.csCondAdd('attt'); LAB.csCondAdd('pace'); LAB.csCond(2, 0, 'slow'); LAB.csCondAdd('spread'); LAB.csCond(3, 0, 'dog'); await t.wait(50);
-  o('and the row shows what the rule asked about', /15\.2 shots a game, last 3 up 3\.1 · BOS 2nd slowest · NY \+6\.5/.test((q('.cs-row') || {}).textContent), (q('.cs-row') || {}).textContent);
+  o('and the row shows what the rule asked about', /15\.2 shots a game, last 3 up 3\.1Opponent.s pace: 2nd slowestNY \+6\.5/.test((q('.cs-live .gl-row') || {}).textContent), (q('.cs-live .gl-row') || {}).textContent);
   LAB.csCondAdd('venue'); await t.wait(50); o('nobody fitting says so', LAB.csProbe().live.length === 0 && /Nobody fits it/.test(txt()));
+  // on its game's own page, as the other signals are
+  LAB.csNew(); LAB.csMkt('points'); LAB.csCondAdd('hit'); LAB.csName('Streakers'); LAB.csSave(); await t.wait(60);
+  const G0 = N.data.fixture[0], G1 = N.data.fixture[1]; let S0 = LAB.bkProbe('nba', G0).sig;
+  o('a saved signal fires on its game beside the site\'s, never under a site tile\'s name', (S0.by['Al One'] || []).includes('Streakers (yours)') && /^Over 20\.5 Points @ 1\.95 Bet365$/.test((S0.list.find((x) => x.title === 'Streakers (yours)') || {}).bet), JSON.stringify(S0.list));
+  o('and not on another game', !(LAB.bkProbe('nba', G1).sig.list || []).some((x) => /yours/.test(x.title)));
+  LAB.tab('crew'); LAB.crewOpen(null); await t.wait(60); o('Degen Crew shows its card with how many fit', /1Streakers \(yours\)/.test(grid()), grid());
+  o('and the rail lists it under its sport', /Streakers \(yours\)1NBA/.test(q('.mk-left').textContent), q('.mk-left').textContent.slice(0, 200));
+  LAB.csForce(false); await t.wait(40); o('none of that happens off staging', !(LAB.bkProbe('nba', G0).sig.list || []).some((x) => /yours/.test(x.title))); LAB.csForce(true);
+  LAB.csOpen(LAB.csProbe().saved[0].id); LAB.csDel(); LAB.csDel(); await t.wait(60);
+  o('and it goes when he deletes it', !(LAB.bkProbe('nba', G0).sig.list || []).some((x) => /yours/.test(x.title)) && LAB.csProbe().saved.length === 0);
   N.data.fixture = keep.f; N.data.odds = keep.o;
+
+  // the Cheat Sheet's code starts its names with cs too, and a second function of one name silently replaces the first
+  const page = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8'), dup = (re) => { const n = {}; (page.match(re) || []).forEach((x) => { n[x] = (n[x] || 0) + 1; }); return Object.keys(n).filter((x) => n[x] > 1); };
+  o('no function or setting beginning cs is defined twice', !dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).length, dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).join());
+
+  // the other sports
+  const SP = LAB.csSpec(), py = require('fs').readFileSync(require('path').join(__dirname, '..', 'scripts', 'build_custom_signals.py'), 'utf8');
+  const args = Object.keys(SP).map((k) => { const m = new RegExp("'" + k + "': \\{[\\s\\S]*?'wins': \\(([^)]*)\\), 'lv': (\\d+), 'rec': (\\d+)[\\s\\S]*?'vol': \\[([^\\]]*)\\][\\s\\S]*?'restCap': (\\d+)").exec(py); return [k, m && [m[1], m[2], m[3], m[4].replace(/'/g, ''), m[5]].join('|') === [SP[k].wins.join(', '), SP[k].lv, SP[k].rec, SP[k].vol.map((v) => v[0]).join(', '), SP[k].cap].join('|')]; });
+  o('the page and the builder agree on each sport\'s numbers', args.length === 4 && args.every((x) => x[1]), JSON.stringify(args));
+  const sports = { nfl: 'recYds', nhl: 'shots', nbl: 'points' };
+  for (const k of Object.keys(sports)) {
+    const F = file(rows.map((r) => r.concat([r[11], r[25] == null ? null : 150])), {}, { sport: k, markets: [sports[k], 'other'], base: [sports[k], 'other'], teams: k === 'nbl' ? 10 : 32 });
+    const w = SP[k].wins; F.cols['h' + w[0]] = F.cols.h5; F.cols['h' + w[1]] = w[1] === 5 ? F.cols.h5 : F.cols.h10; LAB.csSet(F, k);
+    LAB.csNew(k); await t.wait(60); const opts = qa('.cs-add option').map((x) => x.value).filter(Boolean); let bad = [];
+    for (const c of opts) { LAB.csNew(k); LAB.csCondAdd(c); await t.wait(5); const r = LAB.csProbe().rule; if (r.c.length !== 1 || r.c[0].some((v) => v == null) || /undefined|NaN|\[object/.test(txt())) bad.push(c + ' ' + JSON.stringify(r.c)); }
+    o(k + ': all ' + opts.length + ' conditions can be asked', opts.length >= 14 && !bad.length, bad.join('; '));
+    let exs = []; for (let i = 0; i < SP[k].ex.length; i++) { LAB.csNew(k); LAB.csExample(i); const r = LAB.csProbe().rule; if (JSON.stringify(r.c) !== JSON.stringify(SP[k].ex[i][3]) || JSON.stringify(r.m) !== JSON.stringify(SP[k].ex[i][2])) exs.push(JSON.stringify(r)); }
+    o(k + ': its examples are rules the page offers', !exs.length, exs.join('; '));
+  }
+  LAB.csNew('nfl'); LAB.csCondAdd('att'); LAB.csCond(0, 0, 'airYds'); await t.wait(20); let C = LAB.csProbe().rule.c[0];
+  o('choosing air yards offers air-yard numbers', C[1] === 'airYds' && C[3] >= 20 && /80/.test(q('.cs-cond').textContent), C.join());
+  o('a normal week is five to eight days off', (() => { LAB.csNew('nfl'); LAB.csCondAdd('rest'); LAB.csCond(0, 0, '1'); return LAB.csProbe().run.n; })() === 0);
+  LAB.csNew('nfl'); LAB.csCondAdd('hit'); LAB.csCondAdd('att'); LAB.csSport('nhl'); await t.wait(20); C = LAB.csProbe().rule;
+  o('changing sport keeps what still makes sense', C.k === 'nhl' && C.c.length === 1 && C.c[0][0] === 'hit', JSON.stringify(C));
+  // anytime touchdowns: the yes only, and left out of "any"
+  const td = file([[0, 1, 0, 5, 250, 0, 1], [0, 2, 0, 5, 300, 0, 0], [0, 3, 1, 505, 190, 190, 1]].map((r) => r.concat(Array(21).fill(1))), {}, { markets: ['anytimeTd', 'recYds'], base: ['anytimeTd', 'recYds'] });
+  LAB.csSet(td, 'nfl'); LAB.csNew('nfl'); LAB.csCondAdd('venue'); const any = LAB.csProbe().run.n; LAB.csMkt('anytimeTd'); const yes = LAB.csProbe().run.n; LAB.csSide('under'); const no = LAB.csProbe().run.n;
+  o('anytime touchdowns are asked for by name, and have no under to bet', any === 1 && yes === 2 && no === 0, [any, yes, no].join());
+  LAB.csSide('over'); const u2 = LAB.csShare(); LAB.csNew('nba'); t.w.location.hash = u2.slice(u2.indexOf('#')); await t.wait(400);
+  o('a link carries its sport', LAB.csProbe().rule.k === 'nfl' && LAB.csProbe().rule.m.join() === 'anytimeTd');
   o('it never tells anyone to bet', !/\b(best bet|lock|must bet|you should|recommended)\b/i.test(txt()));
-  LAB.csSet(null); await t.wait(50); o('with no file it says so', /not on the site yet/.test(txt()));
+  LAB.csNew('nba'); LAB.csSet(null); await t.wait(50); o('with no file it says so', /not on the site yet/.test(txt()));
   LAB.csForce(null);
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log(e.stack); process.exit(1); });

@@ -640,6 +640,12 @@
   .fan-seg.cs-side{display:inline-flex;}
   .cs-k{font-size:13px;font-weight:700;color:var(--text);margin:14px 0 6px;}
   .cs-k:first-child{margin-top:0;}
+  .cs-two{display:flex;flex-wrap:wrap;gap:14px 28px;}
+  .cs-look{margin:0 0 14px;} .cs-look h2{font-size:22px;margin:0 0 4px;color:var(--text);} .cs-look p{font-size:14px;line-height:1.5;color:var(--text-2);margin:0 0 12px;max-width:75ch;}
+  .cs-yours{font-size:12px;color:var(--text-3);margin-left:auto;padding:0 8px;}
+  .cs-mine .gl-bet, .cs-live .gl-bet{white-space:normal;overflow:visible;}
+  .cs-more{padding:10px 14px;border-top:1px solid var(--border);}
+  .cs-game{margin:0 0 14px;} .cs-gl{font-size:13px;color:var(--text-2);padding:4px 2px;}
   .cs-k span{font-weight:500;color:var(--text-3);margin-left:6px;}
   .cs-chips{display:flex;flex-wrap:wrap;gap:6px;}
   .cs-chip{font:inherit;font-size:13px;font-weight:600;padding:7px 12px;border-radius:999px;border:1px solid var(--border);background:none;color:var(--text-2);cursor:pointer;}
@@ -651,7 +657,7 @@
   .cs-cond span{display:flex;flex-wrap:wrap;gap:6px;}
   .cs-x{font:inherit;font-size:13px;width:32px;height:32px;border-radius:50%;border:1px solid var(--border);background:none;color:var(--text-2);cursor:pointer;padding:0;}
   .cs-add{margin-top:8px;}
-  .cs-chip:focus-visible, .cs-x:focus-visible, .cs-row:focus-visible{outline:2px solid var(--paper);outline-offset:2px;}
+  .cs-chip:focus-visible, .cs-x:focus-visible{outline:2px solid var(--paper);outline-offset:2px;}
   .cs-ex, .cs-save{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px;}
   .cs-ex .mk-dim{flex-basis:100%;margin:0;}
   .cs-save .fan-btn[disabled]{opacity:.45;cursor:default;}
@@ -665,22 +671,8 @@
   .cs-last li i{font-style:normal;color:var(--text-3);margin-left:10px;white-space:nowrap;}
   .cs-last li.won i{color:var(--good);}
   .cs-live{border:1px solid var(--border);border-radius:14px;background:var(--surface);overflow:hidden;}
-  .cs-row{display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,1.8fr) 84px;gap:12px;align-items:center;width:100%;font:inherit;text-align:left;padding:10px 14px;background:none;border:0;border-top:1px solid var(--border);color:var(--text-2);cursor:pointer;}
-  .cs-row:first-child{border-top:0;}
-  .cs-row span{min-width:0;}
-  .cs-row b{display:block;font-size:14px;font-weight:600;color:var(--text);}
-  .cs-row i{display:block;font-style:normal;font-size:12px;color:var(--text-3);}
-  .cs-row .cs-p{text-align:right;}
-  .cs-row .cs-p b{color:var(--price);font-variant-numeric:tabular-nums;}
-  .cs-pick{display:none;}
-  .cs-strip{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:10px 14px;margin:0 0 14px;}
-  .cs-strip > div{flex:1 1 220px;min-width:0;}
-  .cs-strip b{display:block;font-size:14px;color:var(--text);}
-  .cs-strip span{font-size:12px;color:var(--text-3);}
-  @media (max-width:1099px){ .cs-pick{display:block;width:100%;margin:0 0 12px;} }
   @media (max-width:640px){
     .cs-cond{grid-template-columns:minmax(0,1fr) 34px;} .cs-cond span{grid-column:1 / -1;grid-row:2;justify-content:flex-start;}
-    .cs-row{grid-template-columns:minmax(0,1fr) auto;padding:10px 12px;} .cs-row .cs-b{grid-column:1 / -1;grid-row:2;}
     .cs-save .fan-q{flex:1 1 100%;}
   }
   /* fill the rest */
@@ -19736,6 +19728,10 @@ function crewPage(){
     return crewHead(f, active)
       + '<button class="fx-back" onclick="LAB.crewOpen(null)"><i class="ti ti-arrow-left"></i>'
       + 'All tiles</button>' + sheetPage();
+  // the reader's own signals: writing one, or one he has saved
+  if (csIsMine(open))
+    return crewHead(f, active) + '<button class="fx-back" onclick="LAB.crewOpen(null)"><i class="ti ti-arrow-left"></i>All tiles</button>' + csPage(open);
+  if (/^mine(:|$)/.test(open || '')) open = null;                  // a link to one, where they are not switched on
   // Degenerates run on their own scope (Mixed or one sport) and their own loader
   if (open && open.indexOf('deg:') === 0){
     var which = open.slice(4);
@@ -19816,7 +19812,7 @@ function crewPage(){
   h += '<div class="dayband"><span>Today</span></div><div class="ct-grid">'
     + crewTileCard('sheet', 'ti-list-check', 'Cheat Sheet',
         'Everything below, cut to the next ' + CS_HOURS + ' hours', null)
-    + '</div>';
+    + '</div>' + csCrewGrid(show);
   h += '<div class="dayband"><span>Degenerates</span></div><div class="ct-grid">'
     + DEG_TILES.map(function(d){ return crewTileCard('deg:'+d[0], d[2], d[1], d[3], null); }).join('')
     + '</div>';
@@ -26262,7 +26258,18 @@ function bkSignals(key, g){
       list.push({ title:t.title, name:nm, bet:txt });
     });
   });
-  return (S.idx.bk[ck] = { by:by, n:n, list:list, descs:descs });
+  /* The reader's own signals join the site's here, so his badge sits on the same market rows, in the
+     same side panel and count. `mine` marks them: they have no graded record of the site's to quote. */
+  var mine = {};
+  csMyTiles(key, g).forEach(function(t){
+    descs[t.title] = t.desc; mine[t.title] = t.id;
+    (csLive(t.rule, g) || []).forEach(function(o){
+      by[o.p] = by[o.p] || []; if (by[o.p].indexOf(t.title) < 0){ by[o.p].push(t.title); n++; }
+      var ov = t.rule.s === 'over'; list.push({ title:t.title, name:o.p, bet:csBetTxt(key, o.m, o.line, t.rule.s) + ' @ ' + (ov ? o.over : o.under).toFixed(2) + ' ' + (ov ? o.overBook : o.underBook) });
+    });
+  });
+  csWarm([key]);
+  return (S.idx.bk[ck] = { by:by, n:n, list:list, descs:descs, mine:mine });
 }
 /* How a position is written in a sentence: "VAN allow 9th-most to left wings", not "to Ls". */
 var BK_POS = { nhl:{ C:'centres', L:'left wings', R:'right wings', D:'defencemen', G:'goalies' },
@@ -26273,11 +26280,11 @@ var BK_POS = { nhl:{ C:'centres', L:'left wings', R:'right wings', D:'defencemen
 function dgTipFacts(key, title, name){
   var f = state.view.focus, g = f && f.sport === key ? f.g : null;
   var sig = g ? bkSignals(key, g) : { list:[], descs:{} };
-  var rec = bkRecFor([key], title);
+  var mine = (sig.mine || {})[title], rec = mine ? null : bkRecFor([key], title);
   return { title:title, name:name, desc:(sig.descs || {})[title] || '',
     bets:(sig.list || []).filter(function(x){ return x.title === title && x.name === name && x.bet; }).map(function(x){ return x.bet; })
       .filter(function(b, i, a){ return a.indexOf(b) === i; }),
-    note:isTakeNote(title), rec:rec, recTxt:rec ? bkRecTxt(rec, title) : '' };
+    mine:mine || null, note:!mine && isTakeNote(title), rec:rec, recTxt:rec ? bkRecTxt(rec, title) : '' };
 }
 var DG_OUT = null;
 function dgTipClose(){ clearTimeout(DG_OUT); var p = document.getElementById('dg-pop'); if (p) p.parentNode.removeChild(p); }
@@ -26292,9 +26299,9 @@ function dgTipOpen(el, pinned){
   p.innerHTML = '<b class="dg-pop-t">' + esc(x.title) + '</b>'
     + (x.desc ? '<p>' + esc(x.desc) + '</p>' : '')
     + (x.bets.length ? '<div class="dg-pop-b"><span>What it found for ' + esc(x.name) + '</span>' + x.bets.map(function(b){ return '<b>' + esc(b) + '</b>'; }).join('') + '</div>' : '')
-    + '<div class="dg-pop-r"><span>' + (x.note ? 'This tile is a take-note, not a pick' : 'How this tile has gone') + '</span>'
-      + (x.rec ? (x.rec.hit != null ? '<b>' + esc(x.recTxt.replace(/^take note · /, '').replace(/^./, function(c){ return c.toUpperCase(); })) + '</b>' : '<b>Record still building, ' + x.rec.n + ' graded so far</b>') : '<b>No graded record yet</b>') + '</div>'
-    + '<button type="button" class="dg-pop-go" onclick="LAB.dgGo(\'' + jsq(x.title) + '\')">See the signal</button>';
+    + '<div class="dg-pop-r"><span>' + (x.mine ? 'You wrote this signal' : x.note ? 'This tile is a take-note, not a pick' : 'How this tile has gone') + '</span>'
+      + (x.rec ? (x.rec.hit != null ? '<b>' + esc(x.recTxt.replace(/^take note · /, '').replace(/^./, function(c){ return c.toUpperCase(); })) + '</b>' : '<b>Record still building, ' + x.rec.n + ' graded so far</b>') : x.mine ? '<b>Its record is on its own page</b>' : '<b>No graded record yet</b>') + '</div>'
+    + '<button type="button" class="dg-pop-go" onclick="' + (x.mine ? 'LAB.csOpen(\'' + x.mine + '\')' : 'LAB.dgGo(\'' + jsq(x.title) + '\')') + '">See the signal</button>';
   p.onclick = function(e){ e.stopPropagation(); };
   p.onmouseenter = function(){ clearTimeout(DG_OUT); };
   p.onmouseleave = function(){ dgTipOut(); };
@@ -26337,7 +26344,7 @@ if (typeof document !== 'undefined'){
 function bkWho(key, r, sig, line, xid){
   // each tile's graded record rides on its badge, so the signal carries its proof with it
   var tags = (sig.by[r.name] || []).map(function(t){
-    var rec = bkRecFor([key], t), has = rec && rec.hit != null;
+    var rec = (sig.mine || {})[t] ? null : bkRecFor([key], t), has = rec && rec.hit != null;
     // a button: tap it (or rest the pointer on it) and it says what the signal is, what it found
     // for this player and how the tile has gone, with a way through to the signal itself
     return '<button type="button" class="mk-dg" aria-haspopup="dialog" data-dg="' + esc(JSON.stringify([key, t, r.name])) + '" '
@@ -27424,10 +27431,10 @@ function bkRight(key, g){
   /* A tile's name and record ONCE, with its players under it. Each row repeated both, so a game
      with eight Streakers was eight boxes reading "Streakers, take note, repeated 72% of 2373". */
   var order = [], byT = {};
-  (sig.list || []).slice(0, 14).forEach(function(x){ if (!byT[x.title]){ byT[x.title] = []; order.push(x.title); } byT[x.title].push(x); });
+  (sig.list || []).filter(function(x){ return (sig.mine || {})[x.title]; }).slice(0, 6).concat((sig.list || []).filter(function(x){ return !(sig.mine || {})[x.title]; })).slice(0, 14).forEach(function(x){ if (!byT[x.title]){ byT[x.title] = []; order.push(x.title); } byT[x.title].push(x); });
   var rows = order.map(function(title){
     var rec = SIG_REC.byTile[key + '|' + title];
-    var recTxt = rec && rec.decided >= SIG_REC_MIN && rec.hit != null
+    var recTxt = (sig.mine || {})[title] ? 'yours' : rec && rec.decided >= SIG_REC_MIN && rec.hit != null
       ? (isTakeNote(title) ? 'take note, ' + noteTxt(rec.hit, rec.decided) : Math.round(rec.hit * 100) + '% of ' + rec.decided)
       : (isTakeNote(title) ? 'take note' : 'record building');
     return '<div class="mk-sigt"><div class="mk-sigh"><b>' + esc(title) + '</b><i>' + recTxt + '</i></div>'
@@ -27770,6 +27777,7 @@ function bkCrew(){
     + '<div class="mk-rh dim">TODAY</div>'
     + (open ? '<button type="button" class="mk-g all" onclick="LAB.crewOpen(null)">← All tiles</button>' : '')
     + btn('sheet', 'Cheat Sheet', null, 'next ' + CS_HOURS + ' hours')
+    + (csOn() ? '<div class="mk-rh dim">MY SIGNALS</div>' + show.map(function(k){ return csMyTiles(k).map(function(t){ return btn('mine:' + t.id, t.title, t.n, SPORTS[k].name); }).join(''); }).join('') + btn('mine', '+ New signal', null, '') : '')
     + (uniList.length ? '<div class="mk-rh dim">SIGNALS</div>'
         + uniList.map(function(t){ return btn('u:' + t, t, uni[t].n, bkRecTxt(bkRecFor(have, t), t)); }).join('') : '')
     + have.map(function(k){
@@ -27787,7 +27795,7 @@ function bkCrew(){
     + ' have settled; before that it says how many it has. A record is history, not a forecast.</div>'
     + '<button type="button" class="mk-go" onclick="LAB.tab(\'results\')">See the full results</button></div></div>'
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
-  return '<div class="mk-shell">' + left + '<div class="mk-main crew-main">' + bkStale(show) + csCrewStrip() + main + '</div>' + right + '</div>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main crew-main">' + bkStale(show) + main + '</div>' + right + '</div>';
 }
 /* ===== RESULTS, LIVE TIPS, ODDS AND STATS IN THE SAME SHELL (staging) ==========================
    Each of these pages keeps its own content. What moves is its main filter: on a desktop it
@@ -27803,13 +27811,14 @@ function bkRightPlain(extra){
     + '<div class="mk-dim">Research tool. No bets are taken here.</div></aside>';
 }
 /* ===== MY SIGNALS (staging, 22 Dec 2026) ======================================================
-   A reader writes his own signal: an over or an under, in the markets he chooses, with up to five
-   conditions. The page tests it on every NBA main line that has settled this season, at the price
-   that was on offer, and lists who fits it today.
+   A reader writes his own signal: an over or an under, in one sport, in the markets he chooses,
+   with up to five conditions. The page tests it on every main line that has settled this season,
+   at the price that was on offer, and lists who fits it now. It lives inside Degen Crew, and a
+   saved signal fires there and on its game's own page beside the site's.
 
-   The data is data/custom_nba.json (scripts/build_custom_signals.py): one row per player, market
-   and game, holding only what was known before tip-off. Today's players go through the same
-   arithmetic (csToday), so the live list and the test are the same rule.
+   The data is data/custom_<sport>.json (scripts/build_custom_signals.py): one row per player,
+   market and game, holding only what was known before the start. Today's players go through the
+   same arithmetic (csToday), so the live list and the test are the same rule.
 
    IT IS EASY TO FOOL YOURSELF WITH THIS, so the page is built round that. Two hundred sets of a
    hundred bets picked at random had a best set returning +18%. So: the return is held back until
@@ -27818,141 +27827,207 @@ function bkRightPlain(extra){
    versions have been tried; and what happened AFTER a signal was saved is kept apart from the test
    that led to saving it. Changing a saved signal's rule starts that record again.
 
-   Signals live in this browser and travel by link, like My team. They are never mixed into the
-   site's own signal record. */
-var CS_FORCE = null, CS_KEY = 'jtt_my_signals', CS_MIN = 300, CS_MAX_CONDS = 5, CS_MAX_SAVED = 20, CS_SHOW = 40;
+   Signals live in this browser and travel by link, like My team. They are drawn beside the site's
+   tiles but never through signalsSection, so the ledger that grades the site's tiles, the cheat
+   sheet and the multi tools never see one. */
+var CS_FORCE = null, CS_KEY = 'jtt_my_signals', CS_MIN = 300, CS_MAX_CONDS = 5, CS_MAX_SAVED = 20, CS_ICON = 'ti-adjustments';
 function csOn(){
   if (!bkHomeOn()) return false;
   if (CS_FORCE != null) return !!CS_FORCE;
   try { if (localStorage.getItem('jtt_stage') === '1') return true; } catch(e){}
   return /^\/tests(\/|$)/.test(location.pathname);
 }
-var CS_MK = [['points','Points'], ['rebounds','Rebounds'], ['assists','Assists'], ['threes','Threes'], ['steals','Steals'], ['blocks','Blocks'],
-             ['pra','Pts + Reb + Ast'], ['pr','Pts + Reb'], ['pa','Pts + Ast'], ['ra','Reb + Ast']];
-var CS_PARTS = { pra:[0,1,2], pr:[0,1], pa:[0,2], ra:[1,2], points:[0], rebounds:[1], assists:[2], threes:[3], steals:[4], blocks:[5] };   // places in the file's `base`
-/* Each kind of condition: its choices, and the test. x is one row's facts; ov is true for an over.
-   A fact that was not known (too few games) never passes. */
-var CS_PRICES = [1.5, 1.6, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2, 2.1, 2.25, 2.5, 3];
-var CS_LINES = [1.5, 2.5, 3.5, 5.5, 7.5, 10.5, 12.5, 15.5, 20.5, 25.5, 30.5, 35.5];
-var CS_ATT = [['fga','Shots',0,3], ['threesAtt','Threes',1,1.5], ['fta','Free throws',2,1.5]];      // log field, name, place in the file, the move that counts
-function csAtt(k){ return CS_ATT.filter(function(a){ return a[0] === k; })[0] || CS_ATT[0]; }
+/* What differs by sport. It must agree with SPORTS in the builder: wins, lv, rec and the ORDER of
+   vol, whose place in the list is the number in the file's a0, t0. A vol is [log field, name, how a
+   figure reads, what counts as a move, how the move reads, the choices]. rest: [key, choice, how it
+   reads, from, to] in days off. parts: which of the file's `base` stats add up to a market. */
+var CS_HOOP_VOL = [['fga', 'Shots', '# shots a game', 3, '3 shots', [4, 6, 8, 10, 12, 15, 18, 20]],
+                   ['threesAtt', 'Threes', '# threes attempted a game', 1.5, '1.5 threes', [2, 3, 4, 5, 6, 7, 8, 10]],
+                   ['fta', 'Free throws', '# free throws a game', 1.5, '1.5 free throws', [2, 3, 4, 5, 6, 8, 10]]];
+var CS_DAYS_OFF = [['0', 'none: back to back', 'on a back to back', 0, 0], ['1', 'one', 'one day off', 1, 1], ['2', 'two or more', 'two or more days off', 2, 99]];
+var CS_SP = {
+  nba: { mk:[['points','Points'], ['rebounds','Rebounds'], ['assists','Assists'], ['threes','Threes'], ['steals','Steals'], ['blocks','Blocks'], ['pra','Pts + Reb + Ast'], ['pr','Pts + Reb'], ['pa','Pts + Ast'], ['ra','Reb + Ast']],
+    parts:{ pra:[0,1,2], pr:[0,1], pa:[0,2], ra:[1,2] }, wins:[5, 10, 20], lv:10, rec:3, vol:CS_HOOP_VOL, volName:'Attempts', role:['minutes', 'Minutes', [15, 20, 25, 30, 34], 3, ''], hours:36, tops:[5, 10, 15],
+    lines:[1.5, 2.5, 3.5, 5.5, 7.5, 10.5, 12.5, 15.5, 20.5, 25.5, 30.5, 35.5], total:[215.5, 220.5, 225.5, 230.5, 235.5, 240.5], spread:[3, 5, 7, 10], start:1, rest:CS_DAYS_OFF, cap:3,
+    pace:['Opponent\u2019s pace', 'fastest', 'slowest'], note:'Pace is possessions a game, estimated from the box scores.',
+    ex:[['In form at a fair price', 'over', [], [['hit', 10, 70], ['min$', 1.8]]], ['Soft matchup, minutes up', 'over', [], [['opp', 'most', 10], ['trend', 'up']]], ['Line above his average', 'under', ['points'], [['avg', 10], ['mins', 25]]]] },
+  nfl: { mk:[['recYds','Receiving yards'], ['receptions','Receptions'], ['longRec','Longest reception'], ['rushYds','Rushing yards'], ['rushAtt','Carries'], ['longRush','Longest rush'], ['rushRecYds','Rush + rec yards'], ['passYds','Passing yards'],
+        ['passAtt','Pass attempts'], ['passComp','Completions'], ['passTds','Passing touchdowns'], ['passInt','Interceptions thrown'], ['longComp','Longest completion'], ['anytimeTd','Anytime touchdown'], ['tackles','Tackles'], ['kickingPts','Kicking points'], ['fgMade','Field goals made']],
+    one:{ anytimeTd:1 }, wins:[3, 5, 10], lv:5, rec:2, volName:'Usage', role:['snapPct', 'Snaps', [40, 55, 70, 85], 12, '%'], hours:168, tops:[5, 10, 15],
+    vol:[['targets', 'Targets', '# targets a game', 2, '2 targets', [3, 4, 5, 6, 7, 8, 10]], ['tgtShare', 'Target share', '#% of his team\u2019s targets', 5, '5 points of target share', [10, 15, 20, 25, 30]],
+         ['adot', 'Depth of target', 'average depth of target # yards', 2, '2 yards of depth', [2, 4, 6, 8, 10, 12, 14]], ['airYds', 'Air yards', '# air yards a game', 20, '20 air yards', [20, 40, 60, 80, 100, 120]],
+         ['rushAtt', 'Carries', '# carries a game', 3, '3 carries', [3, 5, 8, 10, 12, 15, 18]], ['passAtt', 'Pass attempts', '# pass attempts a game', 5, '5 pass attempts', [25, 28, 30, 32, 35, 38]],
+         ['rz', 'Red-zone looks', '# red-zone looks a game', 1, '1 red-zone look', [1, 1.5, 2, 3, 4]]],
+    lines:[1.5, 2.5, 3.5, 5.5, 10.5, 15.5, 20.5, 30.5, 40.5, 50.5, 60.5, 75.5, 200.5, 250.5], total:[38.5, 41.5, 44.5, 47.5, 50.5], spread:[3, 7, 10], cap:20,
+    rest:[['0', 'a short week', 'on a short week', 0, 4], ['1', 'a normal week', 'on a normal week', 5, 8], ['2', 'a bye or long break', 'off a bye or long break', 9, 99]],
+    pace:['Plays in the opponent\u2019s games', 'most', 'fewest'], extra:['Passes thrown against the opponent', 'passes against them'],
+    note:'Depth of target is air yards per target; a quarterback\u2019s is how deep his team threw. A red-zone look is a target or carry inside the 20.',
+    ex:[['Heavy targets, soft matchup', 'over', ['recYds', 'receptions'], [['att', 'targets', 'min', 7], ['opp', 'most', 10]]], ['Short targets, safe hands', 'over', ['receptions'], [['att', 'adot', 'max', 8], ['att', 'tgtShare', 'min', 15]]], ['Snaps down, line still up', 'under', [], [['trend', 'down'], ['avg', 0]]]] },
+  nhl: { mk:[['shots','Shots on goal'], ['points','Points'], ['assists','Assists'], ['goals','Anytime goal']], one:{ goals:1 }, wins:[5, 10, 20], lv:10, rec:3, volName:'Shooting', role:['toiMin', 'Ice time', [12, 15, 18, 20, 22], 2, ' minutes'], hours:36, tops:[5, 10, 15],
+    vol:[['attempts', 'Shot attempts', '# shot attempts a game', 1.5, '1.5 shot attempts', [2, 3, 4, 5, 6, 7, 8]], ['shots', 'Shots on goal', '# shots on goal a game', 1, '1 shot on goal', [1, 1.5, 2, 2.5, 3, 3.5, 4]],
+         ['ppPoints', 'Power-play points', '# power-play points a game', 0.3, '0.3 power-play points', [0.1, 0.2, 0.3, 0.4, 0.5]]],
+    lines:[0.5, 1.5, 2.5, 3.5, 4.5], total:[5.5, 6.5], win:1, rest:CS_DAYS_OFF, cap:3,
+    pace:['Shot attempts in the opponent\u2019s games', 'most', 'fewest'], extra:['Opponent\u2019s penalty minutes', 'penalty minutes'], note:'Shot attempts count shots on goal, misses and blocked shots. Goalies are left out.',
+    ex:[['Shooting more than usual', 'over', ['shots'], [['attt', 'up', 'attempts'], ['min$', 1.8]]], ['Power play against a team that takes penalties', 'over', ['points', 'assists'], [['att', 'ppPoints', 'min', 0.3], ['extra', 'most', 10]]], ['Ice time down', 'under', ['shots'], [['trend', 'down']]]] },
+  nbl: { mk:[['points','Points'], ['rebounds','Rebounds'], ['assists','Assists'], ['threes','Threes'], ['pra','Pts + Reb + Ast'], ['pr','Pts + Reb'], ['pa','Pts + Ast'], ['ra','Reb + Ast']], parts:{ pra:[0,1,2], pr:[0,1], pa:[0,2], ra:[1,2] },
+    wins:[3, 5, 10], lv:10, rec:3, vol:CS_HOOP_VOL, volName:'Attempts', role:['minutes', 'Minutes', [15, 20, 25, 28, 32], 3, ''], hours:168, tops:[3, 5],
+    lines:[1.5, 2.5, 3.5, 5.5, 7.5, 10.5, 12.5, 15.5, 20.5, 25.5, 30.5], total:[175.5, 180.5, 185.5, 190.5, 195.5], spread:[3, 5, 7, 10], start:1, cap:14,
+    rest:[['0', 'two or fewer', 'two or fewer days off', 0, 2], ['1', 'three to five', 'three to five days off', 3, 5], ['2', 'six or more', 'six or more days off', 6, 99]],
+    pace:['Opponent\u2019s pace', 'fastest', 'slowest'], note:'Pace is possessions a game, estimated from the box scores. The NBL has ten teams and few games, so most rules will stay thin here.',
+    ex:[['In form at a fair price', 'over', [], [['hit', 5, 60], ['min$', 1.8]]], ['Shooting more, soft matchup', 'over', ['points'], [['attt', 'up', 'fga'], ['opp', 'most', 5]]], ['Line above his average', 'under', [], [['avg', 10], ['mins', 25]]]] }
+};
+function csP(r){ return CS_SP[(r && r.k) || 'nba']; }
+function csVol(P, f){ for (var i = 0; i < P.vol.length; i++) if (P.vol[i][0] === f) return i; return 0; }
+function csFill(t, v){ return t.replace('#', v); }
+function csNums(a, f){ return a.map(function(n){ return [n, f ? f(n) : String(n)]; }); }
+function csTops(P){ return csNums(P.tops, function(n){ return 'top ' + n; }); }
+var CS_PRICES = [1.5, 1.6, 1.7, 1.75, 1.8, 1.85, 1.9, 1.95, 2, 2.1, 2.25, 2.5, 3, 4, 5], CS_WINP = [1.3, 1.5, 1.7, 1.9, 2.1, 2.5, 3];
+function csRank(v, x, c, top){ return v == null ? false : c[1] === top ? v <= c[2] : v > x.teams - c[2]; }
+/* Each kind of condition: name, default, choices, how it reads, and the test. x is one row's facts;
+   ov is true for an over. A fact that was not known (too few games) never passes. `opts` can lean on
+   the choices already made (targets and air yards need different numbers), so it is given them. */
 var CS_KINDS = {
-  hit: { name:'Recent hit rate', def:[10, 70], opts:[[[5,'last 5'],[10,'last 10'],[20,'last 20']], [[50,'50% or more'],[60,'60% or more'],[70,'70% or more'],[80,'80% or more'],[90,'90% or more']]],
+  hit: { name:function(){ return 'Recent hit rate'; }, def:function(P){ return [P.wins[1], 70]; }, opts:function(P){ return [csNums(P.wins, function(n){ return 'last ' + n; }), csNums([50, 60, 70, 80, 90], function(n){ return n + '% or more'; })]; },
     say:function(c){ return 'hit in ' + c[2] + '%+ of his last ' + c[1]; },
-    test:function(x, c, ov){ var h = c[1] === 5 ? x.h5 : c[1] === 10 ? x.h10 : x.h20; if (h == null) return false; return (ov ? h : c[1] - h) * 100 >= c[2] * c[1]; } },
-  avg: { name:'Season average against the line', def:[10], opts:[[[0,'on the right side of it'],[5,'5% or more past it'],[10,'10% or more past it'],[20,'20% or more past it'],[30,'30% or more past it']]],
+    test:function(x, c, ov){ var h = x['h' + c[1]]; if (h == null) return false; return (ov ? h : c[1] - h) * 100 >= c[2] * c[1]; } },
+  avg: { name:function(){ return 'Season average against the line'; }, def:function(){ return [10]; }, opts:function(){ return [[[0,'on the right side of it']].concat(csNums([5, 10, 20, 30], function(n){ return n + '% or more past it'; }))]; },
     say:function(c){ return c[1] ? 'season average ' + c[1] + '%+ past the line' : 'season average on the right side of the line'; },
     test:function(x, c, ov){ if (x.av == null || !x.ln) return false; var d = (x.av - x.ln) * 100 / x.ln; if (!ov) d = -d; return c[1] ? d >= c[1] - 1e-9 : d > 0; } },
-  min$: { name:'Price at least', def:[1.8], opts:[CS_PRICES.map(function(p){ return [p, '$' + p.toFixed(2)]; })],
+  min$: { name:function(){ return 'Price at least'; }, def:function(){ return [1.8]; }, opts:function(){ return [csNums(CS_PRICES, function(p){ return '$' + p.toFixed(2); })]; },
     say:function(c){ return '$' + (+c[1]).toFixed(2) + ' or better'; }, test:function(x, c, ov){ return (ov ? x.o : x.u) >= Math.round(c[1] * 100); } },
-  max$: { name:'Price at most', def:[2.1], opts:[CS_PRICES.map(function(p){ return [p, '$' + p.toFixed(2)]; })],
+  max$: { name:function(){ return 'Price at most'; }, def:function(){ return [2.1]; }, opts:function(){ return [csNums(CS_PRICES, function(p){ return '$' + p.toFixed(2); })]; },
     say:function(c){ return '$' + (+c[1]).toFixed(2) + ' or shorter'; }, test:function(x, c, ov){ return (ov ? x.o : x.u) <= Math.round(c[1] * 100); } },
-  opp: { name:'What the opponent gives up to his position', def:['most', 10], opts:[[['most','among the most'],['least','among the fewest']], [[5,'top 5'],[10,'top 10'],[15,'top 15']]],
-    say:function(c){ return 'opponent gives up top-' + c[2] + (c[1] === 'most' ? ' most' : ' fewest') + ' to his position'; },
-    test:function(x, c){ if (x.op == null) return false; return c[1] === 'most' ? x.op <= c[2] : x.op > x.teams - c[2]; } },
-  lnmin: { name:'Line at least', def:[15.5], opts:[CS_LINES.map(function(l){ return [l, String(l)]; })],
+  lnmin: { name:function(){ return 'Line at least'; }, def:function(P){ return [P.lines[P.lines.length >> 1]]; }, opts:function(P){ return [csNums(P.lines)]; },
     say:function(c){ return 'line of ' + c[1] + ' or more'; }, test:function(x, c){ return x.ln >= c[1] * 10; } },
-  lnmax: { name:'Line at most', def:[15.5], opts:[CS_LINES.map(function(l){ return [l, String(l)]; })],
+  lnmax: { name:function(){ return 'Line at most'; }, def:function(P){ return [P.lines[P.lines.length >> 1]]; }, opts:function(P){ return [csNums(P.lines)]; },
     say:function(c){ return 'line of ' + c[1] + ' or less'; }, test:function(x, c){ return x.ln <= c[1] * 10; } },
-  att: { name:'Attempts a game, last 10', def:['fga', 12], opts:[CS_ATT.map(function(a){ return [a[0], a[1]]; }), [2, 3, 4, 5, 6, 7, 8, 10, 12, 15, 18, 20].map(function(n){ return [n, n + ' or more']; })],
-    say:function(c){ return c[2] + '+ ' + csAtt(c[1])[1].toLowerCase() + ' a game'; },
-    test:function(x, c){ var v = x['a' + csAtt(c[1])[2]]; return v != null && v >= c[2] * 10; } },
-  /* a real move is three shots, but one and a half threes or free throws: there are fewer of them */
-  attt: { name:'Attempts, last 3 against before', def:['up', 'fga'], opts:[[['up','up by at least'],['flat','steady, within'],['down','down by at least']], CS_ATT.map(function(a){ return [a[0], a[3] + ' ' + a[1].toLowerCase()]; })],
-    say:function(c){ var a = csAtt(c[2]); return a[1].toLowerCase() + (c[1] === 'flat' ? ' steady' : ' ' + c[1] + ' ' + a[3] + '+'); },
-    test:function(x, c){ var a = csAtt(c[2]), v = x['t' + a[2]], k = a[3] * 10; if (v == null) return false; return c[1] === 'up' ? v >= k : c[1] === 'down' ? v <= -k : v > -k && v < k; } },
-  start: { name:'Started his last game', def:['yes'], opts:[[['yes','yes'],['no','no, came off the bench']]],
+  att: { name:function(P){ return P.volName + ' a game, last ' + P.lv; },
+    def:function(P, c){ var st = P.vol[csVol(P, c && c[1])][5]; return [P.vol[0][0], 'min', st[st.length >> 1]]; },
+    opts:function(P, c){ return [P.vol.map(function(v){ return [v[0], v[1]]; }), [['min','at least'],['max','at most']], csNums(P.vol[csVol(P, c && c[1])][5])]; },
+    say:function(c, P){ return csFill(P.vol[csVol(P, c[1])][2], c[3] + (c[2] === 'min' ? '+' : ' or fewer')); },
+    test:function(x, c, ov, P){ var v = x['a' + csVol(P, c[1])]; return v != null && (c[2] === 'min' ? v >= c[3] * 10 - 1e-9 : v <= c[3] * 10 + 1e-9); } },
+  attt: { name:function(P){ return P.volName + ', last ' + P.rec + ' against before'; }, def:function(P){ return ['up', P.vol[0][0]]; },
+    opts:function(P){ return [[['up','up by at least'],['flat','steady, within'],['down','down by at least']], P.vol.map(function(v){ return [v[0], v[4]]; })]; },
+    say:function(c, P){ var a = P.vol[csVol(P, c[2])]; return a[1].toLowerCase() + (c[1] === 'flat' ? ' steady' : ' ' + c[1] + ' ' + a[3] + '+'); },
+    test:function(x, c, ov, P){ var i = csVol(P, c[2]), v = x['t' + i], k = P.vol[i][3] * 10; if (v == null) return false; return c[1] === 'up' ? v >= k : c[1] === 'down' ? v <= -k : v > -k && v < k; } },
+  mins: { name:function(P){ return P.role[1] + ' a game, last ' + P.lv; }, def:function(P){ return [P.role[2][2]]; }, opts:function(P){ return [csNums(P.role[2], function(n){ return n + P.role[4] + ' or more'; })]; },
+    say:function(c, P){ return P.role[4] === '%' ? c[1] + '%+ of the snaps' : c[1] + '+ minutes a game'; }, test:function(x, c){ return x.mn != null && x.mn >= c[1] * 10; } },
+  trend: { name:function(P){ return P.role[1] + ', last ' + P.rec + ' against before'; }, def:function(){ return ['up']; }, opts:function(P){ var n = P.role[3] + (P.role[4] === '%' ? ' points' : ''); return [[['up','up ' + n + ' or more'],['flat','within ' + n + ' either way'],['down','down ' + n + ' or more']]]; },
+    say:function(c, P){ var w = P.role[1].toLowerCase(); return c[1] === 'flat' ? w + ' steady' : w + ' ' + c[1] + ' ' + P.role[3] + '+'; },
+    test:function(x, c, ov, P){ var k = P.role[3] * 10; if (x.mt == null) return false; return c[1] === 'up' ? x.mt >= k : c[1] === 'down' ? x.mt <= -k : x.mt > -k && x.mt < k; } },
+  start: { only:function(P){ return P.start; }, name:function(){ return 'Started his last game'; }, def:function(){ return ['yes']; }, opts:function(){ return [[['yes','yes'],['no','no, came off the bench']]]; },
     say:function(c){ return c[1] === 'yes' ? 'started his last game' : 'came off the bench last game'; }, test:function(x, c){ return x.ls === (c[1] === 'yes' ? 1 : 0); } },
-  pace: { name:'Opponent\u2019s pace', def:['fast', 10], opts:[[['fast','among the fastest'],['slow','among the slowest']], [[5,'top 5'],[10,'top 10'],[15,'top 15']]],
-    say:function(c){ return 'opponent among the ' + c[2] + (c[1] === 'fast' ? ' fastest' : ' slowest'); },
-    test:function(x, c){ if (x.pc == null) return false; return c[1] === 'fast' ? x.pc <= c[2] : x.pc > x.teams - c[2]; } },
-  total: { name:'Game total', needs:'tt', def:['min', 230.5], opts:[[['min','at least'],['max','at most']], [215.5, 220.5, 225.5, 230.5, 235.5, 240.5].map(function(n){ return [n, String(n)]; })],
-    say:function(c){ return 'game total ' + c[2] + (c[1] === 'min' ? ' or more' : ' or less'); },
-    test:function(x, c){ if (x.tt == null) return false; return c[1] === 'min' ? x.tt >= c[2] * 10 : x.tt <= c[2] * 10; } },
-  spread: { name:'Spread', needs:'sp', def:['near', 5], opts:[[['fav','his team favoured by at least'],['dog','his team the underdog by at least'],['near','either side within']], [[3,'3'],[5,'5'],[7,'7'],[10,'10']]],
+  opp: { name:function(){ return 'What the opponent gives up to his position'; }, def:function(P){ return ['most', P.tops[1]]; }, opts:function(P){ return [[['most','among the most'],['least','among the fewest']], csTops(P)]; },
+    say:function(c){ return 'opponent gives up top-' + c[2] + (c[1] === 'most' ? ' most' : ' fewest') + ' to his position'; }, test:function(x, c){ return csRank(x.op, x, c, 'most'); } },
+  pace: { name:function(P){ return P.pace[0]; }, def:function(P){ return ['fast', P.tops[1]]; }, opts:function(P){ return [[['fast','among the ' + P.pace[1]],['slow','among the ' + P.pace[2]]], csTops(P)]; },
+    say:function(c, P){ return P.pace[0].charAt(0).toLowerCase() + P.pace[0].slice(1) + ': top-' + c[2] + ' ' + (c[1] === 'fast' ? P.pace[1] : P.pace[2]); }, test:function(x, c){ return csRank(x.pc, x, c, 'fast'); } },
+  extra: { only:function(P){ return P.extra; }, name:function(P){ return P.extra[0]; }, def:function(P){ return ['most', P.tops[1]]; }, opts:function(P){ return [[['most','among the most'],['least','among the fewest']], csTops(P)]; },
+    say:function(c, P){ return 'opponent top-' + c[2] + (c[1] === 'most' ? ' most ' : ' fewest ') + P.extra[1]; }, test:function(x, c){ return csRank(x.px, x, c, 'most'); } },
+  total: { needs:'tt', name:function(){ return 'Game total'; }, def:function(P){ return ['min', P.total[P.total.length >> 1]]; }, opts:function(P){ return [[['min','at least'],['max','at most']], csNums(P.total)]; },
+    say:function(c){ return 'game total ' + c[2] + (c[1] === 'min' ? ' or more' : ' or less'); }, test:function(x, c){ if (x.tt == null) return false; return c[1] === 'min' ? x.tt >= c[2] * 10 : x.tt <= c[2] * 10; } },
+  spread: { needs:'sp', only:function(P){ return P.spread; }, name:function(){ return 'Spread'; }, def:function(P){ return ['near', P.spread[1]]; }, opts:function(P){ return [[['fav','his team favoured by at least'],['dog','his team the underdog by at least'],['near','either side within']], csNums(P.spread)]; },
     say:function(c){ return c[1] === 'near' ? 'spread within ' + c[2] : (c[1] === 'fav' ? 'favoured' : 'underdog') + ' by ' + c[2] + '+'; },
     test:function(x, c){ if (x.sp == null) return false; var k = c[2] * 10; return c[1] === 'fav' ? x.sp <= -k : c[1] === 'dog' ? x.sp >= k : Math.abs(x.sp) <= k; } },
-  mins: { name:'Average minutes, last 10', def:[25], opts:[[[15,'15 or more'],[20,'20 or more'],[25,'25 or more'],[30,'30 or more'],[34,'34 or more']]],
-    say:function(c){ return c[1] + '+ minutes a game'; }, test:function(x, c){ return x.mn != null && x.mn >= c[1] * 10; } },
-  trend: { name:'Minutes, last 3 against before', def:['up'], opts:[[['up','up 3 or more'],['flat','within 3 either way'],['down','down 3 or more']]],
-    say:function(c){ return c[1] === 'up' ? 'minutes up 3+' : c[1] === 'down' ? 'minutes down 3+' : 'steady minutes'; },
-    test:function(x, c){ if (x.mt == null) return false; return c[1] === 'up' ? x.mt >= 30 : c[1] === 'down' ? x.mt <= -30 : x.mt > -30 && x.mt < 30; } },
-  venue: { name:'Home or away', def:['home'], opts:[[['home','at home'],['away','away']]],
+  win: { needs:'ml', only:function(P){ return P.win; }, name:function(){ return 'His team\u2019s price to win'; }, def:function(){ return ['max', 1.7]; }, opts:function(){ return [[['max','at most'],['min','at least']], csNums(CS_WINP, function(p){ return '$' + p.toFixed(2); })]; },
+    say:function(c){ return 'his team $' + (+c[2]).toFixed(2) + (c[1] === 'max' ? ' or shorter' : ' or longer') + ' to win'; }, test:function(x, c){ if (x.ml == null) return false; var k = Math.round(c[2] * 100); return c[1] === 'max' ? x.ml <= k : x.ml >= k; } },
+  venue: { name:function(){ return 'Home or away'; }, def:function(){ return ['home']; }, opts:function(){ return [[['home','at home'],['away','away']]]; },
     say:function(c){ return c[1] === 'home' ? 'at home' : 'away'; }, test:function(x, c){ return x.hm === (c[1] === 'home' ? 1 : 0); } },
-  rest: { name:'Days off before the game', def:['0'], opts:[[['0','none: back to back'],['1','one'],['2','two or more']]],
-    say:function(c){ return c[1] === '0' ? 'on a back to back' : c[1] === '1' ? 'one day off' : 'two or more days off'; },
-    test:function(x, c){ if (x.rs == null) return false; return c[1] === '2' ? x.rs >= 2 : x.rs === +c[1]; } }
+  rest: { name:function(){ return 'Days off before the game'; }, def:function(){ return ['0']; }, opts:function(P){ return [P.rest.map(function(r){ return [r[0], r[1]]; })]; },
+    say:function(c, P){ return P.rest[+c[1]][2]; }, test:function(x, c, ov, P){ var r = P.rest[+c[1]]; return x.rs != null && x.rs >= r[3] && x.rs <= r[4]; } }
 };
-var CS_GROUPS = [['Form', ['hit', 'avg']], ['Line and price', ['lnmin', 'lnmax', 'min$', 'max$']], ['Attempts', ['att', 'attt']], ['Role', ['mins', 'trend', 'start']], ['Matchup', ['opp', 'pace', 'total', 'spread', 'venue', 'rest']]];
-var CS_TWICE = { hit:2, att:3, attt:3 };                 // these can be asked more than once: last 5 and last 20, shots and threes
+var CS_GROUPS = [['Form', ['hit', 'avg']], ['Line and price', ['lnmin', 'lnmax', 'min$', 'max$']], ['*', ['att', 'attt']], ['Role', ['mins', 'trend', 'start']], ['Matchup', ['opp', 'pace', 'extra', 'total', 'spread', 'win', 'venue', 'rest']]];
+var CS_TWICE = { hit:2, att:3, attt:3 };                 // these can be asked more than once: last 5 and last 20, targets and depth
+function csHas(P, k){ var K = Object.prototype.hasOwnProperty.call(CS_KINDS, k) ? CS_KINDS[k] : null; return K && (!K.only || K.only(P)) ? K : null; }
+/* One condition cut back to values this page offers, a choice at a time, since a later choice can
+   depend on an earlier one. */
+function csCondClean(P, x){
+  var K = csHas(P, x[0]), c = [x[0]], n = K.opts(P, c).length;
+  for (var i = 0; i < n; i++){
+    var os = K.opts(P, c)[i], hit = os.filter(function(o){ return String(o[0]) === String(x[i + 1]); })[0];
+    c.push(hit ? hit[0] : K.def(P, c)[i]);
+  }
+  return c;
+}
 /* Some facts were not saved from the start of the season. The first date a column holds anything. */
-function csSince(col){
-  var F = state.custom; if (!F || !F.cols) return null; F._since = F._since || {};
+function csSince(k, col){
+  var F = csFile(k); if (!F) return null; F._since = F._since || {};
   if (F._since[col] === undefined){ var a = F.cols[col] || [], i = 0; while (i < a.length && a[i] == null) i++; F._since[col] = i < a.length ? F.dates[F.cols.d[i]] : null; }
   return F._since[col];
 }
-var CS_EXAMPLES = [
-  { n:'In form at a fair price', s:'over', m:[], c:[['hit', 10, 70], ['min$', 1.8]] },
-  { n:'Soft matchup, minutes up', s:'over', m:[], c:[['opp', 'most', 10], ['trend', 'up']] },
-  { n:'Line above his average', s:'under', m:['points'], c:[['avg', 10], ['mins', 25]] } ];
 /* A rule from storage or from a link is only ever values this page offers. */
 function csClean(r){
   if (!r || typeof r !== 'object') return null;
-  var ids = CS_MK.map(function(m){ return m[0]; }), seen = {};
+  var k = Object.prototype.hasOwnProperty.call(CS_SP, r.k) ? r.k : 'nba', P = CS_SP[k], ids = P.mk.map(function(m){ return m[0]; }), seen = {};
   var c = (Array.isArray(r.c) ? r.c : []).map(function(x){
-    var K = Array.isArray(x) && Object.prototype.hasOwnProperty.call(CS_KINDS, x[0]) ? CS_KINDS[x[0]] : null; if (!K) return null;
+    if (!Array.isArray(x) || !csHas(P, x[0])) return null;
     seen[x[0]] = (seen[x[0]] || 0) + 1; if (seen[x[0]] > (CS_TWICE[x[0]] || 1)) return null;
-    return [x[0]].concat(K.opts.map(function(os, i){ var hit = os.filter(function(o){ return String(o[0]) === String(x[i + 1]); })[0]; return hit ? hit[0] : K.def[i]; }));
+    if (x[0] === 'att' && x.length === 3) x = [x[0], x[1], 'min', x[2]];                 // saved before "at most" was a choice
+    return csCondClean(P, x);
   }).filter(Boolean).slice(0, CS_MAX_CONDS);
-  return { n:String(r.n == null ? '' : r.n).slice(0, 40), s:r.s === 'under' ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0; }), c:c };
+  return { k:k, n:String(r.n == null ? '' : r.n).slice(0, 40), s:r.s === 'under' ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0; }), c:c };
 }
-function csRuleKey(r){ return JSON.stringify([r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()]); }
-function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c])); }
-function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3] }) : null; } catch(e){ return null; } }
+function csRuleKey(r){ return JSON.stringify([r.k, r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()]); }
+function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c, r.k])); }
+function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3], k:a[4] }) : null; } catch(e){ return null; } }
 var CS_MEM = null;
-function csSaved(){
-  if (CS_MEM) return CS_MEM;
-  var a = null; try { a = JSON.parse(localStorage.getItem(CS_KEY) || '[]'); } catch(e){}
-  CS_MEM = (Array.isArray(a) ? a : []).map(function(x){ var r = csClean(x); if (!r) return null; r.id = String((x && x.id) || '').replace(/[^a-z0-9]/gi, '') || csId(); r.at = /^\d{4}-\d\d-\d\d$/.test(x.at) ? x.at : csTodayEt(); return r; }).filter(Boolean).slice(0, CS_MAX_SAVED);
-  return CS_MEM;
+function csSaved(k){
+  if (!CS_MEM){
+    var a = null; try { a = JSON.parse(localStorage.getItem(CS_KEY) || '[]'); } catch(e){}
+    CS_MEM = (Array.isArray(a) ? a : []).map(function(x){ var r = csClean(x); if (!r) return null; r.id = String((x && x.id) || '').replace(/[^a-z0-9]/gi, '') || csId(); r.at = /^\d{4}-\d\d-\d\d$/.test(x.at) ? x.at : csTodayDt(r.k); return r; }).filter(Boolean).slice(0, CS_MAX_SAVED);
+  }
+  return k ? CS_MEM.filter(function(r){ return r.k === k; }) : CS_MEM;
 }
-function csStore(){ try { localStorage.setItem(CS_KEY, JSON.stringify(csSaved())); return true; } catch(e){ return false; } }
+function csStore(){ csBump(); try { localStorage.setItem(CS_KEY, JSON.stringify(csSaved())); return true; } catch(e){ return false; } }
+/* The game page keeps who has fired on it; a signal saved, changed or deleted, or a file landing, makes that stale. */
+function csBump(){ Object.keys(CS_SP).forEach(function(k){ var b = ((state.sports[k] || {}).idx || {}).bk; if (b) Object.keys(b).forEach(function(x){ if (/\|sig$/.test(x)) delete b[x]; }); }); }
 function csId(){ return Math.random().toString(36).slice(2, 10); }
-function csEt(ms){ return new Date(ms - 5 * 3600e3).toISOString().slice(0, 10); }      // the date the game logs file a game under
-function csTodayEt(){ return csEt(Date.now()); }
+var CS_TZ = { nbl:10 };                                                             // the rest are filed by US eastern date
+function csDt(k, ms){ return new Date(ms + (CS_TZ[k] || -5) * 3600e3).toISOString().slice(0, 10); }      // the date the game logs file a game under
+function csTodayDt(k){ return csDt(k, Date.now()); }
+/* Two tiles can share a name, and his signal must never borrow the record of the site's tile. */
+function csTitle(r){
+  var n = r.n || 'Untitled', site = CREW_UNIVERSAL.indexOf(n) >= 0 || Object.keys(SIG_REC.byTile || {}).some(function(x){ return x.split('|')[1] === n; });
+  var same = csSaved(r.k).filter(function(x){ return (x.n || 'Untitled') === n; }), i = same.map(function(x){ return x.id; }).indexOf(r.id);
+  return n + (site ? ' (yours)' : '') + (i > 0 ? ' ' + (i + 1) : '');
+}
 function csView(){
   var v = state.view.cs = state.view.cs || {};
-  if (!v.rule) v.rule = { n:'', s:'over', m:[], c:[] };
+  if (!v.rule) v.rule = { k:CS_SP[state.view.crewSport] ? state.view.crewSport : 'nba', n:'', s:'over', m:[], c:[] };
   if (!v.tried) v.tried = {};
   return v;
 }
-function loadCustom(){
-  var N = state.sports.nba;
-  if (N && N.status === 'ready' && !N.t2) loadTier2('nba');
-  if (state.custom || state.customLoading) return;
-  state.customLoading = true;
-  fetch('/data/custom_nba.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
-    .then(function(j){ csSet(j); render(); }).catch(function(){ csSet(null); render(); });
+function csFile(k){ var F = (state.customs || {})[k]; return F && !F.missing ? F : null; }
+function loadCustom(k){
+  if (state.view.active[k]) ensureSport(k);
+  var C = state.customs = state.customs || {}, L = state.customsLoading = state.customsLoading || {};
+  if (C[k] || L[k]) return;
+  L[k] = true;
+  fetch('/data/custom_' + k + '.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(j){ csSet(j, k); render(); }).catch(function(){ csSet(null, k); render(); });
 }
-function csSet(j){ state.custom = j && j.cols && j.now ? j : { missing:true }; state.customLoading = false; CS_CACHE = {}; }
-var CS_CACHE = {};
+function csSet(j, k){ k = k || 'nba'; (state.customs = state.customs || {})[k] = j && j.cols && j.now ? j : { missing:true }; (state.customsLoading = state.customsLoading || {})[k] = false; CS_CACHE = {}; CS_NOW = {}; csBump(); }
+var CS_CACHE = {}, CS_NOW = {};
 function csPass(rule, x){
-  var ov = rule.s === 'over';
-  for (var i = 0; i < rule.c.length; i++) if (!CS_KINDS[rule.c[i][0]].test(x, rule.c[i], ov)) return false;
+  var ov = rule.s === 'over', P = csP(rule);
+  for (var i = 0; i < rule.c.length; i++) if (!CS_KINDS[rule.c[i][0]].test(x, rule.c[i], ov, P)) return false;
   return true;
 }
+/* "Any market" leaves out an anytime scorer: its prices are long and mostly lose, and mixed in with
+   two-way lines it would drown them. Asked for by name, it is there. */
+function csWants(rule, m){ return rule.m.length ? rule.m.indexOf(m) >= 0 : !(csP(rule).one || {})[m]; }
 /* Run a rule over the settled lines. `from` keeps only games after that date. */
 function csRun(rule, from){
-  var F = state.custom; if (!F || F.missing) return null;
+  var F = csFile(rule.k); if (!F) return null;
   var key = csRuleKey(rule) + '|' + (from || ''); if (CS_CACHE[key]) return CS_CACHE[key];
-  var C = F.cols, ov = rule.s === 'over', want = {}, all = !rule.m.length;
-  F.markets.forEach(function(m, i){ want[i] = all || rule.m.indexOf(m) >= 0; });
-  var facts = ['ln', 'o', 'u', 'h5', 'h10', 'h20', 'av', 'op', 'mn', 'mt', 'hm', 'rs', 'a0', 'a1', 'a2', 't0', 't1', 't2', 'ls', 'pc', 'tt', 'sp'].map(function(k){ return [k, C[k] || []]; });
+  var C = F.cols, ov = rule.s === 'over', want = {};
+  F.markets.forEach(function(m, i){ want[i] = csWants(rule, m); });
+  var facts = Object.keys(C).filter(function(k){ return !/^[dpmw]$/.test(k); }).map(function(k){ return [k, C[k]]; });
   var needs = rule.c.map(function(c){ return CS_KINDS[c[0]].needs; }).filter(Boolean);
   var x = { teams:F.teams }, n = 0, w = 0, ret = 0, sum = 0, bn = 0, bret = 0, hits = [], games = {}, half = Math.floor(F.dates.length / 2), H = [[0, 0], [0, 0]];
   for (var i = 0; i < F.n; i++){
     if (!want[C.m[i]] || (from && F.dates[C.d[i]] <= from)) continue;
-    var pr = (ov ? C.o[i] : C.u[i]) / 100, won = C.w[i] === (ov ? 1 : 0), r = won ? pr - 1 : -1;
+    var pr = (ov ? C.o[i] : C.u[i]) / 100; if (!pr) continue;                          // an anytime scorer nobody priced the other way
+    var won = C.w[i] === (ov ? 1 : 0), r = won ? pr - 1 : -1;
     for (var q = 0; q < facts.length; q++) x[facts[q][0]] = facts[q][1][i];
     // a rule on the game total is compared with the games that had one saved, not the whole season
     var known = true; for (var z = 0; z < needs.length; z++) if (x[needs[z]] == null) known = false;
@@ -27970,64 +28045,80 @@ function csRun(rule, from){
   G.forEach(function(g){ var t = 0; games[g].forEach(function(r){ t += r - mean; }); vs += t * t; });
   var se = n ? Math.sqrt(vs) / n : 0, base = bn ? bret / bn : 0;
   var out = { n:n, w:w, roi:mean * 100, price:n ? sum / n : null, games:G.length, base:base * 100, baseN:bn, lo:(base - 2 * se) * 100, hi:(base + 2 * se) * 100,
-    thin:needs.map(csSince).filter(Boolean).sort().slice(-1)[0] || null, halves:H.map(function(h){ return { n:h[0], roi:h[0] ? h[1] / h[0] * 100 : null }; }), rows:hits.slice(-8).reverse() };
+    thin:needs.map(function(c){ return csSince(rule.k, c); }).filter(Boolean).sort().slice(-1)[0] || null, halves:H.map(function(h){ return { n:h[0], roi:h[0] ? h[1] / h[0] * 100 : null }; }), rows:hits.slice(-8).reverse() };
   var ks = Object.keys(CS_CACHE); if (ks.length > 60) CS_CACHE = {};
   return (CS_CACHE[key] = out);
 }
-/* Today's main lines with the same facts the file's rows carry. The best price any of the reader's
-   bookmakers has on each line, then the two-sided line whose prices are closest together. */
-function csToday(){
-  var F = state.custom, S = state.sports.nba; if (!F || F.missing || !S || S.t2 !== 'ready') return null;
-  var od = S.data.odds || {}, now = Date.now(), next = {};
+/* The coming games' main lines with the same facts the file's rows carry. The best price any of the
+   reader's bookmakers has on each line, then the two-sided line whose prices are closest together.
+   Kept for a minute, since every saved signal on every page asks for it. */
+function csToday(k){
+  k = k || 'nba';
+  var F = csFile(k), S = state.sports[k], P = CS_SP[k]; if (!F || !S || S.t2 !== 'ready') return null;
+  var od = S.data.odds || {}, now = Date.now(), was = CS_NOW[k], min = Math.floor(now / 60e3);
+  if (was && was.F === F && was.od === od && was.fx === S.data.fixture && was.min === min) return was.out;
+  var next = {};
   (asArray(S.data.fixture) || []).forEach(function(g){
-    var ms = Date.parse(g.utc); if (!(ms > now) || ms > now + 36 * 3600e3) return;
-    var mo = matchOddsFor('nba', g) || {}, tot = +(mo.total || {}).points, ln = mo.line || {};
+    var ms = gameStart(g).ms; if (!(ms > now) || ms > now + P.hours * 3600e3 || !g.home || !g.away) return;
+    var mo = null;
     [[g.home, g.away, 1], [g.away, g.home, 0]].forEach(function(t){ if (next[t[0]] && ms >= next[t[0]].ms) return;
-      var sp = t[2] ? ln.home : ln.away; next[t[0]] = { ms:ms, opp:t[1], home:t[2], tt:tot ? Math.round(tot * 10) : null, sp:sp != null ? Math.round(sp * 10) : null }; }); });
-  var by = {};
+      mo = mo || matchOddsFor(k, g) || {}; var tot = +(mo.total || {}).points, sp = (mo.line || {})[t[2] ? 'home' : 'away'], ml = +(mo.h2h || {})[t[2] ? 'home' : 'away'];
+      next[t[0]] = { g:g, ms:ms, opp:t[1], home:t[2], tt:tot ? Math.round(tot * 10) : null, sp:sp != null ? Math.round(sp * 10) : null, ml:ml ? Math.round(ml * 100) : null }; }); });
+  // his team is the roster's: the logs only know who he last played for, which a trade makes wrong
+  var roster = (S.idx || {}).byName || {}, teamOf = function(p){ var t = (roster[p] || {}).team; return t && F.last[t] ? t : F.now[p].t; };
+  var by = {}, one = P.one || {}, mi = {}; F.markets.forEach(function(m, i){ mi[m] = i; });
   (od.lines || []).concat(od.alt || []).concat(od.books || []).forEach(function(o){
-    var ln = +o.line; if (!CS_PARTS[o.market] || !(Math.abs(ln % 1) === 0.5) || !F.now[o.player] || !next[F.now[o.player].t]) return;
+    var ln = +o.line; if (!o || mi[o.market] == null || !(Math.abs(ln % 1) === 0.5) || (one[o.market] && ln !== 0.5) || !F.now[o.player] || !next[teamOf(o.player)]) return;
     var L = ((by[o.player + '|' + o.market] = by[o.player + '|' + o.market] || {})[ln] = by[o.player + '|' + o.market][ln] || { p:o.player, m:o.market, line:ln, over:0, under:0 });
     if (+o.over > L.over){ L.over = +o.over; L.overBook = o.overBook || o.book || ''; }
     if (+o.under > L.under){ L.under = +o.under; L.underBook = o.underBook || o.book || ''; } });
-  return Object.keys(by).map(function(k){
-    var best = null; Object.keys(by[k]).map(Number).sort(function(a, b){ return a - b; }).forEach(function(l){ var o = by[k][l]; if (o.over && o.under && (!best || Math.abs(o.over - o.under) < Math.abs(best.over - best.under) - 1e-9)) best = o; });
+  var out = Object.keys(by).map(function(id){
+    var best = null; Object.keys(by[id]).map(Number).sort(function(a, b){ return a - b; }).forEach(function(l){ var o = by[id][l];
+      if (one[o.m] ? o.over : o.over && o.under && (!best || Math.abs(o.over - o.under) < Math.abs(best.over - best.under) - 1e-9)) best = o; });
     if (!best) return null;
-    var P = F.now[best.p], g = next[P.t], parts = CS_PARTS[best.m], add = function(a){ return parts.reduce(function(t, i){ return t + a[i]; }, 0); };
-    var vals = P.g.map(add), hit = function(n){ return vals.length >= n ? vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; };
-    var rk = F.opp[g.opp + '|' + P.pos], last = F.last[P.t];
-    best.x = { teams:F.teams, ln:Math.round(best.line * 10), o:Math.round(best.over * 100), u:Math.round(best.under * 100), h5:hit(5), h10:hit(10), h20:hit(20),
-      av:P.n >= F.minGames ? Math.round(add(P.s) / P.n * 10) : null, op:rk ? rk[F.markets.indexOf(best.m)] : null, mn:P.mn, mt:P.mt, hm:g.home, tt:g.tt, sp:g.sp, ls:P.ls == null ? null : P.ls, pc:(F.pace || {})[g.opp] || null,
-      rs:last ? Math.min(3, Math.max(0, Math.round((Date.parse(csEt(g.ms)) - Date.parse(last)) / 864e5) - 1)) : null };
-    [0, 1, 2].forEach(function(i){ best.x['a' + i] = P.a ? P.a[i] : null; best.x['t' + i] = P.at ? P.at[i] : null; });
-    best.team = P.t; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = P.pos;
+    var N = F.now[best.p], tm = teamOf(best.p), g = next[tm], parts = (P.parts || {})[best.m] || [F.base.indexOf(best.m)], add = function(a){ return parts.reduce(function(t, i){ return t + a[i]; }, 0); };
+    var vals = N.g.map(add), rk = F.opp[g.opp + '|' + N.pos], last = F.last[tm], nz = function(v){ return v == null ? null : v; };
+    var x = { teams:F.teams, ln:Math.round(best.line * 10), o:Math.round(best.over * 100), u:Math.round(best.under * 100), av:N.n >= F.minGames ? Math.round(add(N.s) / N.n * 10) : null,
+      op:rk ? rk[mi[best.m]] : null, mn:N.mn, mt:N.mt, hm:g.home, tt:g.tt, sp:g.sp, ml:g.ml, ls:nz(N.ls), pc:nz((F.pace || {})[g.opp]), px:nz((F.extra || {})[g.opp]),
+      rs:last ? Math.min(P.cap, Math.max(0, Math.round((Date.parse(csDt(k, g.ms)) - Date.parse(last)) / 864e5) - 1)) : null };
+    P.wins.forEach(function(n){ x['h' + n] = vals.length >= n ? vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; });
+    P.vol.forEach(function(v, i){ x['a' + i] = N.a ? nz(N.a[i]) : null; x['t' + i] = N.at ? nz(N.at[i]) : null; });
+    best.x = x; best.team = tm; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = N.pos; best.g = g.g;
     return best;
   }).filter(Boolean);
+  CS_NOW[k] = { F:F, od:od, fx:S.data.fixture, min:min, out:out };
+  return out;
 }
-function csLive(rule, T){ T = T || csToday(); return !T ? null : T.filter(function(o){ return (!rule.m.length || rule.m.indexOf(o.m) >= 0) && csPass(rule, o.x); }).sort(function(a, b){ return a.ms - b.ms || (a.p < b.p ? -1 : a.p > b.p ? 1 : a.m < b.m ? -1 : 1); }); }
-function csMkName(m){ return (CS_MK.filter(function(x){ return x[0] === m; })[0] || [m, m])[1]; }
-function csSay(r){ return (r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(csMkName).join(', ') : 'any market') + (r.c.length ? ': ' + r.c.map(function(c){ return CS_KINDS[c[0]].say(c); }).join(', ') : ''); }
+/* Who fits: everywhere, or in one game. null while there is nothing to judge by yet. */
+function csLive(rule, g){
+  var T = csToday(rule.k); if (!T) return null;
+  return T.filter(function(o){ return csWants(rule, o.m) && (rule.s === 'over' ? o.over : o.under) && (!g || (o.g.home === g.home && o.g.away === g.away && o.ms === gameStart(g).ms)) && csPass(rule, o.x); })
+    .sort(function(a, b){ return a.ms - b.ms || (a.p < b.p ? -1 : a.p > b.p ? 1 : a.m < b.m ? -1 : 1); });
+}
+function csMkName(k, m){ return (CS_SP[k].mk.filter(function(x){ return x[0] === m; })[0] || [m, m])[1]; }
+function csSayC(r){ var P = csP(r); return r.c.map(function(c){ return CS_KINDS[c[0]].say(c, P); }).join(', '); }
+function csSay(r){ return (r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(function(m){ return csMkName(r.k, m); }).join(', ') : 'any market') + (r.c.length ? ': ' + csSayC(r) : ''); }
 function csPct(v){ return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(1) + '%'; }
-function csBetTxt(m, line, s){ return (s === 'over' ? 'Over ' : 'Under ') + line + ' ' + csMkName(m); }
+function csBetTxt(k, m, line, s){ return (CS_SP[k].one || {})[m] ? (s === 'over' ? csMkName(k, m) : 'No ' + csMkName(k, m).toLowerCase()) : (s === 'over' ? 'Over ' : 'Under ') + line + ' ' + csMkName(k, m); }
 function csBuilder(){
-  var v = csView(), r = v.rule, used = {}; r.c.forEach(function(c){ used[c[0]] = (used[c[0]] || 0) + 1; });
+  var v = csView(), r = v.rule, P = csP(r), used = {}; r.c.forEach(function(c){ used[c[0]] = (used[c[0]] || 0) + 1; });
   var sel = function(opts, cur, call, label){ return '<select class="gg-sel" aria-label="' + esc(label) + '" onchange="' + call + '">' + opts.map(function(o){ return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === String(cur) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>'; };
-  return '<div class="cs-box"><div class="cs-k">Side</div><div class="fan-seg cs-side">' + [['over','Over'],['under','Under']].map(function(o){ return '<button type="button" class="' + (r.s === o[0] ? 'on' : '') + '" aria-pressed="' + (r.s === o[0]) + '" onclick="LAB.csSide(\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'
-    + '<div class="cs-k">Markets</div><div class="cs-chips"><button type="button" class="cs-chip' + (r.m.length ? '' : ' on') + '" aria-pressed="' + !r.m.length + '" onclick="LAB.csMkt(null)">Any</button>'
-    + CS_MK.map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
+  var seg = function(os, cur, fn){ return '<div class="fan-seg cs-side">' + os.map(function(o){ return '<button type="button" class="' + (cur === o[0] ? 'on' : '') + '" aria-pressed="' + (cur === o[0]) + '" onclick="LAB.' + fn + '(\'' + o[0] + '\')">' + o[1] + '</button>'; }).join('') + '</div>'; };
+  return '<div class="cs-box"><div class="cs-two"><div><div class="cs-k">Sport</div>' + seg(Object.keys(CS_SP).map(function(k){ return [k, SPORTS[k].name]; }), r.k, 'csSport') + '</div><div><div class="cs-k">Side</div>' + seg([['over','Over'],['under','Under']], r.s, 'csSide') + '</div></div>'
+    + '<div class="cs-k">Markets</div><div class="cs-chips"><button type="button" class="cs-chip' + (r.m.length ? '' : ' on') + '" aria-pressed="' + !r.m.length + '" onclick="LAB.csMkt(null)">Any' + (P.one ? ' over/under' : '') + '</button>'
+    + P.mk.map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
     + '<div class="cs-k">Conditions <span>' + r.c.length + ' of ' + CS_MAX_CONDS + ', all must be true</span></div>'
-    + r.c.map(function(c, i){ var K = CS_KINDS[c[0]];
-        var since = K.needs && csSince(K.needs);
-        return '<div class="cs-cond"><b>' + esc(K.name) + (K.needs ? '<i>' + (since ? 'saved since ' + esc(csDay(since)) + ' only' : 'none saved yet') + '</i>' : '') + '</b><span>' + K.opts.map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', K.name); }).join('') + '</span>'
-          + '<button type="button" class="cs-x" aria-label="Take off: ' + esc(K.name) + '" onclick="LAB.csCondOff(' + i + ')">\u2715</button></div>'; }).join('')
+    + r.c.map(function(c, i){ var K = CS_KINDS[c[0]], nm = K.name(P), since = K.needs && csSince(r.k, K.needs);
+        return '<div class="cs-cond"><b>' + esc(nm) + (K.needs ? '<i>' + (since ? 'saved since ' + esc(csDay(since)) + ' only' : 'none saved yet') + '</i>' : '') + '</b><span>' + K.opts(P, c).map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', nm); }).join('') + '</span>'
+          + '<button type="button" class="cs-x" aria-label="Take off: ' + esc(nm) + '" onclick="LAB.csCondOff(' + i + ')">\u2715</button></div>'; }).join('')
     + (r.c.length < CS_MAX_CONDS ? '<select class="gg-sel cs-add" aria-label="Add a condition" onchange="LAB.csCondAdd(this.value)"><option value="">+ Add a condition</option>'
-        + CS_GROUPS.map(function(g){ var ks = g[1].filter(function(k){ return (used[k] || 0) < (CS_TWICE[k] || 1); }); return ks.length ? '<optgroup label="' + g[0] + '">' + ks.map(function(k){ return '<option value="' + k + '">' + esc(CS_KINDS[k].name) + '</option>'; }).join('') + '</optgroup>' : ''; }).join('') + '</select>' : '')
+        + CS_GROUPS.map(function(g){ var ks = g[1].filter(function(k){ return csHas(P, k) && (used[k] || 0) < (CS_TWICE[k] || 1); }); return ks.length ? '<optgroup label="' + (g[0] === '*' ? P.volName : g[0]) + '">' + ks.map(function(k){ return '<option value="' + k + '">' + esc(CS_KINDS[k].name(P)) + '</option>'; }).join('') + '</optgroup>' : ''; }).join('') + '</select>' : '')
     + '</div>';
 }
 function csResult(rule, R, title, since){
   var need = CS_MIN - R.n, t = function(k, b, i){ return '<div class="fan-t"><span>' + k + '</span><b>' + b + '</b><i>' + i + '</i></div>'; };
-  var rowTxt = function(i){ var F = state.custom, C = F.cols, ov = rule.s === 'over', won = C.w[i] === (ov ? 1 : 0);
-    return '<li class="' + (won ? 'won' : '') + '"><b>' + esc(F.players[C.p[i]]) + '</b> ' + esc(csBetTxt(F.markets[C.m[i]], C.ln[i] / 10, rule.s)) + ' at $' + ((ov ? C.o[i] : C.u[i]) / 100).toFixed(2) + '<i>' + (won ? 'Hit' : 'Missed') + ' \u00b7 ' + esc(csDay(F.dates[C.d[i]])) + '</i></li>'; };
+  var rowTxt = function(i){ var F = csFile(rule.k), C = F.cols, ov = rule.s === 'over', won = C.w[i] === (ov ? 1 : 0);
+    return '<li class="' + (won ? 'won' : '') + '"><b>' + esc(F.players[C.p[i]]) + '</b> ' + esc(csBetTxt(rule.k, F.markets[C.m[i]], C.ln[i] / 10, rule.s)) + ' at $' + ((ov ? C.o[i] : C.u[i]) / 100).toFixed(2) + '<i>' + (won ? 'Hit' : 'Missed') + ' \u00b7 ' + esc(csDay(F.dates[C.d[i]])) + '</i></li>'; };
   if (!R.n) return '<div class="mk-sec fan-sec"><h2>' + title + '</h2><div class="sig-empty">' + (since ? 'Nothing has settled since you saved it. Games count from the day after.' : 'No settled bet this season fits all of that. Take a condition off or loosen one.') + '</div></div>';
   var held = need > 0, inRange = R.roi >= R.lo && R.roi <= R.hi;
   return '<div class="mk-sec fan-sec"><h2>' + title + '<span>' + R.n.toLocaleString() + (R.n === 1 ? ' bet' : ' bets') + '</span></h2><div class="fan-ts" style="margin-top:0">'
@@ -28035,7 +28126,7 @@ function csResult(rule, R, title, since){
     + t('Return', held ? 'Not yet' : csPct(R.roi), held ? 'shows at ' + CS_MIN + ' bets, ' + need + ' to go' : 'on level stakes at the best price')
     + t('Every ' + (rule.s === 'over' ? 'over' : 'under') + ' in ' + (rule.m.length ? 'these markets' : 'any market'), csPct(R.base), R.baseN.toLocaleString() + ' bets, no conditions' + (R.thin ? ', since ' + csDay(R.thin) : ''))
     + t('Luck alone', held ? '\u2014' : csPct(R.lo) + ' to ' + csPct(R.hi), held ? 'too few bets to say' : 'where a rule with no logic usually lands at this size') + '</div>'
-    + '<div class="cs-read">' + (held ? 'Too few to judge. Short runs swing hard: when we picked 100 bets at random 200 times, the best set returned +18% with no logic behind it.'
+    + '<div class="cs-read">' + (held ? 'Too few to judge. Short runs swing hard: when we picked 100 NBA bets at random 200 times, the best set returned +18% with no logic behind it.'
         : inRange ? 'That is inside the range luck alone would produce, so this rule has not shown anything yet.'
         : R.roi > R.hi && R.roi <= 0 ? 'That is better than luck alone usually manages, but it still lost money.'
         : R.roi > R.hi ? 'That is better than luck alone usually manages. It can still be luck, more so the more versions you try, so watch what it does after you save it.'
@@ -28044,83 +28135,115 @@ function csResult(rule, R, title, since){
     + '<details class="cs-last"><summary>Last ' + R.rows.length + ' to settle</summary><ul>' + R.rows.map(rowTxt).join('') + '</ul></details></div>';
 }
 function csDay(d){ var a = String(d).split('-'); return (+a[2]) + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+a[1] - 1]; }
-function csFacts(o, s, rule){
-  var x = o.x, ov = s === 'over', out = [], asks = {}; (rule ? rule.c : []).forEach(function(c){ asks[c[0] + (c[0] === 'att' ? csAtt(c[1])[2] : c[0] === 'attt' ? csAtt(c[2])[2] : '')] = 1; });
-  if (x.h10 != null) out.push((ov ? x.h10 : 10 - x.h10) + ' of last 10'); else if (x.h5 != null) out.push((ov ? x.h5 : 5 - x.h5) + ' of last 5');
-  if (x.av != null) out.push('averages ' + (x.av / 10).toFixed(1));
-  if (x.op != null) out.push(o.opp + ' give up ' + (x.op <= x.teams / 2 ? (x.op === 1 ? 'the most' : fanOrd(x.op) + ' most') : (x.op >= x.teams ? 'the fewest' : fanOrd(x.teams + 1 - x.op) + ' fewest')) + ' to his position');
-  if (x.mt != null && Math.abs(x.mt) >= 30) out.push('minutes ' + (x.mt > 0 ? 'up ' : 'down ') + Math.abs(x.mt / 10).toFixed(1));
-  // and whatever else the rule asked about
-  CS_ATT.forEach(function(a){ var lv = x['a' + a[2]], tr = x['t' + a[2]];
-    if (asks['att' + a[2]] || asks['attt' + a[2]]) out.push((lv / 10).toFixed(1) + ' ' + a[1].toLowerCase() + ' a game' + (asks['attt' + a[2]] ? ', last 3 ' + (tr < 0 ? 'down ' : 'up ') + Math.abs(tr / 10).toFixed(1) : '')); });
-  if (asks.pace) out.push(o.opp + (x.pc <= x.teams / 2 ? ' ' + (x.pc === 1 ? '' : fanOrd(x.pc) + ' ') + 'fastest' : ' ' + (x.pc >= x.teams ? '' : fanOrd(x.teams + 1 - x.pc) + ' ') + 'slowest'));
+/* What to show beside a name: his form, the matchup, and whatever else the rule asked about. */
+function csFacts(o, rule){
+  var x = o.x, P = csP(rule), ov = rule.s === 'over', out = [], asks = {}, d1 = function(v){ return (Math.abs(v) / 10).toFixed(1); };
+  rule.c.forEach(function(c){ asks[c[0]] = 1; if (c[0] === 'att') asks['a' + csVol(P, c[1])] = 1; if (c[0] === 'attt') asks['a' + csVol(P, c[2])] = asks['t' + csVol(P, c[2])] = 1; });
+  var nth = function(v, hi, lo, end){ return v <= x.teams / 2 ? (v === 1 ? 'the ' : fanOrd(v) + ' ') + hi + end : (v >= x.teams ? 'the ' : fanOrd(x.teams + 1 - v) + ' ') + lo + end; };
+  if (x.av != null && !(P.one || {})[o.m]) out.push('averages ' + d1(x.av));
+  if (x.op != null) out.push(o.opp + ' give up ' + nth(x.op, 'most', 'fewest', ' to his position'));
+  if (x.mt != null && (asks.trend || Math.abs(x.mt) >= P.role[3] * 10)) out.push(P.role[1].toLowerCase() + ' ' + (x.mt < 0 ? 'down ' : 'up ') + d1(x.mt) + (P.role[4] === '%' ? ' points' : ''));
+  if (asks.mins) out.push(d1(x.mn) + (P.role[4] === '%' ? '% of the snaps' : ' minutes a game'));
+  P.vol.forEach(function(v, i){ if (asks['a' + i]) out.push(csFill(v[2], (x['a' + i] < 0 ? '\u2212' : '') + d1(x['a' + i])) + (asks['t' + i] ? ', last ' + P.rec + ' ' + (x['t' + i] < 0 ? 'down ' : 'up ') + d1(x['t' + i]) : '')); });
+  if (asks.start) out.push(x.ls ? 'started his last game' : 'came off the bench last game');
+  if (asks.pace) out.push(P.pace[0] + ': ' + nth(x.pc, P.pace[1], P.pace[2], ''));
+  if (asks.extra) out.push(o.opp + ': ' + nth(x.px, 'most', 'fewest', ' ' + P.extra[1]));
   if (asks.total) out.push('game total ' + (x.tt / 10));
   if (asks.spread) out.push(o.team + ' ' + (x.sp > 0 ? '+' : x.sp < 0 ? '\u2212' : '') + Math.abs(x.sp / 10));
-  return out.join(' \u00b7 ');
+  if (asks.win) out.push(o.team + ' $' + (x.ml / 100).toFixed(2) + ' to win');
+  if (asks.rest) out.push(x.rs === 0 ? 'back to back' : x.rs + (x.rs === 1 ? ' day off' : ' days off'));
+  return out;
 }
-function csLiveBlock(rule){
-  var L = csLive(rule), S = state.sports.nba;
-  if (!L) return '<div class="mk-sec fan-sec"><h2>Today</h2><div class="sig-empty">' + (S && S.status === 'ready' ? 'Loading today\u2019s NBA prices\u2026' : 'NBA prices are not loaded. Check NBA is switched on in settings.') + '</div></div>';
-  var show = csView().more ? L : L.slice(0, CS_SHOW);
-  return '<div class="mk-sec fan-sec"><h2>Fits today<span>' + L.length + '</span></h2>'
-    + (!L.length ? '<div class="sig-empty">Nobody fits it in the next 36 hours of priced games.</div>'
-      : '<div class="mk-dim">Who fits the rule in the next 36 hours, at the best price from your bookmakers. A list of matches, not picks.</div><div class="cs-live">' + show.map(function(o){
-        var ov = rule.s === 'over';
-        return '<button type="button" class="cs-row" onclick="LAB.player(\'nba\',\'' + jsq(o.p) + '\')"><span class="cs-w"><b>' + esc(o.p) + '</b><i>' + esc((o.home ? o.opp + ' @ ' + o.team : o.team + ' @ ' + o.opp) + ' \u00b7 ' + csTime(o.ms)) + '</i></span>'
-          + '<span class="cs-b"><b>' + esc(csBetTxt(o.m, o.line, rule.s)) + '</b><i>' + esc(csFacts(o, rule.s, rule)) + '</i></span>'
-          + '<span class="cs-p"><b>$' + (ov ? o.over : o.under).toFixed(2) + '</b><i>' + esc(ov ? o.overBook : o.underBook) + '</i></span></button>'; }).join('') + '</div>'
-        + (L.length > show.length ? '<div class="fan-bar1" style="margin-top:10px"><button type="button" class="fan-btn x" onclick="LAB.csMore()">Show all ' + L.length + '</button></div>' : '')) + '</div>';
+/* A match drawn as every other Degen row is, so the slip and deep-dive buttons work on it. */
+function csRow(o, rule){
+  var k = rule.k, ov = rule.s === 'over', P = csP(rule), odds = ov ? o.over : o.under, book = ov ? o.overBook : o.underBook, p = ((state.sports[k].idx || {}).byName || {})[o.p] || { name:o.p, team:o.team };
+  var w = o.x['h' + P.wins[1]] != null ? P.wins[1] : P.wins[0], h = o.x['h' + w];
+  return '<div class="gl-row" onclick="LAB.player(\'' + k + '\',\'' + jsq(o.p) + '\')">'
+    + rowBtns(k, { name:o.p, mkt:o.m, line:o.line, side:rule.s, odds:odds, book:book, opp:o.opp, team:o.team, label:csMkName(k, o.m) }) + playerImgP(k, p, 28)
+    + '<div class="gl-left"><div class="gl-nm"><b>' + esc(o.p) + '</b><span class="gl-tag">' + esc((o.pos ? o.pos + ' \u00b7 ' : '') + (o.home ? o.opp + ' @ ' + o.team : o.team + ' @ ' + o.opp) + ' \u00b7 ' + csTime(o.ms)) + '</span></div>'
+    + '<div class="gl-bet"><b>' + esc(csBetTxt(k, o.m, o.line, rule.s)) + '</b> \u00b7 $' + odds.toFixed(2) + ' ' + esc(book) + '</div>'
+    + '<div class="gl-why">' + csFacts(o, rule).map(function(t){ return '<span class="gl-chip">' + esc(t) + '</span>'; }).join('') + '</div></div>'
+    + '<div class="gl-right"><div class="gl-ev">' + (h == null ? '\u2014' : (ov ? h : w - h) + '/' + w) + '</div><div class="gl-evl">LAST ' + w + '</div></div></div>';
 }
 function csTime(ms){ try { return new Date(ms).toLocaleString('en-AU', { weekday:'short', hour:'numeric', minute:'2-digit' }); } catch(e){ return ''; } }
-function csTouch(){ var v = csView(); v.msg = null; v.copied = false; v.delAsk = false; v.more = false; csRedraw(); }
+/* His saved signals as tiles: on Degen Crew for the sports in view, or for one game. */
+function csMyTiles(k, g){
+  if (!csOn() || !CS_SP[k]) return [];
+  return csSaved(k).map(function(r){ var L = csLive(r, g); return { id:r.id, k:k, title:csTitle(r), icon:CS_ICON, desc:csSay(r), rule:r, n:L ? L.length : null, rows:(L || []).map(function(o){ return csRow(o, r); }) }; });
+}
+function csWarm(ks){ if (csOn()) ks.forEach(function(k){ if (CS_SP[k] && csSaved(k).length) loadCustom(k); }); }
+function csTileHtml(t, link){
+  return '<details class="sig-tile bld-card cs-mine" open><summary class="sig-head"><span class="sig-ico"><i class="ti ' + t.icon + '"></i></span><span><span class="sig-ttl">' + esc(t.title) + '</span><span class="sig-desc">' + esc(t.desc) + '</span></span>'
+    + '<span class="cs-yours">Yours</span><span class="sig-n">' + (t.n == null ? '\u2026' : t.n) + '</span></summary>' + t.rows.join('')
+    + (link ? '<div class="cs-more"><button type="button" class="fan-btn x" onclick="event.stopPropagation();LAB.csOpen(\'' + t.id + '\')">Its record</button></div>' : '') + '</details>';
+}
+/* On a game's own page, ahead of the site's tiles. */
+function csGameSection(k, g){
+  if (!csOn() || !CS_SP[k]) return '';
+  var T = csMyTiles(k, g), hit = T.filter(function(t){ return t.n; }), quiet = T.length - hit.length;
+  return '<div class="cs-game"><div class="dayband"><span>My signals</span></div>' + hit.map(function(t){ return csTileHtml(t, true); }).join('')
+    + '<div class="cs-gl">' + (T.length ? (T.some(function(t){ return t.n == null; }) ? 'Loading\u2026' : quiet ? (hit.length ? quiet + ' more of yours ' + (quiet === 1 ? 'has' : 'have') : quiet === 1 ? 'Your signal has' : 'Your ' + quiet + ' signals have') + ' nobody on this game.' : '') : 'Write your own signal and it fires here beside the others.')
+    + ' <button type="button" class="mk-link" onclick="LAB.csNew(\'' + k + '\')">+ New signal</button></div></div>';
+}
+function csLiveBlock(rule){
+  var L = csLive(rule), S = state.sports[rule.k], nm = SPORTS[rule.k].name, week = csP(rule).hours > 100;
+  if (!L) return '<div class="mk-sec fan-sec"><h2>Fits now</h2><div class="sig-empty">' + (state.view.active[rule.k] ? 'Loading ' + nm + ' prices\u2026' : nm + ' is switched off in settings, so its prices are not loaded.') + '</div></div>';
+  var all = csView().more, show = all ? L : L.slice(0, 25);
+  return '<div class="mk-sec fan-sec"><h2>Fits now<span>' + L.length + '</span></h2>'
+    + (!L.length ? '<div class="sig-empty">Nobody fits it in the ' + (week ? 'coming week' : 'next 36 hours') + ' of priced games.</div>'
+      : '<div class="mk-dim">Who fits the rule in the ' + (week ? 'coming week' : 'next 36 hours') + ', at the best price from your bookmakers. A list of matches, not picks.</div><div class="cs-live">' + show.map(function(o){ return csRow(o, rule); }).join('') + '</div>'
+        + (L.length > show.length ? '<div class="fan-bar1" style="margin-top:10px"><button type="button" class="fan-btn x" onclick="LAB.csMore()">Show all ' + L.length + '</button></div>' : '')) + '</div>';
+}
+function csTouch(){ var v = csView(); v.msg = null; v.copied = false; v.delAsk = false; v.more = false; v.edit = true; csRedraw(); }
 function csBody(){
-  var F = state.custom, v = csView(), r = v.rule;
-  if (!F) return '<div class="sig-empty">Loading the settled prices\u2026</div>';
-  if (F.missing || !F.n) return '<div class="sig-empty">The settled prices are not on the site yet. They are built once a day.</div>';
-  var cur = csSaved().filter(function(x){ return x.id === v.id; })[0], changed = cur && csRuleKey(cur) !== csRuleKey(r), blank = !r.c.length;
-  var key = csRuleKey(r); if (!blank && !(cur && !changed)) v.tried[key] = 1;
-  var tried = Object.keys(v.tried).length, R = csRun(r);
+  var v = csView(), r = v.rule, k = r.k, F = csFile(k), P = csP(r), nm = SPORTS[k].name;
+  var cur = csSaved().filter(function(x){ return x.id === v.id; })[0], changed = cur && csRuleKey(cur) !== csRuleKey(r), blank = !r.c.length, look = cur && !changed && !v.edit;
   var head = (v.msg ? '<div class="fan-msg" role="status">' + esc(v.msg) + '</div>' : '')
     + (v.shared ? '<div class="fan-shared"><b>This signal came from a link.</b><span>Save it to keep it. Your own signals are untouched.</span></div>' : '');
+  var tail = function(){ return '<div class="wo-hint fan-foot">Tested on ' + nm + ' main lines only: the two-sided line with the closest prices in the last pull before the start, at the best price any bookmaker had, so most people would have got slightly less. '
+      + (P.one ? 'Anytime scorers have no two-sided line, so those use the yes price. ' : '') + 'Every condition uses this season\u2019s games played before that day, so rules on a player\u2019s last ' + P.wins[2] + ' only have recent games to go on. ' + P.note + ' Players who sat out are left out. '
+      + 'Settled up to ' + esc(csDay(F.dates[F.dates.length - 1])) + '. Your signals are kept in this browser only and are not part of the site\u2019s signal record. A record is history, not a forecast.</div>'; };
+  var btn = function(t, call, plain){ return '<button type="button" class="fan-btn' + (plain ? ' x' : '') + '" onclick="' + call + '">' + t + '</button>'; };
+  if (look){
+    head += '<div class="cs-look"><h2>' + esc(csTitle(cur)) + '</h2><p>' + esc(nm + '. ' + csSay(cur)) + '.</p><div class="cs-save">' + btn('Edit', 'LAB.csEdit()') + btn(v.copied ? 'Link copied' : 'Copy link', 'LAB.csShare()', 1) + btn(v.delAsk ? 'Tap again to delete' : 'Delete', 'LAB.csDel()', 1) + '</div></div>';
+    if (!F) return head + csNoFile(k);
+    return head + csLiveBlock(r) + csResult(r, csRun(r, cur.at), 'Since you saved it, ' + esc(csDay(cur.at)), true) + csResult(r, csRun(r), 'This season so far', false) + tail();
+  }
   var save = '<div class="cs-save"><input class="fan-q" id="cs-name" type="text" maxlength="40" placeholder="Name your signal" aria-label="Name your signal" value="' + esc(r.n) + '" oninput="LAB.csName(this.value)">'
     + '<button type="button" class="fan-btn" onclick="LAB.csSave()"' + (blank ? ' disabled' : '') + '>' + (cur ? 'Save changes' : 'Save signal') + '</button>'
-    + (blank ? '' : '<button type="button" class="fan-btn x" onclick="LAB.csShare()">' + (v.copied ? 'Link copied' : 'Copy link') + '</button>')
-    + (cur ? '<button type="button" class="fan-btn x" onclick="LAB.csDel()">' + (v.delAsk ? 'Tap again to delete' : 'Delete') + '</button>' : '') + '</div>'
+    + (blank ? '' : btn(v.copied ? 'Link copied' : 'Copy link', 'LAB.csShare()', 1)) + (cur ? btn(v.delAsk ? 'Tap again to delete' : 'Delete', 'LAB.csDel()', 1) : '') + '</div>'
     + (changed ? '<div class="mk-dim">Saving a changed rule starts its \u201csince you saved it\u201d record again.</div>' : '');
-  var start = blank && !cur ? '<div class="cs-ex"><span class="mk-dim">Or start from an example. They show how it works; they are not recommendations.</span>' + CS_EXAMPLES.map(function(e, i){ return '<button type="button" class="fan-btn x" onclick="LAB.csExample(' + i + ')">' + esc(e.n) + '</button>'; }).join('') + '</div>' : '';
-  return head + csBuilder() + start + save
-    + (blank ? '<div class="sig-empty">Add a condition to test it on ' + F.n.toLocaleString() + ' settled NBA lines since ' + esc(csDay(F.dates[0])) + '.</div>'
-      : (cur && !changed ? csResult(r, csRun(r, cur.at), 'Since you saved it, ' + esc(csDay(cur.at)), true) : '')
-        + csResult(r, R, cur && !changed ? 'This season so far' : 'How it would have gone this season', false)
+  var start = blank && !cur ? '<div class="cs-ex"><span class="mk-dim">Or start from an example. They show how it works; they are not recommendations.</span>' + P.ex.map(function(e, i){ return btn(esc(e[0]), 'LAB.csExample(' + i + ')', 1); }).join('') + '</div>' : '';
+  head += csBuilder() + start + save;
+  if (!F) return head + csNoFile(k);
+  if (!blank && !(cur && !changed)) v.tried[csRuleKey(r)] = 1;
+  var tried = Object.keys(v.tried).length;
+  return head + (blank ? '<div class="sig-empty">Add a condition to test it on ' + F.n.toLocaleString() + ' settled ' + nm + ' lines since ' + esc(csDay(F.dates[0])) + '.</div>'
+      : csResult(r, csRun(r), 'How it would have gone this season', false)
         + (tried > 1 && !(cur && !changed) ? '<div class="mk-dim cs-tried">You have tried ' + tried + ' versions this visit. The more you try, the likelier one looks good by luck.</div>' : '')
-        + csLiveBlock(r))
-    + '<div class="wo-hint fan-foot">Tested on NBA main lines only: the two-sided line with the closest prices in the last pull before tip-off, at the best price any bookmaker had, so most people would have got slightly less. '
-      + 'Every condition uses this season\u2019s games played before that day, so rules with \u201clast 20\u201d only have recent games to go on. Pace is possessions a game estimated from the box scores. Players who sat out are left out. '
-      + 'Settled up to ' + esc(csDay(F.dates[F.dates.length - 1])) + '. Your signals are kept in this browser only and are not part of the site\u2019s signal record. A record is history, not a forecast.</div>';
+        + csLiveBlock(r)) + tail();
 }
-function csRedraw(){ var el = document.getElementById('cs-body'); if (el) el.innerHTML = csBody(); else render(); csRail(); }
-function csRailHtml(){
-  var v = csView(), T = csToday(), S = csSaved();
-  return '<div class="mk-rh">MY SIGNALS</div>' + bkRailBtn('+ New signal', !v.id, 'LAB.csNew()')
-    + (S.length ? S.map(function(r){ var L = T && csLive(r, T); return bkRailBtn(r.n || 'Untitled', v.id === r.id, "LAB.csOpen('" + r.id + "')", L ? L.length : null, 'fits today'); }).join('') : '<div class="mk-dim">Signals you save are listed here.</div>');
+function csNoFile(k){ return '<div class="sig-empty">' + ((state.customs || {})[k] ? 'The settled ' + SPORTS[k].name + ' prices are not on the site yet. They are built once a day.' : 'Loading the settled ' + SPORTS[k].name + ' prices\u2026') + '</div>'; }
+function csRedraw(){ var el = document.getElementById('cs-body'); loadCustom(csView().rule.k); if (el) el.innerHTML = csBody(); else render(); }
+/* The page a tile opens to, inside Degen Crew. crewTile is 'mine' for a new one, 'mine:<id>' for a saved one. */
+function csIsMine(open){ return csOn() && /^mine(:|$)/.test(open || ''); }
+function csPage(open){
+  var v = csView(), id = open.slice(5) || null;
+  if (id !== (v.id || null)){ var r = id && csSaved().filter(function(x){ return x.id === id; })[0]; if (r) csPick(r); else if (v.id) csBlank(); }      // arrived by a link or the Back button
+  loadCustom(v.rule.k);
+  return '<div class="mk-fan mk-cs">' + (v.id ? '' : '<div class="mk-hero fan-hero"><span class="fan-stage">Staging</span><h1>Write your own signal</h1><p>Pick a sport and some conditions, see how it would have gone this season, and who fits it now. Save it and it shows on Degen Crew and on each game\u2019s page. Research, not advice.</p></div>')
+    + '<div id="cs-body">' + csBody() + '</div></div>';
 }
-function csRail(){ var el = document.getElementById('cs-rail'); if (el) el.innerHTML = csRailHtml(); }
-function bkCustom(){
-  loadCustom();
-  var v = csView(), S = csSaved();
-  return '<div class="mk-shell mk-two"><aside class="mk-left" aria-label="My signals" id="cs-rail">' + csRailHtml() + '</aside><div class="mk-main mk-fan mk-cs">'
-    + '<div class="mk-hero fan-hero"><span class="fan-stage">Staging</span><h1>My signals</h1><p>Write your own NBA signal, see how it would have gone this season, and who fits it today. Research, not advice.</p></div>'
-    + (S.length ? '<select class="gg-sel cs-pick" aria-label="Choose a signal" onchange="this.value?LAB.csOpen(this.value):LAB.csNew()"><option value="">+ New signal</option>' + S.map(function(r){ return '<option value="' + r.id + '"' + (v.id === r.id ? ' selected' : '') + '>' + esc(r.n || 'Untitled') + '</option>'; }).join('') + '</select>' : '')
-    + '<div id="cs-body">' + csBody() + '</div></div></div>';
-}
-/* On Degen Crew: the reader's own signals, above the site's, clearly his. */
-function csCrewStrip(){
-  if (!csOn() || state.view.crewTile || (state.view.crewSport && state.view.crewSport !== 'all' && state.view.crewSport !== 'nba')) return '';
-  var S = csSaved(); if (S.length) loadCustom();
-  var T = S.length ? csToday() : null;
-  return '<div class="cs-strip"><div><b>My signals</b><span>' + (S.length ? 'Yours, not the site\u2019s. NBA.' : 'Write your own NBA signal and test it on this season\u2019s prices.') + '</span></div>'
-    + S.map(function(r){ var L = T && csLive(r, T); return '<button type="button" class="cs-chip" onclick="LAB.csOpen(\'' + r.id + '\')">' + esc(r.n || 'Untitled') + (L ? ' <i>' + L.length + '</i>' : '') + '</button>'; }).join('')
-    + '<button type="button" class="cs-chip" onclick="LAB.csNew()">+ New signal</button></div>';
+function csBlank(k){ var v = csView(); v.id = null; v.rule = null; v.shared = false; v.msg = null; v.delAsk = false; v.copied = false; v.more = false; v.edit = false; v.tried = {}; if (k) csView().rule.k = CS_SP[k] ? k : 'nba'; }
+function csPick(r){ csBlank(); var v = csView(); v.id = r.id; v.rule = csClean(r); }
+function csGo(open){ state.view.focus = null; state.view.tab = 'crew'; LAB.crewOpen(open); }
+/* The group at the top of the grid. */
+function csCrewGrid(show){
+  if (!csOn()) return '';
+  var ks = show.filter(function(k){ return CS_SP[k]; }), n = 0; if (!ks.length) return '';
+  csWarm(ks);
+  var cards = ks.map(function(k){ return csMyTiles(k).map(function(t){ n++; return crewTileCard('mine:' + t.id, t.icon, t.title, t.desc, t.n, ks.length > 1 ? k : null); }).join(''); }).join('');
+  return '<div class="dayband"><span>My signals</span></div><div class="ct-grid cs-grid">' + cards + crewTileCard('mine', 'ti-plus', 'New signal', n ? 'NBA, NFL, NHL or NBL' : 'Write your own, test it on this season\u2019s prices, and it fires here', null) + '</div>';
 }
 /* ===== FANTASY (staging only, 16 Dec 2026) =====================================================
    SuperCoach's team picker for the new season opened today, and from now until round one the
@@ -29525,7 +29648,6 @@ function routeNow(){
       if (os) q.push('sort=' + enc(os.col) + (os.dir < 0 ? '.d' : '.a')); }
     else if (t === 'stats') path = '#/stats' + (v.stSport ? '/' + v.stSport + '/' + (v.stMode || 'scanner') : '');
     else if (t === 'results' || t === 'tips') path = '#/' + t;
-    else if (t === 'mysig') path = '#/mysignals';
     else if (t === 'fantasy'){ var fq = [];
       if (fanGame() !== 'sc') fq.push('g=' + fanGame());
       if ((v.fan || {}).view === 'teams' && v.fan.tm && FAN_ABBR[v.fan.tm]) fq.push('t=' + FAN_ABBR[v.fan.tm]);
@@ -29583,8 +29705,8 @@ function routeApply(r){
       if (sm && odColOf(sm[1])) v.odSort[k] = { col:sm[1], dir:sm[2] === 'd' ? -1 : 1 }; else if (!r.q.sort) delete v.odSort[k]; } }
   else if (a === 'stats'){ v.focus = null; v.tab = 'stats'; if (SPORTS[k]){ v.stSport = k; ensureSport(k); } if (r.seg[2]) v.stMode = r.seg[2]; }
   else if (a === 'results' || a === 'tips'){ v.focus = null; v.tab = a; }
-  else if (a === 'mysignals' && csOn()){ v.focus = null; v.tab = 'mysig';
-    if (r.q.s){ var sr = csDecode(r.q.s), cv = csView(); if (sr && sr.c.length){ cv.rule = sr; cv.id = null; cv.shared = true; cv.msg = null; } else cv.msg = 'That link does not hold a signal this page can read.'; } }
+  else if (a === 'mysignals' && csOn()){ v.focus = null; v.tab = 'crew'; v.crewTile = 'mine'; csBlank();              // the address a shared signal travels by
+    if (r.q.s){ var sr = csDecode(r.q.s), cv = csView(); if (sr && sr.c.length){ cv.rule = sr; cv.shared = true; } else cv.msg = 'That link does not hold a signal this page can read.'; } }
   else if (a === 'fantasy' && stageOn()){ v.focus = null; v.tab = 'fantasy'; fanView().view = ['team', 'captain', 'compare', 'teams', 'run', 'roles', 'against', 'value', 'player'].indexOf(k) >= 0 ? k : 'players';
     if (k === 'player'){ try { fanView().pl = decodeURIComponent(String(r.q.n || '')); } catch(e){ fanView().pl = String(r.q.n || ''); } }
     if (FAN_GAMES[r.q.g] && r.q.g !== fanGame()){ FAN_GAME = r.q.g; try { localStorage.setItem('jtt_fan_game', r.q.g); } catch(e){} fanApply(state.fantasy); }
@@ -29698,7 +29820,7 @@ function bkTabBar(key, g){
 }
 function bkView(key, g){
   var tab = bkTabNow(key, g), sig = bkSignals(key, g), body = '', MK = BK_SPORT[key].mkts;
-  if (tab === 'degen') body = signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
+  if (tab === 'degen') body = csGameSection(key, g) + signalsSection(key, g) || '<div class="empty" style="padding:16px">No Degen signals on this game yet.</div>';
   else if (tab === 'game') body = gmSection(key, g) + bkMovesSection(key, g) + bkMinutesSection(key, g)
     // who is expected to start, where the sport has a line-up file: it was three taps deep in Research
     + ((asArray(state.sports[key].data.lineups) || []).length ? '<div class="mk-sec mk-report">' + lineupSection(key, g) + '</div>' : '')
@@ -35837,8 +35959,6 @@ function render(){
 
   var tabs = stageOn() && bkHomeOn() ? TABS.concat([['fantasy','ti-trophy','Fantasy']]) : TABS;
   if (state.view.tab === 'fantasy' && !(stageOn() && bkHomeOn())) state.view.tab = 'fixture';
-  if (csOn()) tabs = tabs.slice(0, 2).concat([['mysig','ti-adjustments','My signals']], tabs.slice(2));
-  else if (state.view.tab === 'mysig') state.view.tab = 'fixture';
   var h = '<div class="tabs">'+tabs.map(function(t){
     return '<button class="tab'+(state.view.tab===t[0]?' on':'')+'" onclick="LAB.tab(\''+t[0]+'\')">'
       +'<i class="ti '+t[1]+'"></i>'+t[2]+'</button>'; }).join('')+'</div>';
@@ -35859,8 +35979,6 @@ function render(){
     if (bkHomeOn()) h = tabsOnly + bkCrew(); else h += crewPage();
   } else if (state.view.tab === 'fantasy'){
     h = tabsOnly + bkFantasy();
-  } else if (state.view.tab === 'mysig'){
-    h = tabsOnly + bkCustom();
   } else if (state.view.tab === 'stats'){
     if (bkHomeOn()) h = tabsOnly + bkStats(); else h += statsPage();
   } else if (state.view.tab === 'odds'){
@@ -35972,7 +36090,7 @@ window.LAB = {
     var open = state.view.crewTile || '';
     // the Degenerates tools follow the pills as well (All = mixed, a sport = that sport), so they
     // stay open too; the builder's game picker starts again at the first game of the new sport
-    if (open !== 'sheet' && open.indexOf('deg:') !== 0) state.view.crewTile = null;
+    if (open !== 'sheet' && open.indexOf('deg:') !== 0 && open !== 'mine') state.view.crewTile = null;
     state.view.mbFix = 0;
     render();
   },
@@ -36276,33 +36394,38 @@ window.LAB = {
   nextOppProbe: function(key, team, now){ return nextOppFor(key, team, now); },
   nextGameProbe: function(key, team, now){ return nextGameFor(key, team, now); },
   ppOppProbe: function(key, name){ return ppOpponent(key, name); },
-  csForce: function(on){ CS_FORCE = on; render(); },
-  csSet: function(j){ csSet(j); render(); },
+  csForce: function(on){ CS_FORCE = on; csBump(); render(); },
+  csSet: function(j, k){ csSet(j, k); render(); },
+  csSport: function(k){ var v = csView(), r = v.rule; if (!CS_SP[k] || k === r.k) return; if (v.id) return void LAB.csNew(k);      // a saved signal keeps its sport
+    // conditions both sports have come along; targets mean nothing in the NHL, so usage does not
+    v.rule = csClean({ k:k, n:r.n, s:r.s, m:r.m, c:r.c.filter(function(c){ return c[0] !== 'att' && c[0] !== 'attt'; }) }); v.tried = {}; csTouch(); },
   csSide: function(s){ var v = csView(); v.rule.s = s === 'under' ? 'under' : 'over'; csTouch(); },
   csMkt: function(m){ var r = csView().rule, i = r.m.indexOf(m); if (!m) r.m = []; else if (i >= 0) r.m.splice(i, 1); else r.m.push(m);
-    r.m = CS_MK.map(function(x){ return x[0]; }).filter(function(x){ return r.m.indexOf(x) >= 0; }); csTouch(); },
-  csCondAdd: function(k){ var r = csView().rule; if (!Object.prototype.hasOwnProperty.call(CS_KINDS, k) || r.c.length >= CS_MAX_CONDS) return; if (r.c.filter(function(c){ return c[0] === k; }).length >= (CS_TWICE[k] || 1)) return;
-    var c = [k].concat(CS_KINDS[k].def), at = k === 'attt' ? 2 : 1, was = r.c.filter(function(x){ return x[0] === k; }).map(function(x){ return x[at]; });
-    if (was.length){ var free = CS_KINDS[k].opts[at - 1].filter(function(o){ return was.indexOf(o[0]) < 0; })[0]; if (free) c[at] = free[0]; if (k === 'att') c[2] = 5; }   // a second one starts on something not asked yet
-    r.c.push(c); csTouch(); },
-  csCond: function(i, j, val){ var c = csView().rule.c[i]; if (!c) return; var o = CS_KINDS[c[0]].opts[j].filter(function(o){ return String(o[0]) === String(val); })[0]; if (o) c[j + 1] = o[0]; csTouch(); },
+    r.m = csP(r).mk.map(function(x){ return x[0]; }).filter(function(x){ return r.m.indexOf(x) >= 0; }); csTouch(); },
+  csCondAdd: function(k){ var r = csView().rule, P = csP(r), K = csHas(P, k), same = r.c.filter(function(x){ return x[0] === k; }); if (!K || r.c.length >= CS_MAX_CONDS || same.length >= (CS_TWICE[k] || 1)) return;
+    var c = [k].concat(K.def(P)), at = k === 'attt' ? 2 : 1, was = same.map(function(x){ return x[at]; });
+    if (was.length){ var free = K.opts(P, c)[at - 1].filter(function(o){ return was.indexOf(o[0]) < 0; })[0]; if (free) c[at] = free[0]; if (k === 'att') c[3] = null; }   // a second one starts on something not asked yet
+    r.c.push(csCondClean(P, c)); csTouch(); },
+  csCond: function(i, j, val){ var r = csView().rule, c = r.c[i]; if (!c) return; c = c.slice(); var os = CS_KINDS[c[0]].opts(csP(r), c)[j]; if (!os || !os.some(function(o){ return String(o[0]) === String(val); })) return;
+    c[j + 1] = val; if (c[0] === 'att' && j === 0 && val !== r.c[i][1]) c[3] = null; r.c[i] = csCondClean(csP(r), c); csTouch(); },
   csCondOff: function(i){ csView().rule.c.splice(i, 1); csTouch(); },
   csName: function(x){ csView().rule.n = String(x || '').slice(0, 40); },
-  csExample: function(i){ var v = csView(); v.rule = csClean(CS_EXAMPLES[i]); csTouch(); },
-  csNew: function(){ var v = csView(); v.id = null; v.rule = null; v.shared = false; v.msg = null; v.delAsk = false; v.copied = false; v.more = false; v.tried = {}; state.view.focus = null; state.view.tab = 'mysig'; render(); },
-  csOpen: function(id){ var v = csView(), r = csSaved().filter(function(x){ return x.id === id; })[0]; if (!r) return;
-    v.id = id; v.rule = csClean(r); v.shared = false; v.msg = null; v.delAsk = false; v.copied = false; v.more = false; v.tried = {}; state.view.focus = null; state.view.tab = 'mysig'; render(); },
+  csExample: function(i){ var v = csView(), e = csP(v.rule).ex[i]; if (!e) return; v.rule = csClean({ k:v.rule.k, n:e[0], s:e[1], m:e[2], c:e[3] }); csTouch(); },
+  csNew: function(k){ csBlank(k); csGo('mine'); },
+  csOpen: function(id){ var r = csSaved().filter(function(x){ return x.id === id; })[0]; if (!r) return; csPick(r); csGo('mine:' + id); },
+  csEdit: function(){ csView().edit = true; csRedraw(); },
   csSave: function(){ var v = csView(), S = csSaved(), r = csClean(v.rule), cur = S.filter(function(x){ return x.id === v.id; })[0]; if (!r.c.length) return;
     r.n = r.n.trim() || 'Untitled';
-    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayEt(); cur.n = r.n; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
+    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayDt(r.k); cur.n = r.n; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
     else { if (S.length >= CS_MAX_SAVED){ v.msg = 'You have ' + CS_MAX_SAVED + ' signals saved, which is the most it keeps. Delete one first.'; csRedraw(); return; }
-      r.id = csId(); r.at = csTodayEt(); S.push(r); v.id = r.id; }
-    v.rule = csClean(r); v.shared = false; v.tried = {}; v.msg = csStore() ? 'Saved in this browser.' : 'This browser would not store it. Copy the link to keep it.'; render(); },
-  csDel: function(){ var v = csView(); if (!v.delAsk){ v.delAsk = true; csRedraw(); return; } CS_MEM = csSaved().filter(function(x){ return x.id !== v.id; }); csStore(); LAB.csNew(); },
+      r.id = csId(); r.at = csTodayDt(r.k); S.push(r); cur = r; }
+    csPick(cur); v.msg = csStore() ? 'Saved in this browser. It now shows on Degen Crew and on each ' + SPORTS[r.k].name + ' game\u2019s page.' : 'This browser would not store it. Copy the link to keep it.'; csGo('mine:' + cur.id); },
+  csDel: function(){ var v = csView(); if (!v.delAsk){ v.delAsk = true; csRedraw(); return; } CS_MEM = csSaved().filter(function(x){ return x.id !== v.id; }); csStore(); csBlank(); csGo(null); },
   csShare: function(){ var v = csView(), u = location.origin + location.pathname + '#/mysignals?s=' + csCode(csClean(v.rule)); v.copied = true; try { navigator.clipboard.writeText(u); } catch(e){} csRedraw(); return u; },
   csMore: function(){ csView().more = true; csRedraw(); },
-  csProbe: function(){ var v = csView(); return { rule:v.rule, id:v.id || null, saved:csSaved(), run:csRun(v.rule), today:csToday(), live:csLive(v.rule), tried:Object.keys(v.tried).length }; },
-  csReload: function(){ CS_MEM = null; render(); },
+  csProbe: function(){ var v = csView(); return { rule:v.rule, id:v.id || null, saved:csSaved(), run:csRun(v.rule), today:csToday(v.rule.k), live:csLive(v.rule), tried:Object.keys(v.tried).length }; },
+  csSpec: function(){ return CS_SP; },
+  csReload: function(){ CS_MEM = null; csBump(); render(); },
   stageForce: function(on){ STAGE_FORCE = on; render(); },
   fanView: function(x){ var v = fanView(); v.view = FAN_VIEWS.some(function(o){ return o[0] === x; }) ? x : 'players'; v.n = FAN_PAGE; render(); },
   // side by side: from a player's row it adds him and, once there are two, opens the view
