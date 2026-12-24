@@ -149,7 +149,10 @@ print(json.dumps(out))
     const one = id => py[bets.find(b => b.bet === id).id];
     ok(sport + ': landing exactly on the line is a push, a single is voided', one('over-exact').result === 'void' && one('under-exact').result === 'void');
     ok(sport + ': a multi with a pushed leg is held, never paid at its old price', one('multi-one-pushes').result === 'review');
-    ok(sport + ': a beaten leg loses the multi even beside a push', one('multi-push-and-miss').result === 'loss');
+    /* Not just the first: its beaten leg can be a man who left early, which both graders rightly
+       hold for a person (Lan Larison, week 15 2026, failed this for two nights running). */
+    const beaten = bets.filter(b => b.bet === 'multi-push-and-miss').map(b => py[b.id]).filter(r => r.legs[0][0] === 'void' && r.legs[1][0] === 'loss');
+    ok(sport + ': a beaten leg loses the multi even beside a push', beaten.length > 0 && beaten.every(r => r.result === 'loss'), beaten.length);
     ok(sport + ': a market the logs do not carry is held, not refunded', one('market-not-in-logs').result === 'pending' && one('market-not-in-logs').legs[0][1] === 'unverifiable');
     const eeHeld = (why['ee-over-misses:earlyexit'] || 0), eeUnder = (why['ee-under-lands:earlyexit'] || 0);
     ok(sport + ': an over that missed after an early exit is held by both graders', eeHeld > 0 && eeHeld === eeUnder, eeHeld + ' held of ' + bets.filter(b => b.bet === 'ee-over-misses').length + ' low-share rows');

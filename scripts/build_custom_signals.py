@@ -587,6 +587,16 @@ def selftest():
     return 1 if fails else 0
 
 
+def season_logs(root, sport):
+    """This season's logs, ready for build()."""
+    files = sorted(glob.glob(os.path.join(root, sport, 'data', 'gamelogs*.json')))
+    logs = json.load(open(files[-1], encoding='utf-8')) if files else []          # the newest season's file only
+    if sport == 'nfl' and logs:                                                  # one file holds every season
+        year = max(r['Year'] for r in logs)
+        logs = [r for r in logs if r['Year'] == year]
+    return prep(sport, logs, root)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--root', default='.')
@@ -603,12 +613,7 @@ def main():
         if a.show:
             show(json.load(open(path, encoding='utf-8')))
             continue
-        files = sorted(glob.glob(os.path.join(a.root, sport, 'data', 'gamelogs*.json')))
-        logs = json.load(open(files[-1], encoding='utf-8')) if files else []      # the newest season's file only
-        if sport == 'nfl' and logs:                                              # one file holds every season
-            year = max(r['Year'] for r in logs)
-            logs = [r for r in logs if r['Year'] == year]
-        logs = prep(sport, logs, a.root)
+        logs = season_logs(a.root, sport)
         if a.before:
             logs = [r for r in logs if r['Date'] < a.before]
         out, alt = build(logs, load_archive(a.root, sport), datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%MZ'), sport)

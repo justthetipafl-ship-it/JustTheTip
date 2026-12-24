@@ -2644,6 +2644,11 @@
   .mk-bk .top{color:var(--price);font-weight:800;}
   @media (max-width:560px){ .mk-cells{grid-template-columns:repeat(2,minmax(0,1fr));} .mk-x{padding:0 10px 12px;} .mk-xt{margin:0 -10px 10px;padding:0 10px;} }
   /* the home page: games as cards, a section per sport */
+  .fx-bar{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 10px;}
+  .fx-bar button{font:inherit;font-size:13px;font-weight:600;min-height:36px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text-2);cursor:pointer;}
+  .fx-bar button.on{background:var(--paper);color:var(--ink);border-color:var(--paper);} .fx-bar button:focus-visible{outline:2px solid var(--paper);outline-offset:2px;}
+  .fx-note{margin:0 0 14px;max-width:75ch;}
+  .fx-why{display:flex;flex-wrap:wrap;gap:6px;} .fx-r{font-size:12px;line-height:1.35;padding:4px 8px;border-radius:6px;background:var(--surface-2,rgba(255,255,255,.06));color:var(--text);text-align:left;} .fx-r.no{color:var(--bad);}
   .mk-hs{display:flex;align-items:baseline;justify-content:space-between;margin:6px 0 10px;}
   .mk-hs b{font-size:16px;font-weight:800;} .mk-hs span{font-size:11px;color:var(--text-3);}
   .mk-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px;margin-bottom:22px;}
@@ -27692,7 +27697,108 @@ function bkPricedCount(key, g){
   }
   return (ix[normTeam(g.home)] || 0) + (ix[normTeam(g.away)] || 0);
 }
-function bkCard(key, x){
+/* ===== WHICH GAME TO WATCH (staging, 24 Dec 2026) =============================================
+   The fixture page could only be read in time order. Five buttons re-order it. Tested on earlier
+   seasons with the teams' results up to that day (the figures are in scripts/build_watch.py):
+   evenly matched NBA, NFL and NHL games do finish close more often, though most still do not, so
+   it is "Closest on paper"; high-scoring teams do meet in high-scoring games, except in the NHL,
+   where the order would mean nothing and is not offered.
+
+   "Best to watch" is a count of plain reasons, each one written on the card, and never a mark out
+   of a hundred: nothing here could support one. The bookmaker's spread and total are used when they
+   are up, the teams' own results when they are not. It is about the game, not about a bet. */
+var FX_LIVE = false;
+var FX_SP = {
+  nba: { even:3.5, top:6 }, nfl: { even:3, top:6 }, nbl: { even:4, top:3 },
+  nhl: { even:0.05, top:6, noTotal:1 }                              // no spread worth the name: how far the favourite's chance is from half
+};
+var FX_SORTS = [['time', 'Time'], ['close', 'Closest on paper'], ['total', 'Highest scoring'], ['top', 'Top teams'], ['watch', 'Best to watch']];
+function fxOn(){ return bkHomeOn() && shipped(FX_LIVE); }
+function fxSort(){ var s = state.view.fxSort; return fxOn() && FX_SORTS.some(function(x){ return x[0] === s; }) ? s : 'time'; }
+/* data/watch.json, and each sport's injury list, only once somebody asks for an order that needs them. */
+function fxLoad(ks){
+  var W = state.watch = state.watch || {};
+  if (!W.file){ W.file = { loading:true };
+    fetch('/data/watch.json', { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ W.file = j && j.sports ? j : { missing:true }; render(); }).catch(function(){ W.file = { missing:true }; render(); }); }
+  W.inj = W.inj || {};
+  ks.forEach(function(k){ if (!FX_SP[k] || W.inj[k]) return; W.inj[k] = { rows:{} };
+    fetch(sportPath(k, 'data/injury.json'), { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){ (asArray(j) || []).forEach(function(r){ if (r && (r.Player || r.player)) W.inj[k].rows[foldName(r.Player || r.player)] = String(r.Status || r.status || r.Returning || r.returning || ''); }); render(); }).catch(function(){}); });
+}
+function fxPriced(k, name){ var S = state.sports[k]; return S.t2 === 'ready' && !!oddsRowsAll(k).length ? !!fxNames(k)[foldName(name)] : null; }
+function fxNames(k){ var S = state.sports[k], M = S.idx.fxNames; if (M && M.od === S.data.odds) return M.n; var n = {}; oddsRowsAll(k).forEach(function(r){ if (r && r.player) n[foldName(r.player)] = 1; }); S.idx.fxNames = { od:S.data.odds, n:n }; return n; }
+function fxOrd(n){ var t = n % 100, u = n % 10; return n + (t > 10 && t < 14 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'); }
+/* Everything the orders and the reasons are made from, for one game. null where nothing is known. */
+function fxFacts(k, g){
+  var P = FX_SP[k], F = ((state.watch || {}).file || {}).sports, W = F && F[k]; if (!P) return null;
+  var T = (W && W.teams) || {}, H = T[g.home], A = T[g.away], m = null; try { m = matchOddsFor(k, g); } catch(e){}
+  var out = { even:null, evenTxt:'', isEven:false, tot:null, totTxt:'', isHigh:false, ranks:null, class_:1, isTop:false, isWeak:false, out:[], back:[] };
+  var sp = m && m.line && m.line.home != null ? Math.abs(+m.line.home) : null, hp = m && m.h2h && +m.h2h.home, ap = m && m.h2h && +m.h2h.away;
+  if (k === 'nhl'){
+    if (hp > 1 && ap > 1){ out.even = Math.abs(1 / hp / (1 / hp + 1 / ap) - 0.5); out.evenTxt = 'favourite $' + Math.min(hp, ap).toFixed(2); }
+    else if (H && A){ out.even = Math.min(0.5, Math.abs(H[1] - A[1] + W.home) * 0.15); out.evenTxt = 'on results, no prices yet'; }
+  } else if (sp != null){ out.even = sp; out.evenTxt = sp ? 'spread ' + sp : 'no favourite'; }
+  else if (H && A){ out.even = Math.abs(H[1] - A[1] + W.home); out.evenTxt = 'on results, no prices yet'; }
+  out.isEven = out.even != null && out.even <= P.even;
+  if (!P.noTotal){
+    var t = m && m.total && +m.total.points;
+    if (t){ out.tot = t; out.totTxt = 'total ' + t; out.isHigh = !!(W && W.hiTotal && t >= W.hiTotal); }
+    else if (H && A){ out.tot = (H[2] + A[2]) / 2; out.totTxt = 'their games average ' + out.tot.toFixed(0); out.isHigh = !!(W.hiPair && out.tot >= W.hiPair); }
+  }
+  if (H && A){ out.ranks = [A[3], H[3]]; out.isTop = Math.max(A[3], H[3]) <= P.top; var nT = Object.keys(T).length; out.class_ = (A[3] + H[3]) / 2 / nT; out.isWeak = Math.min(A[3], H[3]) > nT * 2 / 3; }
+  var inj = (((state.watch || {}).inj || {})[k] || {}).rows || {};
+  [g.away, g.home].forEach(function(tm){ (((W && W.stars) || {})[tm] || []).forEach(function(s){
+    var raw = inj[foldName(s[0])] || '', derived = /derived/i.test(raw), pr = fxPriced(k, s[0]);
+    var off = !derived && /^(out|doubtful)$|injured reserve|\bir\b|suspen|season|week|tbc|indefinite/i.test(raw.trim());
+    if (off){ if (s[1] <= 10) out.out.push(s[0]); }                 // gone longer than that, it is no longer news about this game
+    else if (s[1] >= BACK_MISS && pr && !(raw && !derived)) out.back.push(s[0]);
+  }); });
+  return out;
+}
+/* [text, 1 for a reason to watch or -1 against] */
+function fxReasons(k, f){
+  var r = [];
+  if (f.isEven) r.push(['Even on paper: ' + f.evenTxt, 1]);
+  if (f.isTop) r.push(['Two top-' + FX_SP[k].top + ' teams: ' + fxOrd(f.ranks[0]) + ' v ' + fxOrd(f.ranks[1]), 1]);
+  if (f.isHigh) r.push(['High ' + (/^total/.test(f.totTxt) ? f.totTxt : 'scoring: ' + f.totTxt), 1]);
+  f.back.slice(0, 1).forEach(function(n){ r.push([n + ' expected back', 1]); });
+  // without this the top of the list was 8th v 10th: two poor teams are often evenly matched
+  if (f.isWeak) r.push(['Both near the bottom: ' + fxOrd(f.ranks[0]) + ' v ' + fxOrd(f.ranks[1]), -1]);
+  f.out.slice(0, 2).forEach(function(n){ r.push([n + ' out', -1]); });
+  return r;
+}
+function fxWhy(k, f, sort){
+  if (!f) return '';
+  var c = function(t, bad){ return '<span class="fx-r' + (bad ? ' no' : '') + '">' + esc(t) + '</span>'; };
+  if (sort === 'close') return f.even == null ? '' : c(f.evenTxt.charAt(0).toUpperCase() + f.evenTxt.slice(1));
+  if (sort === 'total') return f.tot == null ? '' : c(f.totTxt.charAt(0).toUpperCase() + f.totTxt.slice(1));
+  if (sort === 'top') return f.ranks ? c(fxOrd(f.ranks[0]) + ' v ' + fxOrd(f.ranks[1]) + ' of ' + Object.keys(state.watch.file.sports[k].teams).length) : '';
+  return fxReasons(k, f).map(function(r){ return c(r[0], r[1] < 0); }).join('');
+}
+/* A sport's games in the order asked for. A game nothing is known about goes last, in time order. */
+function fxOrder(k, games, sort){
+  if (sort === 'time' || !FX_SP[k] || (sort === 'total' && FX_SP[k].noTotal)) return games.map(function(x){ return { x:x, f:null }; });
+  var v = function(f){
+    if (!f) return null;
+    if (sort === 'close') return f.even;
+    if (sort === 'total') return f.tot == null ? null : -f.tot;
+    if (sort === 'top') return f.ranks ? Math.max(f.ranks[0], f.ranks[1]) * 100 + Math.min(f.ranks[0], f.ranks[1]) : null;
+    // most reasons first; level on that, the better pair of teams
+    return f.even == null && !f.ranks ? null : -10 * fxReasons(k, f).reduce(function(a, r){ return a + r[1]; }, 0) + f.class_;
+  };
+  return games.map(function(x){ var f = fxFacts(k, x.g); return { x:x, f:f, v:v(f), k:k }; })
+    .sort(function(a, b){ return a.v == null || b.v == null ? (a.v == null) - (b.v == null) || a.x.ms - b.x.ms : a.v - b.v || a.x.ms - b.x.ms; });
+}
+function fxBar(ks){
+  if (!fxOn() || !ks.some(function(k){ return FX_SP[k]; })) return '';
+  var s = fxSort(), note = { close:'By the bookmakers\u2019 spread, or the teams\u2019 results where no price is up. Even games finish close more often, but most still do not.',
+    total:'By the bookmakers\u2019 total, or what the two teams\u2019 games have averaged.', top:'Teams ranked by average margin this season. The best pairings come first.',
+    watch:'Games with the most going for them first: even on paper, two top teams, a high total, a star back. A star out counts against, and so do two teams near the bottom. It is about the game, not a bet.' }[s];
+  return '<div class="fx-bar" role="group" aria-label="Order the games by">' + FX_SORTS.map(function(x){ return '<button type="button" class="' + (s === x[0] ? 'on' : '') + '" aria-pressed="' + (s === x[0]) + '" onclick="LAB.fxSort(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>'
+    + (note ? '<div class="mk-dim fx-note">' + note + (((state.watch || {}).file || {}).missing ? ' Team results are not on the site right now, so this uses prices only.' : '') + '</div>' : '');
+}
+function bkCard(key, x, why){
   var g = x.g, w = bkWhen(x.ms), m = null;
   try { m = matchOddsFor(key, g); } catch(e){}
   var px = function(v){ return v != null && isFinite(+v) ? '<em>' + (+v).toFixed(2) + '</em>' : '<em style="color:var(--text-3)">—</em>'; };
@@ -27704,7 +27810,7 @@ function bkCard(key, x){
     + '<div class="mk-tm">' + teamLogo(key, g.away) + '<span>' + esc(teamName(key, g.away)) + '</span>' + px(m && m.h2h ? m.h2h.away : null) + '</div>'
     + '<div class="mk-tm">' + teamLogo(key, g.home) + '<span>' + esc(teamName(key, g.home)) + '</span>' + px(m && m.h2h ? m.h2h.home : null) + '</div>'
     + '<div class="mk-cf"><span>' + (n == null ? 'loading prices…' : n ? '<b>' + n + '</b> players priced' : 'no player prices yet') + '</span><span>' + tot + '</span></div>'
-    + '</button>';
+    + (why ? '<div class="fx-why">' + why + '</div>' : '') + '</button>';
 }
 function bkSports(){
   var live = [], off = [];
@@ -27786,14 +27892,25 @@ function bkHome(){
       return '<button type="button" class="mk-tab' + ((c[0] || null) === (only || null) ? ' on' : '') + '" onclick="LAB.bkSport('
         + (c[0] ? '\'' + c[0] + '\'' : 'null') + ')">' + esc(c[1]) + ' · ' + c[2] + '</button>';
     }).join('') + '</div>';
-  var secs = sp.live.filter(function(x){ return !only || x.k === only; }).map(function(x){
-    return '<div class="mk-hs"><b>' + esc(SPORTS[x.k].name) + ' · Coming up</b><span>' + x.games.length + ' game'
+  var shown = sp.live.filter(function(x){ return !only || x.k === only; }), srt = fxSort(), bar = waiting ? '' : fxBar(shown.map(function(x){ return x.k; }));
+  if (srt !== 'time') fxLoad(shown.map(function(x){ return x.k; }));
+  /* Reasons can be counted across sports; a spread of 3 in the NFL and in the NBA cannot be compared.
+     So Best to watch is one list over everything in view, and the others keep a list per sport. */
+  var secs = srt === 'watch' && shown.length > 1 ? (function(){
+    var all = []; shown.forEach(function(x){ if (FX_SP[x.k]) all = all.concat(fxOrder(x.k, x.games, 'watch')); });
+    all = all.filter(function(q){ return q.v != null; }).sort(function(a, b){ return a.v - b.v || a.x.ms - b.x.ms; }).slice(0, HOME_SHOW * 2);
+    return '<div class="mk-hs"><b>Best to watch</b><span>' + (all.length ? 'top ' + all.length + ', every sport' : '') + '</span></div>'
+      + (all.length ? '<div class="mk-grid">' + all.map(function(q){ return bkCard(q.k, q.x, fxWhy(q.k, q.f, 'watch')); }).join('') + '</div>' : '<div class="empty">Loading the season so far\u2026</div>');
+  })() : shown.map(function(x){
+    var list = fxOrder(x.k, x.games, srt), sorted = !!(list[0] && list[0].k), lab = (FX_SORTS.filter(function(q){ return q[0] === srt; })[0] || [])[1];
+    return '<div class="mk-hs"><b>' + esc(SPORTS[x.k].name) + ' · ' + (sorted ? esc(lab) : 'Coming up') + '</b><span>' + x.games.length + ' game'
       + (x.games.length === 1 ? '' : 's') + '</span></div>'
+      + (srt === 'total' && (FX_SP[x.k] || {}).noTotal ? '<div class="mk-dim fx-note">In time order. NHL totals barely tell one game from another, so ranking by them would mean nothing.</div>' : srt !== 'time' && !sorted ? '<div class="mk-dim fx-note">In time order.</div>' : '')
       /* With every sport on, the page was 42 game cards: 4,600px on a desktop and 10,400px in a
          single column on a phone, with the NBA under 29 other games. Each sport shows its next
          six there, and a button that opens that sport with all of them. A sport picked on its
          own is shown whole. */
-      + '<div class="mk-grid">' + (only ? x.games : x.games.slice(0, HOME_SHOW)).map(function(gm){ return bkCard(x.k, gm); }).join('') + '</div>'
+      + '<div class="mk-grid">' + (only ? list : list.slice(0, HOME_SHOW)).map(function(q){ return bkCard(x.k, q.x, sorted ? fxWhy(x.k, q.f, srt) : ''); }).join('') + '</div>'
       + (!only && x.games.length > HOME_SHOW ? '<button type="button" class="mk-allg" onclick="LAB.bkSport(\'' + x.k + '\')">All '
           + x.games.length + ' ' + esc(SPORTS[x.k].name) + ' games</button>' : '');
   }).join('');
@@ -27808,7 +27925,7 @@ function bkHome(){
     + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
   var stale = bkStale(sp.live.filter(function(x){ return !only || x.k === only; }).map(function(x){ return x.k; }));
   var mast = ''; try { if (!only && !waiting) mast = bkMasthead(sp); } catch(e){}
-  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + stale + mast + watch + secs + '</div>' + right + '</div>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + stale + mast + watch + bar + secs + '</div>' + right + '</div>';
 }
 /* The tab in view. The choice is remembered across games, so a tab one sport has and another
    does not (Points, on an NFL game) falls back to that sport's first market. */
@@ -37626,6 +37743,9 @@ window.LAB = {
   dgTipProbe: function(key, title, name){ return dgTipFacts(key, title, name); },
   bkOpen: function(id){ state.view.bkOpen = state.view.bkOpen === id ? null : id; render(); },
   bkX: function(t){ state.view.bkX = t; render(); },
+  fxSort: function(s){ state.view.fxSort = s; render(); },
+  fxProbe: function(k, g){ var f = fxFacts(k, g); return { facts:f, reasons:f && fxReasons(k, f) }; },
+  fxSetWatch: function(j, inj){ state.watch = { file:j, inj:inj || {} }; render(); },
   bkSport: function(k){ state.view.bkSport = k || null; state.view.tab = 'fixture'; if (state.view.focus) LAB.focus(null); else render(); },
   bkCrewProbe: function(){ return bkCrew(); },
   bkSlipProbe: function(){ return bkSlip(); },
