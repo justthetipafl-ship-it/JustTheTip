@@ -28099,6 +28099,15 @@ var CS_SP = {
     pace:['Opponent\u2019s pace', 'fastest', 'slowest'], note:'Pace is possessions a game, estimated from the box scores. The NBL has ten teams and few games, so most rules will stay thin here.',
     ex:[['In form at a fair price', 'over', [], [['hit', 5, 60], ['min$', 1.8]]], ['Shooting more, soft matchup', 'over', ['points'], [['attt', 'up', 'fga'], ['opp', 'most', 5]]], ['Line above his average', 'under', [], [['avg', 10], ['mins', 25]]]] }
 };
+/* POSITIONS (staging, 24 Dec 2026). A rule can be kept to some positions, as the game logs name them. It
+   sits beside the markets and takes none of the five conditions, but it is measured as one: against
+   every line in those markets, whoever they belong to, so picking tight ends says whether tight ends
+   are any different. */
+var POS_LIVE = false, CS_POS = {
+  nba:[['G', 'Guards'], ['F', 'Forwards'], ['C', 'Centres']], nbl:[['G', 'Guards'], ['F', 'Forwards'], ['C', 'Centres']],
+  nfl:[['QB', 'Quarterbacks'], ['RB', 'Running backs'], ['WR', 'Wide receivers'], ['TE', 'Tight ends'], ['K', 'Kickers'], ['LB', 'Linebackers'], ['DB', 'Defensive backs'], ['DL', 'Defensive line']],
+  nhl:[['C', 'Centres'], ['L', 'Left wings'], ['R', 'Right wings'], ['D', 'Defence']] };
+function csBlank0(r){ return !r.c.length && !r.p.length; }          // nothing asked yet
 function csP(r){ return CS_SP[(r && r.k) || 'nba']; }
 function csVol(P, f){ for (var i = 0; i < P.vol.length; i++) if (P.vol[i][0] === f) return i; return 0; }
 function csFill(t, v){ return t.replace('#', v); }
@@ -28195,11 +28204,11 @@ function csClean(r){
     return csCondClean(P, x);
   }).filter(Boolean).slice(0, CS_MAX_CONDS);
   var b = CS_BANDS[+r.b - 1] ? +r.b : 0;                             // 0 is the main line
-  return { k:k, n:String(r.n == null ? '' : r.n).slice(0, 40), b:b, s:r.s === 'under' && !b ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0 && !(b && (P.one || {})[id]); }), c:c };
+  return { k:k, n:String(r.n == null ? '' : r.n).slice(0, 40), b:b, p:CS_POS[k].map(function(x){ return x[0]; }).filter(function(x){ return (Array.isArray(r.p) ? r.p : []).indexOf(x) >= 0; }), s:r.s === 'under' && !b ? 'under' : 'over', m:ids.filter(function(id){ return (Array.isArray(r.m) ? r.m : []).indexOf(id) >= 0 && !(b && (P.one || {})[id]); }), c:c };
 }
-function csRuleKey(r){ return JSON.stringify([r.k, r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()].concat(r.b ? [r.b] : [])); }
-function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c, r.k].concat(r.b ? [r.b] : []))); }
-function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3], k:a[4], b:a[5] }) : null; } catch(e){ return null; } }
+function csRuleKey(r){ return JSON.stringify([r.k, r.s, r.m, r.c.map(function(c){ return JSON.stringify(c); }).sort()].concat(r.b ? [r.b] : []).concat(r.p.length ? ['p:' + r.p.join()] : [])); }
+function csCode(r){ return encodeURIComponent(JSON.stringify([r.n, r.s, r.m, r.c, r.k].concat(r.b || r.p.length ? [r.b] : []).concat(r.p.length ? [r.p] : []))); }
+function csDecode(t){ try { var a = JSON.parse(t); return Array.isArray(a) ? csClean({ n:a[0], s:a[1], m:a[2], c:a[3], k:a[4], b:a[5], p:a[6] }) : null; } catch(e){ return null; } }
 var CS_MEM = null;
 function csSaved(k){
   if (!CS_MEM){
@@ -28223,7 +28232,7 @@ function csTitle(r){
 }
 function csView(){
   var v = state.view.cs = state.view.cs || {};
-  if (!v.rule) v.rule = { k:CS_SP[state.view.crewSport] ? state.view.crewSport : 'nba', n:'', s:'over', m:[], c:[] };
+  if (!v.rule) v.rule = { k:CS_SP[state.view.crewSport] ? state.view.crewSport : 'nba', n:'', s:'over', m:[], p:[], c:[] };
   if (!v.tried) v.tried = {};
   return v;
 }
@@ -28250,6 +28259,7 @@ function csSet(j, k){ k = k || 'nba'; (state.customs = state.customs || {})[k] =
 var CS_CACHE = {}, CS_NOW = {};
 function csPass(rule, x){
   var ov = rule.s === 'over', P = csP(rule);
+  if (rule.p.length && rule.p.indexOf(x.pos) < 0) return false;
   for (var i = 0; i < rule.c.length; i++) if (!CS_KINDS[rule.c[i][0]].test(x, rule.c[i], ov, P)) return false;
   return true;
 }
@@ -28276,6 +28286,7 @@ function csRun(rule, from){
     var pr = (B ? B.o[j] : ov ? C.o[i] : C.u[i]) / 100; if (!pr || csLong(csP(rule), F.markets[C.m[i]], pr)) continue;                          // an anytime scorer nobody priced the other way
     var won = (B ? B.w[j] : C.w[i]) === (ov ? 1 : 0), r = won ? pr - 1 : -1;
     for (var q = 0; q < facts.length; q++) x[facts[q][0]] = facts[q][1][i];
+    if (rule.p.length) x.pos = (F.now[F.players[C.p[i]]] || {}).pos;
     if (B){ x.ln = B.ln[j]; x.o = B.o[j]; x.u = 0; for (var h2 = 0; h2 < own.length; h2++) x[own[h2]] = B[own[h2]][j]; }
     // a rule on the game total is compared with the games that had one saved, not the whole season
     var known = true; for (var z = 0; z < needs.length; z++) if (x[needs[z]] == null) known = false;
@@ -28331,7 +28342,7 @@ function csToday(k, b){
       rs:last ? Math.min(P.cap, Math.max(0, Math.round((Date.parse(csDt(k, g.ms)) - Date.parse(last)) / 864e5) - 1)) : null };
     P.wins.forEach(function(n){ x['h' + n] = vals.length >= n ? vals.slice(-n).filter(function(v){ return v > best.line; }).length : null; });
     P.vol.forEach(function(v, i){ x['a' + i] = N.a ? nz(N.a[i]) : null; x['t' + i] = N.at ? nz(N.at[i]) : null; });
-    best.vals = vals; best.rungs = {}; Object.keys(by[id]).forEach(function(l){ best.rungs[l] = { over:by[id][l].over, overBook:by[id][l].overBook, line:+l }; }); best.x = x; best.team = tm; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = N.pos; best.g = g.g;
+    x.pos = N.pos; best.vals = vals; best.rungs = {}; Object.keys(by[id]).forEach(function(l){ best.rungs[l] = { over:by[id][l].over, overBook:by[id][l].overBook, line:+l }; }); best.x = x; best.team = tm; best.opp = g.opp; best.home = g.home; best.ms = g.ms; best.pos = N.pos; best.g = g.g;
     return best;
   }).filter(Boolean);
   CS_NOW[k] = { F:F, od:od, fx:S.data.fixture, min:min, out:out };
@@ -28363,8 +28374,9 @@ function csLive(rule, g){
     .sort(function(a, b){ return a.ms - b.ms || (a.p < b.p ? -1 : a.p > b.p ? 1 : a.m < b.m ? -1 : 1); });
 }
 function csMkName(k, m){ return (CS_SP[k].mk.filter(function(x){ return x[0] === m; })[0] || [m, m])[1]; }
+function csPosName(k, p){ return (CS_POS[k].filter(function(x){ return x[0] === p; })[0] || [p, p])[1]; }
 function csSayC(r){ var P = csP(r); return r.c.map(function(c){ return CS_KINDS[c[0]].say(c, P); }).join(', '); }
-function csSay(r){ return (r.b ? 'Alt overs at ' + CS_BANDS[r.b - 1][0] : r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(function(m){ return csMkName(r.k, m); }).join(', ') : 'any market') + (r.c.length ? ': ' + csSayC(r) : ''); }
+function csSay(r){ return (r.b ? 'Alt overs at ' + CS_BANDS[r.b - 1][0] : r.s === 'over' ? 'Overs' : 'Unders') + ' in ' + (r.m.length ? r.m.map(function(m){ return csMkName(r.k, m); }).join(', ') : 'any market') + (r.p.length ? ', ' + r.p.map(function(p){ return csPosName(r.k, p).toLowerCase(); }).join(' and ') + ' only' : '') + (r.c.length ? ': ' + csSayC(r) : ''); }
 function csPct(v){ return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(1) + '%'; }
 function csBetTxt(k, m, line, s){ return (CS_SP[k].one || {})[m] ? (s === 'over' ? csMkName(k, m) : 'No ' + csMkName(k, m).toLowerCase()) : (s === 'over' ? 'Over ' : 'Under ') + line + ' ' + csMkName(k, m); }
 function csBuilder(){
@@ -28376,6 +28388,8 @@ function csBuilder(){
     + (r.b ? '<div class="mk-dim" style="margin-top:8px">Overs only: hardly any alt line has an under. Each player counts once per market, on the alt priced nearest $' + CS_BANDS[r.b - 1][3].toFixed(2) + '. Conditions about form look at the alt line, not the main one.</div>' : '')
     + '<div class="cs-k">Markets</div><div class="cs-chips"><button type="button" class="cs-chip' + (r.m.length ? '' : ' on') + '" aria-pressed="' + !r.m.length + '" onclick="LAB.csMkt(null)">Any' + (P.one && !r.b ? ' over/under' : '') + '</button>'
     + P.mk.filter(function(m){ return !(r.b && (P.one || {})[m[0]]); }).map(function(m){ var on = r.m.indexOf(m[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csMkt(\'' + m[0] + '\')">' + esc(m[1]) + '</button>'; }).join('') + '</div>'
+    + (shipped(POS_LIVE) || r.p.length ? '<div class="cs-k">Positions</div><div class="cs-chips cs-pos"><button type="button" class="cs-chip' + (r.p.length ? '' : ' on') + '" aria-pressed="' + !r.p.length + '" onclick="LAB.csPos(null)">Any</button>'
+      + CS_POS[r.k].map(function(x){ var on = r.p.indexOf(x[0]) >= 0; return '<button type="button" class="cs-chip' + (on ? ' on' : '') + '" aria-pressed="' + on + '" onclick="LAB.csPos(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>' : '')
     + '<div class="cs-k">Conditions <span>' + r.c.length + ' of ' + CS_MAX_CONDS + ', all must be true</span></div>'
     + r.c.map(function(c, i){ var K = CS_KINDS[c[0]], nm = K.name(P), since = K.needs && csSince(r.k, K.needs);
         return '<div class="cs-cond"><b>' + esc(nm) + (K.needs ? '<i>' + (since ? 'saved since ' + esc(csDay(since)) + ' only' : 'none saved yet') + '</i>' : '') + '</b><span>' + K.opts(P, c).map(function(os, j){ return sel(os, c[j + 1], 'LAB.csCond(' + i + ',' + j + ',this.value)', nm); }).join('') + '</span>'
@@ -28467,7 +28481,7 @@ function csLiveBlock(rule){
 function csTouch(){ var v = csView(); v.msg = null; v.copied = false; v.delAsk = false; v.more = false; v.edit = true; csRedraw(); }
 function csBody(){
   var v = csView(), r = v.rule, k = r.k, F = csFile(k), P = csP(r), nm = SPORTS[k].name;
-  var cur = csSaved().filter(function(x){ return x.id === v.id; })[0], changed = cur && csRuleKey(cur) !== csRuleKey(r), blank = !r.c.length, look = cur && !changed && !v.edit;
+  var cur = csSaved().filter(function(x){ return x.id === v.id; })[0], changed = cur && csRuleKey(cur) !== csRuleKey(r), blank = csBlank0(r), look = cur && !changed && !v.edit;
   var head = (v.msg ? '<div class="fan-msg" role="status">' + esc(v.msg) + '</div>' : '')
     + (v.shared ? '<div class="fan-shared"><b>This signal came from a link.</b><span>Save it to keep it. Your own signals are untouched.</span></div>' : '');
   var tail = function(){ return '<div class="wo-hint fan-foot">' + (r.b ? 'Tested on one ' + nm + ' alt over per player and market, the one priced nearest $' + CS_BANDS[r.b - 1][3].toFixed(2) + ' in the last pull before the start' : 'Tested on ' + nm + ' main lines only: the two-sided line with the closest prices in the last pull before the start') + ', at the best price any bookmaker had, so most people would have got slightly less. '
@@ -29976,7 +29990,7 @@ function routeApply(r){
   else if (a === 'stats'){ v.focus = null; v.tab = 'stats'; if (SPORTS[k]){ v.stSport = k; ensureSport(k); } if (r.seg[2]) v.stMode = r.seg[2]; }
   else if (a === 'results' || a === 'tips'){ v.focus = null; v.tab = a; }
   else if (a === 'mysignals' && csOn()){ v.focus = null; v.tab = 'crew'; v.crewTile = 'mine'; csBlank();              // the address a shared signal travels by
-    if (r.q.s){ var sr = csDecode(r.q.s), cv = csView(); if (sr && sr.c.length){ cv.rule = sr; cv.shared = true; } else cv.msg = 'That link does not hold a signal this page can read.'; } }
+    if (r.q.s){ var sr = csDecode(r.q.s), cv = csView(); if (sr && !csBlank0(sr)){ cv.rule = sr; cv.shared = true; } else cv.msg = 'That link does not hold a signal this page can read.'; } }
   else if (a === 'fantasy' && stageOn()){ v.focus = null; v.tab = 'fantasy'; fanView().view = ['team', 'captain', 'compare', 'teams', 'run', 'roles', 'against', 'value', 'player'].indexOf(k) >= 0 ? k : 'players';
     if (k === 'player'){ try { fanView().pl = decodeURIComponent(String(r.q.n || '')); } catch(e){ fanView().pl = String(r.q.n || ''); } }
     if (FAN_GAMES[r.q.g] && r.q.g !== fanGame()){ FAN_GAME = r.q.g; try { localStorage.setItem('jtt_fan_game', r.q.g); } catch(e){} fanApply(state.fantasy); }
@@ -36679,6 +36693,8 @@ window.LAB = {
   backSectionProbe: function(key, g){ return backSection(key, g); },
   backTrimProbe: function(key, name){ return backTrim(key, ((state.sports[key].idx || {}).byName || {})[name]); },
   csSide: function(s){ var v = csView(); v.rule.s = s === 'under' ? 'under' : 'over'; csTouch(); },
+  csPosLive: function(){ return shipped(POS_LIVE); },
+  csPos: function(p){ var v = csView(), i = v.rule.p.indexOf(p); if (!p) v.rule.p = []; else if (i >= 0) v.rule.p.splice(i, 1); else v.rule.p.push(p); v.rule = csClean(v.rule); csTouch(); },
   csMkt: function(m){ var r = csView().rule, i = r.m.indexOf(m); if (!m) r.m = []; else if (i >= 0) r.m.splice(i, 1); else r.m.push(m);
     r.m = csP(r).mk.map(function(x){ return x[0]; }).filter(function(x){ return r.m.indexOf(x) >= 0; }); csTouch(); },
   csCondAdd: function(k){ var r = csView().rule, P = csP(r), K = csHas(P, k), same = r.c.filter(function(x){ return x[0] === k; }); if (!K || r.c.length >= CS_MAX_CONDS || same.length >= (CS_TWICE[k] || 1)) return;
@@ -36693,9 +36709,9 @@ window.LAB = {
   csNew: function(k){ csBlank(k); csGo('mine'); },
   csOpen: function(id){ var r = csSaved().filter(function(x){ return x.id === id; })[0]; if (!r) return; csPick(r); csGo('mine:' + id); },
   csEdit: function(){ csView().edit = true; csRedraw(); },
-  csSave: function(){ var v = csView(), S = csSaved(), r = csClean(v.rule), cur = S.filter(function(x){ return x.id === v.id; })[0]; if (!r.c.length) return;
+  csSave: function(){ var v = csView(), S = csSaved(), r = csClean(v.rule), cur = S.filter(function(x){ return x.id === v.id; })[0]; if (csBlank0(r)) return;
     r.n = r.n.trim() || 'Untitled';
-    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayDt(r.k); cur.n = r.n; cur.b = r.b; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
+    if (cur){ if (csRuleKey(cur) !== csRuleKey(r)) cur.at = csTodayDt(r.k); cur.n = r.n; cur.b = r.b; cur.p = r.p; cur.s = r.s; cur.m = r.m; cur.c = r.c; }
     else { if (S.length >= CS_MAX_SAVED){ v.msg = 'You have ' + CS_MAX_SAVED + ' signals saved, which is the most it keeps. Delete one first.'; csRedraw(); return; }
       r.id = csId(); r.at = csTodayDt(r.k); S.push(r); cur = r; }
     csPick(cur); v.msg = csStore() ? 'Saved in this browser. It now shows on Degen Crew and on each ' + SPORTS[r.k].name + ' game\u2019s page.' : 'This browser would not store it. Copy the link to keep it.'; csGo('mine:' + cur.id); },

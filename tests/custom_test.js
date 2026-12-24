@@ -125,6 +125,19 @@ function file(rows, now, extra) {
   const page = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8'), dup = (re) => { const n = {}; (page.match(re) || []).forEach((x) => { n[x] = (n[x] || 0) + 1; }); return Object.keys(n).filter((x) => n[x] > 1); };
   o('no function or setting beginning cs is defined twice', !dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).length, dup(/^function cs\w+/gm).concat(dup(/^var CS_\w+/gm)).join());
 
+  // positions
+  const names = file(rows, {}, {}).players, nowP = {}; names.forEach((n, i) => { nowP[n] = { t: 'NY', pos: i ? 'C' : 'G', n: 30, mn: 330, mt: 0, s: [600, 0, 0, 0, 0, 0], g: Array(20).fill([20, 0, 0, 0, 0, 0]) }; });
+  const FP = file(rows, nowP, {}), who = rows.filter((r) => r[1] === 0).length; LAB.csSet(FP, 'nba'); LAB.csNew('nba'); await t.wait(40);
+  o('positions are not offered on the live site yet, or are, by its switch', !!q('.cs-pos') === LAB.csPosLive()); LAB.stagedForce(true); await t.wait(40);
+  o('three for basketball, and Any', qa('.cs-pos button').map((x) => x.textContent).join() === 'Any,Guards,Forwards,Centres', qa('.cs-pos button').map((x) => x.textContent).join());
+  LAB.csMkt('points'); LAB.csPos('G'); await t.wait(40); P = LAB.csProbe(); const allP = P.run.baseN;
+  o('a position is a rule on its own, tested on his lines and compared with everybody\'s', P.run.n > 0 && P.run.n < allP && P.run.n === rows.filter((r) => r[1] === 0 && r[2] === 0).length, [P.run.n, allP, who].join());
+  LAB.csPos('C'); await t.wait(20); o('two positions is either of them', LAB.csProbe().run.n === allP, LAB.csProbe().run.n); LAB.csPos('G');
+  o('it takes none of the five conditions', /0 of 5/.test(txt()) && LAB.csProbe().rule.p.join() === 'C');
+  const u4 = LAB.csShare(); LAB.csName('Bigs'); LAB.csSave(); await t.wait(40); o('saved and said in words', /Overs in Points, centres only/.test(txt()) && LAB.csProbe().saved.slice(-1)[0].p.join() === 'C', txt().slice(0, 200));
+  LAB.csDel(); LAB.csDel(); LAB.csNew('nba'); t.w.location.hash = u4.slice(u4.indexOf('#')); await t.wait(300); o('a link carries the position', LAB.csProbe().rule.p.join() === 'C' && LAB.csProbe().rule.b === 0, JSON.stringify(LAB.csProbe().rule));
+  LAB.csSport('nfl'); await t.wait(20); o('and another sport does not inherit it', LAB.csProbe().rule.p.length === 0); LAB.csNew('nba');
+
   // alt overs
   const F2 = file(rows, {}, {}), alt = { updated: F2.updated, sport: 'nba', n: F2.n, bands: [1, 2, 3, 4].map(() => ({ i: [], ln: [], o: [], w: [], h5: [], h10: [], h20: [] })) };
   for (let i = 0; i < 400; i++) { const b = alt.bands[2]; b.i.push(i ? 2 : 0); b.ln.push(275); b.o.push(250); b.w.push(i % 4 === 0 ? 1 : 0); b.h5.push(3); b.h10.push(i % 2 ? 8 : 2); b.h20.push(null); }
