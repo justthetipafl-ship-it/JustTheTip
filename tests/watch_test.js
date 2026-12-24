@@ -1,4 +1,4 @@
-/* WHICH GAME TO WATCH (staging) - 24 Dec 2026
+/* WHICH GAME TO WATCH - 24 Dec 2026
  *
  *   node tests/watch_test.js
  *
@@ -12,8 +12,9 @@ const ok = (what, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + 
   const t = await boot('nba'); await t.focus(0);
   const LAB = t.LAB, S = t.S, d = t.w.document, q = (s) => d.querySelector(s), qa = (s) => [...d.querySelectorAll(s)];
   LAB.focus(null); LAB.bkForce(true); LAB.tab('fixture'); LAB.bkSport('nba'); await t.wait(200);
-  LAB.stagedForce(false); await t.wait(50); ok('the live page has no buttons yet', !q('.fx-bar') && qa('.mk-card').length > 0);
-  LAB.stagedForce(true); await t.wait(50); ok('staging has five, on Time', qa('.fx-bar button').length === 5 && q('.fx-bar .on').textContent === 'Time');
+  ok('the buttons are live', qa('.fx-bar button').length === 5);
+  LAB.stagedForce(false); await t.wait(50); ok('switched off, there are none', !q('.fx-bar') && qa('.mk-card').length > 0);
+  LAB.stagedForce(true); await t.wait(50); ok('five, on Time', qa('.fx-bar button').length === 5 && q('.fx-bar .on').textContent === 'Time');
   const at = (h) => new Date(t.w.Date.now() + h * 36e5).toISOString().slice(0, 16) + 'Z';
   const G = [['BOS', 'NY', 5], ['LAL', 'DEN', 6], ['MIA', 'ORL', 7], ['CHI', 'IND', 8], ['SAC', 'PHX', 9]].map((x, i) => ({ gameId: 'w' + i, home: x[0], away: x[1], utc: at(x[2]) }));
   const mo = (g, sp, tot) => ({ home: g.home, away: g.away, start: g.utc, h2h: { home: 1.8, away: 2 }, line: { home: sp, away: -sp }, total: { points: tot } });
