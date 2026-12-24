@@ -128,7 +128,7 @@ function file(rows, now, extra) {
   // positions
   const names = file(rows, {}, {}).players, nowP = {}; names.forEach((n, i) => { nowP[n] = { t: 'NY', pos: i ? 'C' : 'G', n: 30, mn: 330, mt: 0, s: [600, 0, 0, 0, 0, 0], g: Array(20).fill([20, 0, 0, 0, 0, 0]) }; });
   const FP = file(rows, nowP, {}), who = rows.filter((r) => r[1] === 0).length; LAB.csSet(FP, 'nba'); LAB.csNew('nba'); await t.wait(40);
-  o('positions are not offered on the live site yet, or are, by its switch', !!q('.cs-pos') === LAB.csPosLive()); LAB.stagedForce(true); await t.wait(40);
+  o('positions are live', !!q('.cs-pos') && LAB.csPosLive()); LAB.stagedForce(false); await t.wait(40); o('and can be switched off', !q('.cs-pos')); LAB.stagedForce(true); await t.wait(40);
   o('three for basketball, and Any', qa('.cs-pos button').map((x) => x.textContent).join() === 'Any,Guards,Forwards,Centres', qa('.cs-pos button').map((x) => x.textContent).join());
   LAB.csMkt('points'); LAB.csPos('G'); await t.wait(40); P = LAB.csProbe(); const allP = P.run.baseN;
   o('a position is a rule on its own, tested on his lines and compared with everybody\'s', P.run.n > 0 && P.run.n < allP && P.run.n === rows.filter((r) => r[1] === 0 && r[2] === 0).length, [P.run.n, allP, who].join());
