@@ -4204,6 +4204,9 @@
   body.mk-on .mk-sec.gm{padding:var(--sp-4);} body.mk-on .gm > .mk-sech{display:flex;justify-content:space-between;align-items:baseline;gap:var(--sp-3);padding:0 0 var(--sp-3);}
   body.mk-on .gm > .mk-sech b{font:800 var(--fs-xl)/1 var(--font-head);color:var(--paper);} body.mk-on .gm > .mk-sech span{font-size:13px;color:var(--text-3);}
 
+  .sv-row{display:grid;grid-template-columns:minmax(96px,1.3fr) 1fr 1fr 1.25fr;gap:8px;align-items:baseline;padding:8px 2px;border-top:1px solid var(--border);font-size:14px;}
+  .sv-row > span{text-align:right;min-width:0;} .sv-row > span:first-child{text-align:left;} .sv-row b{font-weight:700;color:var(--text);} .sv-row i{display:block;font-style:normal;font-size:12px;line-height:1.35;color:var(--text-3);}
+  .sv-l{color:var(--paper);font-weight:600;} .sv-hd{border-top:0;font-size:12px;color:var(--text-3);margin-top:14px;} .sv-say{margin-top:8px;} .sv-say p{margin:0 0 6px;font-size:14px;line-height:1.5;color:var(--text-2);} .sv-say b{color:var(--text);} .sv-foot{margin-top:12px;}
   /* THE FLOOR, two strands (12 Dec 2026) */
   body.mk-on .cz-k.fl-lo{background:rgba(10,12,15,.5);border:1px solid var(--border);} body.mk-on .cz-k.fl-hi{background:rgba(255,250,236,.6);}
   body.mk-on .cz-key{font-size:12px;}
@@ -32176,7 +32179,57 @@ function ddNbaQuarters(key, p, mkt){
         + (nbaQMin(rows[0]).now ? ' this season.' : '.') : '')
     + '</div>' + bars + '</div>';
 }
+/* HOW HE SCORES, AGAINST WHAT THEY ALLOW (staging, 29 Dec 2026).
+   His zones and his shot types lined up with tonight's defence, in one panel, in place of the
+   zones-only list. Ant asked whether the two together find good scoring matchups. Tested first, on
+   13,370 games by 10-point scorers over 2025-26 and 2026-27, using only shots taken before each
+   day: how well a player's own mix suited the defence made no difference (fifths from worst fit to
+   best: -0.28, -0.25, -0.24, -0.20, -0.28 points against his usual), and where zones and types both
+   said "great fit" he did no better. So it adds nothing up, ranks nobody and colours nothing: it is
+   for understanding a game. Do not turn it into a score, a badge or a signal without a new test. */
+var SV_LIVE = false, SV_MIN_SHARE = 0.05;
+function svOn(key){ return key === 'nba' && bkOn(key) && shipped(SV_LIVE); }
+function svRows(key, name, opp){
+  var S = state.sports[key], zf = S.data.zones || {}, pf = ptFile(key) || {}, z = nbaZones(key, name), t = ptPlayer(key, name), zone = [], type = [];
+  var rec = function(f){ return opp ? (f.defence || {})[normTeam(opp)] || (f.defence || {})[opp] || null : null; };
+  var dz = rec(zf), dt = rec(pf), keep = nbaZoneKeep(key), floor = pf.rankFloor != null ? pf.rankFloor : 0.5;
+  if (z) COURT_ZONES.forEach(function(q){
+    var me = z[q[0]], lg = (zf.league || {})[q[0]], d = dz && dz[q[0]]; if (!me || !me.att || me.share == null || !lg) return;
+    zone.push({ id:q[0], label:q[1], share:me.share, lgShare:zf.leagueShots ? lg.att / zf.leagueShots : null, mine:me.pct, lg:lg.pct, def:d ? d.pct : null, solid:(keep[q[0]] || 0) >= 0.25 });
+  });
+  if (t) (pf.actions || []).forEach(function(a){
+    var me = t[a], lg = (pf.league || {})[a], d = dt && dt[a]; if (!me || !lg || !(me.share >= SV_MIN_SHARE)) return;
+    type.push({ id:a, label:a === 'rim' ? 'Layups and dunks' : (pf.labels || {})[a] || a, share:me.share, lgShare:lg.freq, mine:me.efg, lg:lg.efg, def:d ? d.efg : null, solid:((pf.spread || {})[a] || {}).real >= floor });
+  });
+  type.sort(function(a, b){ return b.share - a.share; });
+  return { zone:zone, type:type, shots:(z && z.shots) || (t && t.shots) || 0 };
+}
+/* The one of each he leans on most against the league, in words. */
+function svSay(rows, who, how){
+  var top = rows.filter(function(r){ return r.share >= 0.1 && r.lgShare != null; }).sort(function(a, b){ return (b.share - b.lgShare) - (a.share - a.lgShare); })[0];
+  if (!top || top.share - top.lgShare < 0.02) return '';
+  var gap = top.def == null ? null : (top.def - top.lg) * 100;
+  return '<b>' + esc(top.label) + '</b> is ' + how + ' he leans on most: ' + Math.round(top.share * 100) + '% of his shots, league ' + Math.round(top.lgShare * 100) + '%.'
+    + (gap == null ? '' : ' ' + esc(who) + ' allow ' + (Math.abs(gap) < 1 ? 'about the league rate on it' : Math.abs(gap).toFixed(1) + ' percentage points ' + (gap > 0 ? 'more' : 'less') + ' than the league on it') + (top.solid || Math.abs(gap) < 1 ? '.' : ', though that gap is mostly luck.'));
+}
+function svPanel(key, name, opp){
+  if (!svOn(key) || !opp) return '';
+  var R = svRows(key, name, opp), who = abbrOf(key, opp); if (!R.zone.length || !R.type.length) return '';
+  var p1 = function(v){ return v == null ? '\u2014' : (v * 100).toFixed(1) + '%'; };
+  var tab = function(rows, head, unit){
+    return '<div class="sv-row sv-hd"><span>' + head + '</span><span>He takes</span><span>He ' + unit + '</span><span>' + esc(who) + ' allow</span></div>' + rows.map(function(r){
+      return '<div class="sv-row"><span class="sv-l">' + esc(r.label) + '</span><span><b>' + Math.round(r.share * 100) + '%</b><i>league ' + (r.lgShare == null ? '\u2014' : Math.round(r.lgShare * 100) + '%') + '</i></span>'
+        + '<span><b>' + p1(r.mine) + '</b></span><span><b>' + p1(r.def) + '</b><i>league ' + p1(r.lg) + (r.solid ? '' : ', teams barely differ') + '</i></span></div>'; }).join('');
+  };
+  var say = [svSay(R.zone, who, 'the spot'), svSay(R.type, who, 'the shot')].filter(Boolean).map(function(t){ return '<p>' + t + '</p>'; }).join('');
+  return '<div class="dd-sec sv"><div class="dd-h">How he scores v ' + esc(who) + '</div>'
+    + '<div class="dd-note">' + R.shots.toLocaleString() + ' shots over last season and this one.</div>' + (say ? '<div class="sv-say">' + say + '</div>' : '')
+    + tab(R.zone, 'Where', 'makes') + tab(R.type, 'How', 'makes (eFG)')
+    + '<div class="dd-note sv-foot">The two tables are the same shots counted two ways, so do not add them together. eFG counts a three as one and a half makes. '
+    + 'This explains a matchup, it does not find one: across 13,370 games since last season, how well a player\u2019s shots suited the defence made no difference to whether he beat his usual points.</div></div>';
+}
 function ddNbaZones(key, p, opp){
+  var sv = p && p.name ? svPanel(key, p.name, opp) : ''; if (sv) return sv;
   var z = p ? nbaZones(key, p.name) : null;
   if (!z || !z.shots) return '';
   var zf = state.sports[key].data.zones || {};
@@ -37643,6 +37696,7 @@ window.LAB = {
   /* exposed for tests: the shot-zone matchup for one player against one defence, with the
      per-zone working and both the raw and shrunk figures, so a test can check the shrinkage was
      actually applied rather than merely described in the note. */
+  svProbe: function(key, name, opp){ return { rows:svRows(key, name, opp), html:svPanel(key, name, opp) }; },
   shotSwingProbe: function(key, name, opp){ return nbaShotSwing(key, name, opp); },
   zoneKeepProbe: function(key){ return nbaZoneKeep(key); },
   /* exposed for tests: run a tile builder over every fixture on the board with the gate tracer on
