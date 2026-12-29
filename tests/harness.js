@@ -105,6 +105,8 @@ async function boot(sport, opts) {
          suite was written against the layout before it and switches the new one on itself with
          LAB.bkForce(true) where it means to, so the default here stays the old layout. */
       w.JTT_OLD_LAYOUT = true;
+      // opts.local: what this browser already had saved, there before the page runs
+      Object.keys(opts.local || {}).forEach(k => w.localStorage.setItem(k, opts.local[k]));
       freezeClock(w);
       w.fetch = (u, o) => {
         FETCHED.push(String(u).replace(/^https?:\/\/[^/]+/, '').split('?')[0]);

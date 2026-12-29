@@ -4222,6 +4222,8 @@
   .mbt-pop{margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:8px;} .mbt-pop summary{min-height:24px;font-size:15px;font-weight:700;color:var(--text);cursor:pointer;}
   .mbt-tr{display:grid;grid-template-columns:minmax(0,1.6fr) .6fr .6fr 1fr .9fr;gap:8px;padding:9px 0;border-top:1px solid var(--border);font-size:14px;} .mbt-tr span{text-align:right;} .mbt-tr span:first-child{text-align:left;overflow-wrap:anywhere;} .mbt-tr.few{color:var(--text-3);} .mbt-tr.hd{border:0;font-size:13px;color:var(--text-3);}
   .mbt-box{margin-top:20px;padding:12px 0;border-top:1px solid var(--border);} .mbt-box summary{font-size:15px;font-weight:700;cursor:pointer;} .mbt-empty{margin:20px 0;padding:20px;border:1px solid var(--border);border-radius:8px;} .mbt-empty p{margin:6px 0 14px;font-size:15px;line-height:1.5;color:var(--text-2);}
+  @media(max-width:480px){ body.mk-on .fx-hero .fxr-name{font-size:min(24px, 5.4vw);} }
+  .afl-note{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:10px 0;padding:12px 14px;border:1px solid var(--border);border-radius:8px;} .afl-note p{flex:1 1 320px;margin:0;font-size:14px;line-height:1.5;color:var(--text-2);} .afl-note b{color:var(--text);} .afl-note button{min-height:40px;padding:0 14px;font:inherit;font-size:14px;font-weight:600;color:var(--text);background:none;border:1px solid var(--border);border-radius:6px;cursor:pointer;}
   .sv-row{display:grid;grid-template-columns:minmax(96px,1.3fr) 1fr 1fr 1.25fr;gap:8px;align-items:baseline;padding:8px 2px;border-top:1px solid var(--border);font-size:14px;}
   .sv-row > span{text-align:right;min-width:0;} .sv-row > span:first-child{text-align:left;} .sv-row b{font-weight:700;color:var(--text);} .sv-row i{display:block;font-style:normal;font-size:12px;line-height:1.35;color:var(--text-3);}
   .sv-l{color:var(--paper);font-weight:600;} .sv-hd{border-top:0;font-size:12px;color:var(--text-3);margin-top:14px;} .sv-say{margin-top:8px;} .sv-say p{margin:0 0 6px;font-size:14px;line-height:1.5;color:var(--text-2);} .sv-say b{color:var(--text);} .sv-foot{margin-top:12px;}
@@ -5241,6 +5243,7 @@ function loadTier1(key){
           .catch(function(){});
       }));
     })
+    .then(function(){ return aflFixture(key); })
     .then(function(){ buildTeamMap(key); return loadConfig(key); })
     .then(function(){
       buildTeamMap(key);
@@ -5303,6 +5306,7 @@ function loadTier2(key){
       if (!nRows) S.noOdds = 'books haven\u2019t posted player prices yet'
         + (od0.updated ? ' (last checked '+String(od0.updated).replace('T',' ').replace('Z',' UTC')+')' : '');
     }
+    oddsSane(S); aflPrep(key);
     // the chosen books, applied before anything indexes or reads these rows
     applyBookFilter(S);
     state.view.booksAll = null;    // a new feed may name a book nobody has seen before
@@ -5457,6 +5461,7 @@ function logsOlder(key, q){
 function tier3Finish(key){
   var S = state.sports[key];
   {
+    aflPrep(key);
     buildIndexes(key);
     // each sport's scoring module is a separate instance and must be configured with
     // that sport's data before prob()/hitRate() will return anything
@@ -5703,7 +5708,7 @@ function gameDone(key, g, ms){
       return Date.now() > ms + ((DONE_WINDOW[key] || 150) + STATUS_GRACE) * 60000;
     }
   }
-  if (ms == null) return false;
+  if (ms == null || g.replay) return false;
   return Date.now() > ms + (DONE_WINDOW[key] || 150) * 60000;
 }
 function localDate(ms){ return new Date(ms).toLocaleDateString([], {weekday:'short', day:'numeric', month:'short'}); }
@@ -7035,7 +7040,7 @@ function statLeaders(key, team, mkt, win, limit){
   var want = normTeam(team), season = curSeason(key), byP = {};
   for (var i=0;i<logs.length;i++){
     var r = logs[i];
-    if (!r || normTeam(r.Team || r.team) !== want) continue;
+    if (!r || normTeam(aflTeamNow(key, r) || r.Team || r.team) !== want) continue;
     var n = r.Player || r.player; if (!n) continue;
     (byP[n] = byP[n] || []).push(r);
   }
@@ -14590,10 +14595,10 @@ function focusPage(){
      page - a heading that separated the fixture from its own prices for no reason. */
   /* THE MARKETS VIEW replaces the cards while it is on; the Research switch brings them back. */
   if (wuOn(key) && state.view.bkMode === 'write' && !state.view.nerd)
-    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + bkFresh(key, g) + (S.t3 === 'ready' ? wuPanel(key, g) : '') + '</div>'
+    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + aflNote(key) + bkFresh(key, g) + (S.t3 === 'ready' ? wuPanel(key, g) : '') + '</div>'
       + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   if (bkOn(key) && state.view.bkMode === 'report' && !state.view.nerd)
-    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + bkFresh(key, g)
+    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + aflNote(key) + bkFresh(key, g)
       + (S.t3 === 'ready' ? '<div class="mk-sec mk-report">' + wuButton(key, g) + matchReport(key, g) + '</div>' : '') + '</div>'
       + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   /* THE MULTI BUILDER IS A VIEW, NOT THE LAST CARD OF ANOTHER ONE (12 Dec 2026). It sat shut at
@@ -14601,12 +14606,12 @@ function focusPage(){
      Markets view at all, so the one part of the page you make something with was the hardest
      part to find. It takes a place in the switch beside Nerd mode and opens on its tools. */
   if (bkOn(key) && state.view.bkMode === 'build' && !state.view.nerd)
-    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + bkFresh(key, g)
+    return '<div class="mk-shell">' + bkLeft(key, g) + '<div class="mk-main">' + head + t3 + aflNote(key) + bkFresh(key, g)
       + (S.t3 === 'ready' ? (buildSection(key, g) || '<div class="mk-sec bld-page"><div class="sig-empty">Nothing to build with for this game yet. The tools here need prices or game logs, and this game has neither on file.</div></div>') : '') + '</div>'
       + (S.t3 === 'ready' ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
   if (bkOn(key) && state.view.bkMode !== 'research' && !state.view.nerd)
     return bkShell(key, g, head + t3, S.t3 === 'ready');
-  var page = head + (bkOn(key) ? bkFresh(key, g) : '') + (bkOn(key) && state.view.nerd ? '' : moBlock(key, g)) + t3
+  var page = head + (bkOn(key) ? aflNote(key) + bkFresh(key, g) : '') + (bkOn(key) && state.view.nerd ? '' : moBlock(key, g)) + t3
     + (bkOn(key) && S.t3 === 'ready' && !state.view.nerd ? resBrief(key, g) : '')
     // What kind of game is this: season averages head to head, the previous meetings, the
     // conditions. One card now; everything below is about individual players.
@@ -19752,6 +19757,8 @@ function crewGames(k, hoursOverride){
          : (first == null ? now : Math.max(now + crewHours(k) * 36e5, first + 864e5));
   // a signal is about a player's NEXT game: MLB clubs play daily, so a 36-hour window holds two
   // games for most of them and every row appeared twice. Keep each club's first fixture only.
+  // an AFL round runs Wednesday or Thursday to Sunday, and people look at the round
+  if (k === 'afl' && aflOn() && hoursOverride == null && out.length){ var r0 = out.filter(function(x){ return x.ms === first; })[0].g.round; if (r0 != null) out.forEach(function(x){ if (x.g.round === r0) hz = Math.max(hz, x.ms); }); }
   var seen = {};
   return out.filter(function(x){ return x.ms <= hz; }).sort(function(a,b){ return a.ms - b.ms; })
     .filter(function(x){
@@ -26211,8 +26218,79 @@ function bkDefault(){
   if (typeof window !== 'undefined' && window.JTT_OLD_LAYOUT) return false;
   return BK_LIVE;
 }
+/* AFL IN THE NEW LAYOUT, BEFORE THE SEASON (staging, 30 Dec 2026).
+   The AFL files stop at the 2026 Grand Final and its jobs are paused until pre-season. So that the
+   layout can be worked on now, staging shows AFL one of two ways:
+     Round 1, 2027     the official games and times, with every player at his 2027 team. What belongs
+                       to September - prices, team sheets, the injury list - is dropped, not shown as
+                       if it were current.
+     the replay        the 2026 Grand Final with the prices that were up for it, and the 2026 teams.
+                       Labelled on the page: its stats include the game itself, so nothing on it is
+                       a test of anything.
+   Both switch themselves off: once the real fixture file has a game to come it is used, and once
+   the stats are 2027 stats the teams in them are used. */
+var AFL_LIVE = false, AFL_REPLAY = 'jtt_afl_replay', AFL_PRE = null;
+function aflOn(){ return shipped(AFL_LIVE); }
+function aflReplay(){ try { return aflOn() && localStorage.getItem(AFL_REPLAY) === '1'; } catch(e){ return false; } }
+function aflFixture(key){
+  if (key !== 'afl' || !aflOn()) return null;
+  var S = state.sports.afl, F = asArray(S.data.fixture) || [], toCome = F.some(function(g){ var ms = gameStart(g).ms; return ms != null && ms > Date.now(); });
+  if (toCome) return null;
+  if (aflReplay()){ F.forEach(function(g){ g.replay = true; }); S.data.fixture = F; return null; }
+  return fetch(sportPath('afl', 'preseason.json'), { cache:'no-cache' }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+    if (!j || !Array.isArray(j.fixture)) return;
+    AFL_PRE = { season:+j.season, teams:{} };
+    Object.keys(j.teams || {}).forEach(function(n){ var k = foldName(n); AFL_PRE.teams[k] = (AFL_PRE.teams[k] || []).concat(j.teams[n]); });
+    S.data.fixture = j.fixture;
+  }).catch(function(){});
+}
+/* Run on whatever has loaded so far, as often as a layer lands: each step leaves done work alone. */
+function aflPrep(key){
+  if (key !== 'afl' || !aflOn()) return;
+  var S = state.sports.afl, D = S.data;
+  // the logs do not say who a game was against; the other team in the same match does
+  if (D.gamelogs && D.gamelogs !== S.aflOpp){
+    S.idx.matchOpp = null; (asArray(D.gamelogs) || []).forEach(function(r){ if (r && r.Opp == null){ var o = oppOf('afl', r); if (o) r.Opp = o; } }); S.aflOpp = D.gamelogs; S.idx.matchOpp = null;
+  }
+  if (!AFL_PRE || curSeason('afl') >= AFL_PRE.season) return;
+  if (D.players && D.players !== S.aflMoved){
+    D.players = (asArray(D.players) || []).filter(function(p){
+      var t = p && AFL_PRE.teams[foldName(p.name)]; if (!t) return false;                          // retired or delisted
+      if (t.length === 1 && normTeam(t[0]) !== normTeam(p.team)){ p.from = p.team; p.team = t[0]; }  // two players of one name: leave ours where he was
+      return true;
+    });
+    S.aflMoved = D.players;
+  }
+  if (D.injury) D.injury = [];
+  if (D.lineups) D.lineups = [];
+  if (D.odds && !(D.odds.matchOdds || []).some(function(m){ return Date.parse(m.start || m.commence) > Date.now(); }))
+    D.odds = { books:[], lines:[], alt:[], matchOdds:[], meta:D.odds.meta };
+}
+/* A line is the same number on both sides with the sign turned. AFL's feed has sent 39.5 for both,
+   which is one book's alternate line paired with another's: there is no telling which is right. */
+function oddsSane(S){
+  ((S.data.odds || {}).matchOdds || []).forEach(function(m){
+    if (!m) return;
+    if (m.line && m.line.home != null && m.line.away != null && Math.abs(+m.line.home + +m.line.away) > 0.01) delete m.line;
+    if (!m.start && m.commence) m.start = /Z$|[+-]\d\d:\d\d$/.test(m.commence) ? m.commence : m.commence + 'Z';
+  });
+}
+/* Where he is now, for a list of who leads a team. Before the season only: his 2026 games were for
+   his old team, and a list of Sydney's best is no use with a North Melbourne player on it. */
+function aflTeamNow(key, r){
+  if (key !== 'afl' || !AFL_PRE || !aflOn() || curSeason('afl') >= AFL_PRE.season) return null;
+  var p = (state.sports.afl.idx.byName || {})[r.Player]; return p ? p.team : 'none';
+}
+function aflNote(key){
+  if (key !== 'afl' || !aflOn()) return '';
+  var rep = aflReplay(); if (!rep && !AFL_PRE) return '';
+  return '<div class="afl-note"><p>' + (rep ? '<b>Replay: the 2026 Grand Final.</b> Real prices from before the game. The stats include the Grand Final itself, so his last game on each row is this one.'
+      : '<b>Before the season.</b> Players are at their 2027 teams, with 2026 stats. Prices, team sheets and injuries appear once they are out for Round 1.')
+    + '</p><button type="button" onclick="LAB.aflReplay(' + !rep + ')">' + (rep ? 'Back to Round 1, 2027' : 'See a full page: the 2026 Grand Final') + '</button></div>';
+}
 function bkOn(key){
   if (!BK_SPORT[key]) return false;
+  if (key === 'afl' && !aflOn()) return false;
   if (BK_FORCE != null) return !!BK_FORCE;
   return bkDefault();
 }
@@ -26246,7 +26324,11 @@ var BK_SPORT = {
   nhl: { tabs:[['degen','Degen'], ['shots','Shots'], ['points','Points'], ['goals','Goals'], ['assists','Assists'],
                ['other','Other'], ['game','Game']],
          mkts:{ shots:['shots'], points:['points'], goals:['goals'], assists:['assists'], other:['ppPoints','blocks','hits','saves'] },
-         play:{ f:'toiMin', unit:' min TOI', dp:0 } }
+         play:{ f:'toiMin', unit:' min TOI', dp:0 } },
+  afl: { tabs:[['degen','Degen'], ['disposals','Disposals'], ['goals','Goals'], ['marks','Marks'], ['tackles','Tackles'],
+               ['kicks','Kicks & HB'], ['other','Other'], ['game','Game']],
+         mkts:{ disposals:['disposals'], goals:['goals'], marks:['marks'], tackles:['tackles'], kicks:['kicks','handballs'], other:['clearances','dreamteam'] },
+         play:{ f:'tog', unit:'% game time', dp:0 } }
 };
 var BK_EXTRA_NAME = { longRec:'Longest Reception', longRush:'Longest Rush', longComp:'Longest Completion',
                       anytimeTd:'Anytime Touchdown', rushRecYds:'Rush + Rec Yds' };
@@ -27684,7 +27766,7 @@ function bkStale(keys){
 }
 function bkShell(key, g, head, ready){
   return '<div class="mk-shell">' + bkLeft(key, g)
-    + '<div class="mk-main">' + head + bkFresh(key, g) + (ready ? bkView(key, g) : '') + '</div>'
+    + '<div class="mk-main">' + head + aflNote(key) + bkFresh(key, g) + (ready ? bkView(key, g) : '') + '</div>'
     + (ready ? bkRight(key, g) : '<aside class="mk-right"></aside>') + '</div>';
 }
 /* ===== THE HOME PAGE (staging) ================================================================
@@ -27949,7 +28031,7 @@ function bkHome(){
     + '<div class="mk-dim">Research tool. No bets are taken here; prices are the best across the books.</div></aside>';
   var stale = bkStale(sp.live.filter(function(x){ return !only || x.k === only; }).map(function(x){ return x.k; }));
   var mast = ''; try { if (!only && !waiting) mast = bkMasthead(sp); } catch(e){}
-  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + stale + mast + watch + bar + secs + '</div>' + right + '</div>';
+  return '<div class="mk-shell">' + left + '<div class="mk-main">' + chips + stale + (only ? aflNote(only) : '') + mast + watch + bar + secs + '</div>' + right + '</div>';
 }
 /* The tab in view. The choice is remembered across games, so a tab one sport has and another
    does not (Points, on an NFL game) falls back to that sport's first market. */
@@ -38224,6 +38306,8 @@ window.LAB = {
     mbtSave(); v.msg = add + ' added' + (upd ? ', ' + upd + ' updated' : '') + ', ' + (j.bets.length - add - upd - bad) + ' already here' + (bad ? ', ' + bad + ' could not be read' : '') + '.'; render();
   },
   mbtIn: function(el){ var f = el.files && el.files[0]; if (!f) return; if (f.size > 2e7){ mbtView().msg = 'That file is too big to be a My Bets backup.'; render(); return; } var r = new FileReader(); r.onload = function(){ LAB.mbtLoad(String(r.result)); }; r.readAsText(f); },
+  aflReplay: function(on){ try { if (on) localStorage.setItem(AFL_REPLAY, '1'); else localStorage.removeItem(AFL_REPLAY); } catch(e){} location.hash = '#/afl'; location.reload(); },
+  aflProbe: function(){ return { on:aflOn(), replay:aflReplay(), pre:AFL_PRE, note:aflNote('afl') }; },
   svProbe: function(key, name, opp){ return { rows:svRows(key, name, opp), html:svPanel(key, name, opp) }; },
   shotSwingProbe: function(key, name, opp){ return nbaShotSwing(key, name, opp); },
   zoneKeepProbe: function(key){ return nbaZoneKeep(key); },
