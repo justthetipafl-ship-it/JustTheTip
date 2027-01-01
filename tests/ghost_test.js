@@ -1,4 +1,4 @@
-/* THE GHOST BEHIND A SCORING BAR (staging) - 1 Jan 2027
+/* THE GHOST BEHIND A BAR (basketball live, NFL staging) - 1 Jan 2027
  *
  *   node tests/ghost_test.js
  *
@@ -29,7 +29,25 @@ const near = (a, b) => Math.abs(a - b) < 1e-6;
     const e = el(LAB.ppFormTab(key, star.name));
     ok(key + ': his profile draws it under points and threes only', e.querySelectorAll('.pf-pips.ghd').length === 2 && e.querySelectorAll('.gh-note').length === 2, e.querySelectorAll('.pf-pips.ghd').length);
     ok(key + ': it describes games played and gives no verdict', !/undefined|NaN|null/.test(e.innerHTML) && !/\b(due|regress|should|expect|edge|buy)\b/i.test([...e.querySelectorAll('.gh-note')].map((x) => x.textContent).join(' ')));
-    LAB.stagedForce(false); ok(key + ': the live page is unchanged', LAB.ghostProbe(key, 'points', star.name) === null && !/class="gh/.test(LAB.ppFormTab(key, star.name)));
+    LAB.stagedForce(null); ok(key + ': the live page has it', LAB.ghostProbe(key, 'points', star.name) !== null && /class="gh/.test(LAB.ppFormTab(key, star.name)));
+  }
+  { // NFL: catches against targets, receiving yards against what those targets usually bring him
+    const t = await boot('nfl'); await t.focus(0); const { LAB, S, w } = t; LAB.bkForce(true); LAB.stagedForce(true);
+    const L = S.idx.logsByName, season = Math.max(...Object.values(L).flat().map((r) => +r.Year)), bad = []; let c = 0, y = 0, star = null;
+    for (const name of Object.keys(L)) {
+      const rows = L[name].filter((r) => r.snapPct == null || +r.snapPct > 0).slice().sort((a, b) => b.Year - a.Year || b.Week - a.Week); if (rows.length < 3) continue;
+      const ten = rows.slice(0, 10).reverse(), cur = rows.filter((r) => +r.Year === season && +r.targets > 0), tot = cur.reduce((x, r) => x + +r.targets, 0), per = cur.reduce((x, r) => x + (+r.recYds || 0), 0) / tot, twin = (r) => rows.filter((q) => q.Year === r.Year && q.Week === r.Week).length > 1;
+      const C = LAB.ghostProbe('nfl', 'receptions', name), Y = LAB.ghostProbe('nfl', 'recYds', name);
+      if (C) { c++; C.g.forEach((g, i) => { if (!twin(ten[i]) && g && (g.h !== +ten[i].targets || g.h < +ten[i].receptions)) bad.push(name + ' catches'); }); }
+      if (Y) { y++; if (cur.length < 4 || tot < 15) bad.push(name + ' shown on too little'); if (!star || tot > star.tot) star = { name, tot };
+        Y.g.forEach((g, i) => { if (!twin(ten[i]) && g && (g.n !== +ten[i].targets || !near(g.h, Math.max(0, g.n * per)))) bad.push(name + ' yards'); }); }
+      else if (cur.length >= 4 && tot >= 15 && ten.some((r) => +r.targets)) bad.push(name + ' has no ghost');
+    }
+    ok('nfl: catches and yards have ghosts', c > 100 && y > 60, c + ' ' + y); ok('nfl: every ghost matches the logs', !bad.length, bad.length + ': ' + bad.slice(0, 5).join('; '));
+    ok('nfl: no ghost for other markets', ['rushYds', 'passYds', 'longRec', 'anytimeTd', 'points'].every((m) => LAB.ghostProbe('nfl', m, star.name) === null));
+    const e = w.document.createElement('div'); e.innerHTML = LAB.ppFormTab('nfl', star.name);
+    ok('nfl: his profile draws it under both', e.querySelectorAll('.pf-pips.ghd').length === 2 && /targets usually bring him/.test(e.textContent) && !/undefined|NaN|null/.test(e.innerHTML));
+    LAB.stagedForce(null); ok('nfl: the live page is unchanged', LAB.ghostProbe('nfl', 'recYds', star.name) === null && !/class="gh/.test(LAB.ppFormTab('nfl', star.name)));
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL', e.stack); process.exit(1); });

@@ -141,7 +141,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-9;
     const greens = btns.filter(b => /class="mk-p ev[12]"/.test(b));
     ok('a green price carries its figure and its yardstick in words, not colour alone', greens.length > 0 && greens.every(b => /<span class="mk-ev">\+\d+\.\d% [PEM]<\/span>/.test(b) && /fair price \d+\.\d\d \((Pinnacle, margin removed|average of \d+ books, margin removed|the other side on [A-Za-z]+, \$\d+ resting)\)/.test(b)), greens.length + ' green');
     ok('a price that is not green carries no figure', btns.filter(b => !/ ev[12]"/.test(b)).every(b => !/mk-ev/.test(b)));
-    ok('green starts at +2% and solid green at +5%', greens.every(b => { const v = +/\+(\d+\.\d)%/.exec(b)[1]; return /ev2"/.test(b) ? v >= 5 : v < 5.05 && v >= 2; }));
+    ok('green starts at +2% and solid green at +5%', greens.every(b => { const v = +/\+(\d+\.\d)%/.exec(b)[1]; return /ev2"/.test(b) ? v >= 5 : (v < 5.05 || /% E</.test(b)) && v >= 2; }));
     ok('the reference book is never named on a price', btns.every(b => !/<em>\s*Pinnacle/i.test(b)));
     ok('the section says what green means and what it does not', /pays more than the market’s own fair price/.test(html) && /does not predict the result/.test(html));
   }

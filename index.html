@@ -15159,7 +15159,7 @@ function ppFormTab(key, name){
             + Math.max(6, Math.round(v / mx * 100))+'%"></i></span>'; }).join('')+'</div>'
       + '<div class="pf-vals">'+pips.map(function(v){
           return '<span>'+(v % 1 ? v.toFixed(1) : v)+'</span>'; }).join('')+'</div>'
-      + (G ? '<p class="gh-note">' + shotGhostNote(G).replace(', with the number under each game', '').replace(' Shots taken are under each game, and free throws count too.', '') + '</p>' : '')
+      + (G ? '<p class="gh-note">' + shotGhostNote(G, true) + '</p>' : '')
       + '<div class="pf-cells">'
         + '<div class="pf-cell lead"><b>'+(r.hits == null ? '\u2014' : r.hits+'/'+r.last.length)+'</b><span>'+(bkOn(key) ? 'cleared it' : 'hit')+'</span></div>'
         + '<div class="pf-cell"><b>'+dec(r.l5)+'</b><span>L5</span></div>'
@@ -26889,38 +26889,47 @@ function bkLadder(key, g, mkt, sig, startShut){
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
    Form and Every Book is a section the Research page already draws, pointed at this one player -
    so there is one definition of each read, and a change to it shows in both places. */
-/* THE GHOST BEHIND A SCORING BAR (staging, 1 Jan 2027). NBA and NBL, points and threes.
-   Ant asked to see the attempts behind each bar, to tell a bad shooting night from a quiet one.
-   Threes are drawn against threes taken. Points cannot be drawn against shots: 24 points and 18
-   shots are not on one scale, and the tower would sit below the bar on most nights whatever
-   happened. So behind points stands what that many attempts usually brings HIM: his points this
-   season per attempt, a free throw counting 0.44 of one (most come in pairs), times the night's
-   attempts. Bar short of the ghost, he missed; over it, he was hot; both low, he did not shoot.
-   It describes games already played. Not shown from under five games or forty attempts. */
-var GHOST_LIVE = false;
+/* THE GHOST BEHIND A BAR. Basketball points and threes (live 1 Jan 2027), NFL catches and receiving
+   yards (staging). Ant asked to see the attempts behind each bar, to tell a bad night from a quiet
+   one. Two kinds:
+     count  the thing itself is tried and made - threes against threes taken, catches against
+            targets - so the ghost is the number tried.
+     rate   points and yards are not on one scale with shots and targets, and a raw tower would sit
+            under the bar whatever happened. So the ghost is what that many usually brings HIM: his
+            total this season per attempt, times the game's attempts. A free throw counts 0.44 of a
+            shot (most come in pairs).
+   It describes games already played. A rate needs a floor of games and attempts behind it. */
+var GHOST_LIVE = true, GHOST_NFL_LIVE = false;
+var GHOSTS = {
+  hoops:{ threes:{ n:'threesAtt' }, points:{ n:'fga', ft:'fta', games:5, min:40 } },
+  nfl:{ receptions:{ n:'targets' }, recYds:{ n:'targets', games:4, min:15 } }
+};
 function shotGhost(key, mkt, rows, all){
-  if (!(BK_SPORT[key] && BK_SPORT[key].hoops) || (mkt !== 'points' && mkt !== 'threes') || !bkOn(key) || !shipped(GHOST_LIVE)) return null;
-  var n = function(r, f){ return r && r[f] != null && isFinite(+r[f]) ? +r[f] : null; }, sum = function(a, f){ return a.reduce(function(t, r){ return t + (n(r, f) || 0); }, 0); };
-  var three = mkt === 'threes', tries = function(r){ var a = n(r, 'fga'), t = n(r, 'fta'); return a == null ? null : a + 0.44 * (t || 0); };
-  var cs = curSeason(key), S = all.filter(function(r){ return +(r.Year || r.year) === cs && (+r.minutes || 0) > 0 && (three ? n(r, 'threesAtt') : tries(r)) != null; }), per = null;
-  if (!three){
-    var t = S.reduce(function(x, r){ return x + tries(r); }, 0); if (S.length < 5 || t < 40) return null;
-    per = sum(S, 'points') / t;
-  }
-  var out = rows.map(function(r){
-    var sh = n(r, three ? 'threesAtt' : 'fga'), ft = n(r, 'fta'); if (sh == null) return null;
-    return { h:three ? sh : tries(r) * per, n:sh, ft:ft || 0 };
-  });
+  var nfl = key === 'nfl', set = nfl ? GHOSTS.nfl : BK_SPORT[key] && BK_SPORT[key].hoops ? GHOSTS.hoops : null, D = set && set.hasOwnProperty(mkt) ? set[mkt] : null;
+  if (!D || !bkOn(key) || !shipped(nfl ? GHOST_NFL_LIVE : GHOST_LIVE)) return null;
+  var n = function(r, f){ return r && r[f] != null && isFinite(+r[f]) ? +r[f] : null; }, sum = function(a, f){ return a.reduce(function(t, r){ return t + (f(r) || 0); }, 0); };
+  var tries = function(r){ var a = n(r, D.n); return a == null ? null : a + (D.ft ? 0.44 * (n(r, D.ft) || 0) : 0); }, made = function(r){ return n(r, mkt); };
+  var cs = curSeason(key), S = all.filter(function(r){ return +(r.Year || r.year) === cs && tries(r) != null && (nfl ? tries(r) > 0 : (+r.minutes || 0) > 0); }), t = sum(S, tries), rate = !!D.min;
+  if (rate && (S.length < D.games || t < D.min)) return null;
+  var per = t ? sum(S, made) / t : null;
+  var out = rows.map(function(r){ var a = tries(r); return a == null ? null : { h:rate ? Math.max(0, a * per) : a, n:n(r, D.n), ft:D.ft ? n(r, D.ft) || 0 : 0 }; });
   if (out.every(function(g){ return !g || !g.n; })) return null;
-  var ok = out.map(function(g, i){ return g ? i : -1; }).filter(function(i){ return i >= 0; }), got = ok.reduce(function(t, i){ return t + (n(rows[i], mkt) || 0); }, 0), want = ok.reduce(function(t, i){ return t + out[i].h; }, 0);
-  return { g:out, per:per, three:three, n:ok.length, got:got / ok.length, want:want / ok.length, pct:three && sum(S, 'threesAtt') ? sum(S, 'threes') / sum(S, 'threesAtt') : null, now:want ? got / want : null };
+  var got = 0, want = 0, k = 0;
+  out.forEach(function(g, i){ if (!g) return; k++; got += made(rows[i]) || 0; want += g.h; });
+  return { g:out, mkt:mkt, per:per, rate:rate, n:k, got:got / k, want:want / k, now:want ? got / want : null };
 }
-function shotGhostNote(G){
-  var key = '<i class="gh-key"></i>';
-  if (G.three) return key + 'Ghost: threes he took, with the number under each game. Last ' + G.n + ': ' + Math.round(G.now * 100) + '% of them went in' + (G.pct != null ? ', season ' + Math.round(G.pct * 100) + '%.' : '.');
-  return key + 'Ghost: what that many attempts usually brings him this season. Shots taken are under each game, and free throws count too. Under the ghost he scored less than usual for the shots he took, over it more. Last ' + G.n + ': ' + G.got.toFixed(1) + ' points a game from attempts that usually bring ' + G.want.toFixed(1) + '.';
+function shotGhostNote(G, small){
+  var key = '<i class="gh-key"></i>', pc = function(v){ return Math.round(v * 100) + '%'; }, last = ' Last ' + G.n + ': ', under = small ? '' : ', with the number under each game';
+  if (G.mkt === 'threes') return key + 'Ghost: threes he took' + under + '.' + last + pc(G.now) + ' of them went in' + (G.per != null ? ', season ' + pc(G.per) : '') + '.';
+  if (G.mkt === 'receptions') return key + 'Ghost: his targets' + under + '.' + last + 'he caught ' + pc(G.now) + ' of them' + (G.per != null ? ', season ' + pc(G.per) : '') + '.';
+  if (G.mkt === 'recYds') return key + 'Ghost: the yards that many targets usually bring him this season.' + (small ? '' : ' Targets are under each game.') + ' Under the ghost he made less than usual of the targets he got, over it more.' + last + G.got.toFixed(1) + ' yards a game from targets that usually bring ' + G.want.toFixed(1) + '.';
+  return key + 'Ghost: what that many attempts usually brings him this season.' + (small ? '' : ' Shots taken are under each game, and free throws count too.') + ' Under the ghost he scored less than usual for the shots he took, over it more.' + last + G.got.toFixed(1) + ' points a game from attempts that usually bring ' + G.want.toFixed(1) + '.';
 }
-function shotGhostTip(G, i, v){ var g = G.g[i]; return !g ? '' : G.three ? v + ' of ' + g.n + ' threes' : v + ' points from ' + g.n + (g.n === 1 ? ' shot' : ' shots') + ' and ' + g.ft + (g.ft === 1 ? ' free throw' : ' free throws') + ', usually about ' + Math.round(g.h); }
+function shotGhostTip(G, i, v){
+  var g = G.g[i], c = function(k, w){ return k + ' ' + w + (k === 1 ? '' : 's'); }; if (!g) return '';
+  return G.mkt === 'threes' ? v + ' of ' + g.n + ' threes' : G.mkt === 'receptions' ? v + ' catches from ' + c(g.n, 'target')
+    : (G.mkt === 'recYds' ? v + ' yards from ' + c(g.n, 'target') : v + ' points from ' + c(g.n, 'shot') + ' and ' + c(g.ft, 'free throw')) + ', usually about ' + Math.round(g.h);
+}
 function bkXForm(key, mkt, r){
   var logs = bkLogs(key, r.name).filter(function(x){ return bkVal(key, x, mkt) != null; }).slice(0, 10).reverse();   // oldest first
   if (!logs.length) return '<div class="mk-dim">The game logs do not record this stat for him.</div>';
