@@ -4221,6 +4221,8 @@
   .mbt-slip{margin-top:12px;padding-top:12px;border-top:1px solid var(--border);font-size:14px;} .mbt-slip p{margin:4px 0;font-size:13px;color:var(--text-3);} .mbt-slip .mbt-btn{width:100%;} .mbt-ok{margin-top:10px;font-size:14px;color:var(--text);} .mbt-ok button{padding:0;font:inherit;color:var(--text);background:none;border:0;text-decoration:underline;cursor:pointer;}
   .mbt-pop{margin:0 0 14px;padding:12px;border:1px solid var(--border);border-radius:8px;} .mbt-pop summary{min-height:24px;font-size:15px;font-weight:700;color:var(--text);cursor:pointer;}
   .lb-top{margin:0 0 14px;} .lb-me{max-width:980px;margin:0 auto;} .lb-link{padding:0;font:inherit;color:var(--text);background:none;border:0;text-decoration:underline;cursor:pointer;}
+  .gh-col{flex:1;min-width:0;height:100%;position:relative;display:flex;align-items:flex-end;} .gh{position:absolute;left:0;right:0;bottom:0;box-sizing:border-box;border:1px solid var(--text-3);border-bottom:0;border-radius:4px 4px 0 0;background:rgba(255,255,255,.07);} .gh-col .mk-bar{margin:0 18%;} .gh-v{position:absolute;left:0;right:0;margin-bottom:3px;text-align:center;font-size:12px;line-height:1;font-family:var(--font-mono);color:var(--text);z-index:2;text-shadow:0 0 3px var(--bg),0 0 3px var(--bg);}
+  .gh-n{margin-top:2px;} .gh-note{margin:8px 0 12px;font-size:13px;line-height:1.5;color:var(--text-2);} .gh-key{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;box-sizing:border-box;border:1px solid var(--text-3);background:rgba(255,255,255,.07);} .pf-pips.ghd .pf-pip{height:34px;} .pf-pips.ghd .pf-pip i{left:20%;right:20%;}
   .mbt-tr{display:grid;grid-template-columns:minmax(0,1.6fr) .6fr .6fr 1fr .9fr;gap:8px;padding:9px 0;border-top:1px solid var(--border);font-size:14px;} .mbt-tr span{text-align:right;} .mbt-tr span:first-child{text-align:left;overflow-wrap:anywhere;} .mbt-tr.few{color:var(--text-3);} .mbt-tr.hd{border:0;font-size:13px;color:var(--text-3);}
   .mbt-box{margin-top:20px;padding:12px 0;border-top:1px solid var(--border);} .mbt-box summary{font-size:15px;font-weight:700;cursor:pointer;} .mbt-empty{margin:20px 0;padding:20px;border:1px solid var(--border);border-radius:8px;} .mbt-empty p{margin:6px 0 14px;font-size:15px;line-height:1.5;color:var(--text-2);}
   @media(max-width:480px){ body.mk-on .fx-hero .fxr-name.afl-long{font-size:min(24px, 4.6vw);} }
@@ -15101,10 +15103,10 @@ function ppFormTab(key, name){
         bet = bestC || null;
       }
     }
-    var vals = [];
-    logs.forEach(function(r){ var v = statOf(key, r, k); if (v != null) vals.push(v); });
+    var vals = [], vrow = [];
+    logs.forEach(function(r){ var v = statOf(key, r, k); if (v != null){ vals.push(v); vrow.push(r); } });
     if (vals.length < 3) return;
-    var last = vals.slice(0, 10);
+    var last = vals.slice(0, 10), gho = shotGhost(key, k, vrow.slice(0, 10).reverse(), logs);
     var lg = leagueAvg(key, k)[name];
     var l5 = last.slice(0, 5);
     var avg = function(a){ return a.length ? a.reduce(function(x,y){ return x+y; }, 0) / a.length : null; };
@@ -15123,7 +15125,7 @@ function ppFormTab(key, name){
       if (bkOn(key) && vals.length < PP_MIN_GAMES){ prob = null; ev = null; }
     }
     var dr = opp ? dvpRankFor(key, opp, p.position || p.pos, k) : null;
-    out.push({ mkt:k, label:m[1], bet:bet, last:last, hits:hits, prob:prob, ev:ev,
+    out.push({ mkt:k, label:m[1], bet:bet, last:last, gho:gho, hits:hits, prob:prob, ev:ev,
                season:lg ? lg.avg : avg(vals), l5:avg(l5), h2h:avg(h2hVals), h2hN:h2hVals.length, dvp:dr });
   });
   if (!out.length) return '<div class="empty" style="padding:20px">No markets with enough history for this player.</div>';
@@ -15135,7 +15137,7 @@ function ppFormTab(key, name){
   else out.sort(function(a,b){ return (b.ev == null ? -9 : b.ev) - (a.ev == null ? -9 : a.ev); });
   var dec = function(v){ return v == null ? '\u2014' : (v < 3 ? v.toFixed(2) : v.toFixed(1)); };
   return out.map(function(r){
-    var mx = Math.max.apply(null, r.last.concat([r.bet ? r.bet.line : 0])) || 1;
+    var G = r.gho, mx = Math.max.apply(null, r.last.concat([r.bet ? r.bet.line : 0], G ? G.g.map(function(g){ return g ? g.h : 0; }) : [])) || 1;
     var pips = r.last.slice().reverse();
     var dSpec = r.bet ? { key:key, name:name, mkt:r.mkt || r.k, line:r.bet.line, side:'over',
                           odds:r.bet.price, book:r.bet.book || '', opp:opp || '' } : null;
@@ -15151,12 +15153,13 @@ function ppFormTab(key, name){
           : (r.ev != null ? '<span class="pf-ev '+(r.ev > 0 ? 'pos' : 'neg')+'">'
             + Math.round(r.prob*100)+'% \u00b7 '+(r.ev > 0 ? '+' : '')+Math.round(r.ev*100)+'% edge</span>' : ''))
       + '</div>'
-      + '<div class="pf-pips">'+pips.map(function(v){
+      + '<div class="pf-pips' + (G ? ' ghd' : '') + '">'+pips.map(function(v, i){
           var hit = r.bet && v > r.bet.line;
-          return '<span class="pf-pip'+(r.bet && !hit ? ' miss' : '')+'"><i style="height:'
+          return '<span class="pf-pip'+(r.bet && !hit ? ' miss' : '')+'"' + (G ? ' title="' + esc(shotGhostTip(G, i, v)) + '"' : '') + '>' + (G && G.g[i] ? '<u class="gh" style="height:' + Math.round(G.g[i].h / mx * 100) + '%"></u>' : '') + '<i style="height:'
             + Math.max(6, Math.round(v / mx * 100))+'%"></i></span>'; }).join('')+'</div>'
       + '<div class="pf-vals">'+pips.map(function(v){
           return '<span>'+(v % 1 ? v.toFixed(1) : v)+'</span>'; }).join('')+'</div>'
+      + (G ? '<p class="gh-note">' + shotGhostNote(G).replace(', with the number under each game', '').replace(' Shots taken are under each game, and free throws count too.', '') + '</p>' : '')
       + '<div class="pf-cells">'
         + '<div class="pf-cell lead"><b>'+(r.hits == null ? '\u2014' : r.hits+'/'+r.last.length)+'</b><span>'+(bkOn(key) ? 'cleared it' : 'hit')+'</span></div>'
         + '<div class="pf-cell"><b>'+dec(r.l5)+'</b><span>L5</span></div>'
@@ -26886,14 +26889,49 @@ function bkLadder(key, g, mkt, sig, startShut){
    Tapping a row opens his research under it, in tabs, without leaving the market. Every tab but
    Form and Every Book is a section the Research page already draws, pointed at this one player -
    so there is one definition of each read, and a change to it shows in both places. */
+/* THE GHOST BEHIND A SCORING BAR (staging, 1 Jan 2027). NBA and NBL, points and threes.
+   Ant asked to see the attempts behind each bar, to tell a bad shooting night from a quiet one.
+   Threes are drawn against threes taken. Points cannot be drawn against shots: 24 points and 18
+   shots are not on one scale, and the tower would sit below the bar on most nights whatever
+   happened. So behind points stands what that many attempts usually brings HIM: his points this
+   season per attempt, a free throw counting 0.44 of one (most come in pairs), times the night's
+   attempts. Bar short of the ghost, he missed; over it, he was hot; both low, he did not shoot.
+   It describes games already played. Not shown from under five games or forty attempts. */
+var GHOST_LIVE = false;
+function shotGhost(key, mkt, rows, all){
+  if (!(BK_SPORT[key] && BK_SPORT[key].hoops) || (mkt !== 'points' && mkt !== 'threes') || !bkOn(key) || !shipped(GHOST_LIVE)) return null;
+  var n = function(r, f){ return r && r[f] != null && isFinite(+r[f]) ? +r[f] : null; }, sum = function(a, f){ return a.reduce(function(t, r){ return t + (n(r, f) || 0); }, 0); };
+  var three = mkt === 'threes', tries = function(r){ var a = n(r, 'fga'), t = n(r, 'fta'); return a == null ? null : a + 0.44 * (t || 0); };
+  var cs = curSeason(key), S = all.filter(function(r){ return +(r.Year || r.year) === cs && (+r.minutes || 0) > 0 && (three ? n(r, 'threesAtt') : tries(r)) != null; }), per = null;
+  if (!three){
+    var t = S.reduce(function(x, r){ return x + tries(r); }, 0); if (S.length < 5 || t < 40) return null;
+    per = sum(S, 'points') / t;
+  }
+  var out = rows.map(function(r){
+    var sh = n(r, three ? 'threesAtt' : 'fga'), ft = n(r, 'fta'); if (sh == null) return null;
+    return { h:three ? sh : tries(r) * per, n:sh, ft:ft || 0 };
+  });
+  if (out.every(function(g){ return !g || !g.n; })) return null;
+  var ok = out.map(function(g, i){ return g ? i : -1; }).filter(function(i){ return i >= 0; }), got = ok.reduce(function(t, i){ return t + (n(rows[i], mkt) || 0); }, 0), want = ok.reduce(function(t, i){ return t + out[i].h; }, 0);
+  return { g:out, per:per, three:three, n:ok.length, got:got / ok.length, want:want / ok.length, pct:three && sum(S, 'threesAtt') ? sum(S, 'threes') / sum(S, 'threesAtt') : null, now:want ? got / want : null };
+}
+function shotGhostNote(G){
+  var key = '<i class="gh-key"></i>';
+  if (G.three) return key + 'Ghost: threes he took, with the number under each game. Last ' + G.n + ': ' + Math.round(G.now * 100) + '% of them went in' + (G.pct != null ? ', season ' + Math.round(G.pct * 100) + '%.' : '.');
+  return key + 'Ghost: what that many attempts usually brings him this season. Shots taken are under each game, and free throws count too. Under the ghost he scored less than usual for the shots he took, over it more. Last ' + G.n + ': ' + G.got.toFixed(1) + ' points a game from attempts that usually bring ' + G.want.toFixed(1) + '.';
+}
+function shotGhostTip(G, i, v){ var g = G.g[i]; return !g ? '' : G.three ? v + ' of ' + g.n + ' threes' : v + ' points from ' + g.n + (g.n === 1 ? ' shot' : ' shots') + ' and ' + g.ft + (g.ft === 1 ? ' free throw' : ' free throws') + ', usually about ' + Math.round(g.h); }
 function bkXForm(key, mkt, r){
   var logs = bkLogs(key, r.name).filter(function(x){ return bkVal(key, x, mkt) != null; }).slice(0, 10).reverse();   // oldest first
   if (!logs.length) return '<div class="mk-dim">The game logs do not record this stat for him.</div>';
   var vals = logs.map(function(x){ return bkVal(key, x, mkt); });
   var pc = BK_SPORT[key].play || {};
   var line = r.ln ? r.ln.line : null;
-  var top = Math.max.apply(null, vals.concat([line || 0, 1])) * 1.08;
-  var bars = vals.map(function(v){
+  var G = shotGhost(key, mkt, logs, bkLogs(key, r.name));
+  var top = Math.max.apply(null, vals.concat([line || 0, 1], G ? G.g.map(function(g){ return g ? g.h : 0; }) : [])) * 1.08;
+  var bars = vals.map(function(v, i){
+    var gh = G && G.g[i] ? '<div class="gh" style="height:' + (G.g[i].h / top * 100).toFixed(1) + '%"></div>' : '';
+    if (G) return '<div class="gh-col" title="' + esc(shotGhostTip(G, i, v)) + '">' + gh + '<div class="mk-bar' + (line != null && v > line ? ' hit' : '') + '" style="height:' + (v / top * 100).toFixed(1) + '%"></div><b class="gh-v" style="bottom:' + (Math.max(v, G.g[i] ? G.g[i].h : 0) / top * 100).toFixed(1) + '%">' + v + '</b></div>';
     return '<div class="mk-bar' + (line != null && v > line ? ' hit' : '') + '" style="height:' + Math.round(v / top * 100) + '%"><b>' + v + '</b></div>';
   }).join('');
   var opps = logs.map(function(x){ return '<span>' + esc(String(x.Opp || x.opp || '')) + '</span>'; }).join('');
@@ -26905,8 +26943,9 @@ function bkXForm(key, mkt, r){
   var cell = function(l, v){ return '<div class="mk-cell"><small>' + l + '</small><b>' + v + '</b></div>'; };
   return '<div class="mk-dim">His last ' + vals.length + ' games, oldest to newest' + (line != null ? ', against tonight’s ' + line : '') + '.</div>'
     + '<div class="mk-bars">' + bars
-      + (line != null ? '<div class="mk-bline" style="bottom:' + (line / top * 100).toFixed(1) + '%"><span>' + line + '</span></div>' : '')
+      + (line != null ? '<div class="mk-bline" style="bottom:' + (line / top * 100).toFixed(1) + '%">' + (G ? '' : '<span>' + line + '</span>') + '</div>' : '')
     + '</div><div class="mk-opps">' + opps + '</div>'
+    + (G ? '<div class="mk-opps gh-n">' + G.g.map(function(g){ return '<span>' + (g ? g.n : '') + '</span>'; }).join('') + '</div><p class="gh-note">' + shotGhostNote(G) + '</p>' : '')
     + '<div class="mk-cells">'
       + cell('Last 5 average', l5 != null ? l5.toFixed(1) : '—')
       + cell('Last 10 average', l10 != null ? l10.toFixed(1) : '—')
@@ -38329,6 +38368,8 @@ window.LAB = {
   mbtIn: function(el){ var f = el.files && el.files[0]; if (!f) return; if (f.size > 2e7){ mbtView().msg = 'That file is too big to be a My Bets backup.'; render(); return; } var r = new FileReader(); r.onload = function(){ LAB.mbtLoad(String(r.result)); }; r.readAsText(f); },
   aflReplay: function(on){ try { if (on) localStorage.setItem(AFL_REPLAY, '1'); else localStorage.removeItem(AFL_REPLAY); } catch(e){} location.hash = '#/afl'; location.reload(); },
   aflProbe: function(){ return { on:aflOn(), replay:aflReplay(), pre:AFL_PRE, note:aflNote('afl') }; },
+  ppFormTab: ppFormTab,
+  ghostProbe: function(key, mkt, name, k){ var l = bkLogs(key, name); return shotGhost(key, mkt, l.slice(0, k || 10).reverse(), l); },
   svProbe: function(key, name, opp){ return { rows:svRows(key, name, opp), html:svPanel(key, name, opp) }; },
   shotSwingProbe: function(key, name, opp){ return nbaShotSwing(key, name, opp); },
   zoneKeepProbe: function(key){ return nbaZoneKeep(key); },
