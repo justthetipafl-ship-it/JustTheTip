@@ -1,4 +1,4 @@
-/* THE GHOST BEHIND A BAR (basketball live, NFL staging) - 1 Jan 2027
+/* THE GHOST BEHIND A BAR (live) - 1 Jan 2027
  *
  *   node tests/ghost_test.js
  *
@@ -47,7 +47,7 @@ const near = (a, b) => Math.abs(a - b) < 1e-6;
     ok('nfl: no ghost for other markets', ['rushYds', 'passYds', 'longRec', 'anytimeTd', 'points'].every((m) => LAB.ghostProbe('nfl', m, star.name) === null));
     const e = w.document.createElement('div'); e.innerHTML = LAB.ppFormTab('nfl', star.name);
     ok('nfl: his profile draws it under both', e.querySelectorAll('.pf-pips.ghd').length === 2 && /targets usually bring him/.test(e.textContent) && !/undefined|NaN|null/.test(e.innerHTML));
-    LAB.stagedForce(null); ok('nfl: the live page is unchanged', LAB.ghostProbe('nfl', 'recYds', star.name) === null && !/class="gh/.test(LAB.ppFormTab('nfl', star.name)));
+    LAB.stagedForce(null); ok('nfl: the live page has it', LAB.ghostProbe('nfl', 'recYds', star.name) !== null && /class="gh/.test(LAB.ppFormTab('nfl', star.name)));
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL', e.stack); process.exit(1); });
