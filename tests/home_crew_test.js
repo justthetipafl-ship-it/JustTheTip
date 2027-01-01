@@ -51,7 +51,7 @@ function ok(what, cond, extra) {
   // Live Tips, the staging guide and the apricot
   LAB.bkForce(true); LAB.tab('tips'); await t.wait(700);
   const tm = d.querySelector('.mk-main');
-  ok('Live Tips is headed "Live tips", without a second wordmark', !!tm && /Live tips/.test((tm.querySelector('.crew-ttl') || {}).textContent || '') && !/JustTheTip/.test(tm.textContent));
+  ok('Live Bets is headed "Live bets", without a second wordmark', !!tm && /Live bets/.test((tm.querySelector('.crew-ttl') || {}).textContent || '') && !/JustTheTip/.test(tm.querySelector('.crew-ttl').textContent));
   const fs = require('fs'), path = require('path');
   const page = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
   // live from 13 Dec 2026: one file serves both addresses, so the links are relative to wherever it is

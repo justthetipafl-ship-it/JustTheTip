@@ -1,4 +1,4 @@
-/* MY BETS (staging) - 29 Dec 2026
+/* MY BETS - 29 Dec 2026
  *
  *   node tests/mybets_test.js
  *
@@ -70,14 +70,15 @@ const ok = (what, cond, extra) => { if (cond) { pass++; console.log('  ok   ' + 
   LAB.mbtPut({ bets }); LAB.mbtTickProbe(now); const file = JSON.stringify({ jtt: 'mybets', unit: '$', bets: LAB.mbtProbe(now).A.bets }); LAB.mbtPut(null); LAB.mbtLoad(file); ok('a backup loads whole', LAB.mbtProbe(now).A.bets.length === bets.length); LAB.mbtLoad(file); ok('and twice adds nothing', LAB.mbtProbe(now).A.bets.length === bets.length);
   LAB.mbtPut(null); const X = '<img src=x onerror=alert(1)>'; LAB.mbtLoad(JSON.stringify({ bets: [{ id: 'constructor', odds: 2, stake: 1, text: X, book: 'constructor', res: 'win', legs: [] }, { id: "a');alert(1);('", odds: 2, stake: 1, text: 'x', legs: [] }, { id: 'aaaa1', odds: 2, stake: 1, legs: [{ sport: 'constructor' }, leg(r0, 3.5, 'over', { player: X, sig: [X] })] }, null, 7] })); P = LAB.mbtProbe(now);
   const el = w.document.createElement('div'); el.innerHTML = P.html; ok('a hostile file cannot put anything on the page', P.A.bets.length === 2 && !el.querySelector('img') && P.by('book').length === 1); LAB.mbtLoad('nope'); ok('a wrong file is refused', /not a My Bets backup/.test(LAB.mbtProbe(now).html));
-  const src = require('fs').readFileSync(__dirname + '/index.html', 'utf8'), blk = src.slice(src.indexOf('/* MY BETS (staging'), src.indexOf('function bkTips(){')); ok('it only ever fetches the price archive', (blk.match(/fetch\(/g) || []).length === 1 && /fetch\(sportPath\(key, 'odds-history/.test(blk) && !/sendBeacon|XMLHttp|WebSocket/.test(blk));
+  const src = require('fs').readFileSync(__dirname + '/index.html', 'utf8'), blk = src.slice(src.indexOf('/* MY BETS (built'), src.indexOf('function bkTips(){')); ok('it only ever fetches the price archive', (blk.match(/fetch\(/g) || []).length === 1 && /fetch\(sportPath\(key, 'odds-history/.test(blk) && !/sendBeacon|XMLHttp|WebSocket/.test(blk));
   // ---- Live Bets and Results, his and yours
   LAB.mbtPut({ bets }); LAB.mbtTickProbe(now); LAB.state.view.focus = null; LAB.tab('mybets'); await t.wait(150); const page = () => t.app().textContent, V = LAB.state.view;
   ok('the old My Bets address opens my open bets on Live Bets', V.tab === 'tips' && V.who === 'me' && /Live Bets/.test(page()) && !/Live Tips/.test(page()) && /Add a bet by hand/.test(page()) && !/Where it comes from/.test(page()));
   LAB.tab('results'); await t.wait(150); ok('Results keeps to mine, settled only', V.who === 'me' && /Where it comes from/.test(page()) && !/Add a bet by hand/.test(page()) && !/Open, /.test(page()), V.tab + V.who + page().slice(0, 300) + ['Where it comes from','Add a bet by hand','Open, '].map((x) => page().includes(x)));
   LAB.lbWho('jtt'); await t.wait(150); ok('and switches to JustTheTip\'s', /What JustTheTip has actually bet on/.test(page()) && !/Where it comes from/.test(page()));
   LAB.tab('tips'); await t.wait(150); ok('his page speaks of bets, not tips', !/\btips?\b/i.test(page().replace(/JustTheTip/g, '')), (page().replace(/JustTheTip/g, '').match(/.{30}\btips?\b.{20}/i) || [])[0]);
-  LAB.stagedForce(false); render_live = (LAB.tab('tips'), await t.wait(100), page()); ok('the live address still says Live Tips, with no switch', /Live Tips/.test(render_live) && !/JTT bets/.test(render_live));
-  LAB.tab('mybets'); ok('not at the live address', LAB.mbtProbe(now).on === false && LAB.mbtProbe(now).slip === '' && LAB.state.view.tab !== 'mybets');
+  ok('it is switched on for everyone', /var MBT_LIVE = true,/.test(require('fs').readFileSync(__dirname + '/index.html', 'utf8')));
+  LAB.stagedForce(false); render_live = (LAB.tab('tips'), await t.wait(100), page()); ok('with it off, Live Tips is as it was, with no switch', /Live Tips/.test(render_live) && !/JTT bets/.test(render_live));
+  LAB.tab('mybets'); ok('gone when it is switched off', LAB.mbtProbe(now).on === false && LAB.mbtProbe(now).slip === '' && LAB.state.view.tab !== 'mybets');
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL', e.stack); process.exit(1); });

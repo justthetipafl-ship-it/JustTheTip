@@ -216,10 +216,10 @@ function ok(what, cond, extra) {
   LAB.tab('results'); await t.wait(1200);
   pg = t.app().innerHTML;
   ok('Results: sport and period in the rail', /class="mk-main mk-res"/.test(pg) && /LAB\.resPeriod\('30'\)/.test(railOf(pg))
-     && /LAB\.resSport\('all'\)/.test(railOf(pg)) && /Premium Results/.test(pg));
+     && /LAB\.resSport\('all'\)/.test(railOf(pg)) && /JustTheTip <b>Results/.test(pg));
   LAB.tab('tips'); await t.wait(600);
   pg = t.app().innerHTML;
-  ok('Live Tips: in the shell, with its own page', /class="mk-shell"/.test(pg) && /Live Tips/.test(pg) && /LAB\.tipSport\('all'\)/.test(railOf(pg)));
+  ok('Live Bets: in the shell, with its own page', /class="mk-shell"/.test(pg) && /Live bets/.test(pg) && /LAB\.tipSport\('all'\)/.test(railOf(pg)));
   ok('every one of them carries the slip', /Check My Bet/.test(pg));
   LAB.bkForce(false); LAB.tab('odds'); await t.wait(300);
   ok('and with the new layout off, a tab is the page it always was', !/class="mk-shell"/.test(t.app().innerHTML) && /class="od-hd"/.test(t.app().innerHTML));
