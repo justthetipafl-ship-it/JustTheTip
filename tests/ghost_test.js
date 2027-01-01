@@ -44,10 +44,26 @@ const near = (a, b) => Math.abs(a - b) < 1e-6;
       else if (cur.length >= 4 && tot >= 15 && ten.some((r) => +r.targets)) bad.push(name + ' has no ghost');
     }
     ok('nfl: catches and yards have ghosts', c > 100 && y > 60, c + ' ' + y); ok('nfl: every ghost matches the logs', !bad.length, bad.length + ': ' + bad.slice(0, 5).join('; '));
-    ok('nfl: no ghost for other markets', ['rushYds', 'passYds', 'longRec', 'anytimeTd', 'points'].every((m) => LAB.ghostProbe('nfl', m, star.name) === null));
+    ok('nfl: no ghost for other markets', ['rushAtt', 'passYds', 'longRec', 'anytimeTd', 'points'].every((m) => LAB.ghostProbe('nfl', m, star.name) === null));
     const e = w.document.createElement('div'); e.innerHTML = LAB.ppFormTab('nfl', star.name);
     ok('nfl: his profile draws it under both', e.querySelectorAll('.pf-pips.ghd').length === 2 && /targets usually bring him/.test(e.textContent) && !/undefined|NaN|null/.test(e.innerHTML));
-    LAB.stagedForce(null); ok('nfl: the live page has it', LAB.ghostProbe('nfl', 'recYds', star.name) !== null && /class="gh/.test(LAB.ppFormTab('nfl', star.name)));
+    let ru = 0, rb = null; const rbad = [];
+    for (const name of Object.keys(L)) {
+      const rows = L[name].filter((r) => r.snapPct == null || +r.snapPct > 0).slice().sort((a, b) => b.Year - a.Year || b.Week - a.Week), R = LAB.ghostProbe('nfl', 'rushYds', name);
+      const cur = rows.filter((r) => +r.Year === season && +r.rushAtt > 0), tot = cur.reduce((x, r) => x + +r.rushAtt, 0), per = cur.reduce((x, r) => x + (+r.rushYds || 0), 0) / tot, ten = rows.slice(0, 10).reverse();
+      if (!R) { if (cur.length >= 4 && tot >= 20 && ten.some((r) => +r.rushAtt)) rbad.push(name + ' has none'); continue; }
+      ru++; if (cur.length < 4 || tot < 20) rbad.push(name + ' too little'); if (!rb || tot > rb.tot) rb = { name, tot };
+      R.g.forEach((g, i) => { if (rows.filter((q) => q.Year === ten[i].Year && q.Week === ten[i].Week).length === 1 && (g.n !== +ten[i].rushAtt || !near(g.h, Math.max(0, g.n * per)))) rbad.push(name + ' ' + ten[i].Week); });
+    }
+    ok('nfl: every rushing ghost matches the logs', ru > 30 && !rbad.length, ru + ' ' + rbad.slice(0, 5).join('; '));
+    ok('nfl: the note speaks of carries', /carries usually bring him/.test(LAB.ppFormTab('nfl', rb.name)));
+    // the game on a profile is a way in
+    const P = S.idx.playerTeam, fx = S.data.fixture, hb = []; let links = 0;
+    Object.keys(P).filter((n, i) => i % 7 === 0).forEach((n) => { const d = w.document.createElement('div'); d.innerHTML = LAB.ppHeadLine('nfl', n, P[n]); const b = d.querySelector('.pp-go'); if (!b) { if (/Next:/.test(d.textContent)) hb.push(n + ' no link'); return; } links++;
+      const g = fx[+/teamGo\('nfl',(\d+)\)/.exec(b.getAttribute('onclick'))[1]]; if (g.home !== P[n] && g.away !== P[n]) hb.push(n + ' wrong game'); });
+    ok('a profile links to his own team\'s game', links > 20 && !hb.length, links + ' ' + hb.slice(0, 5).join('; '));
+    LAB.player('nfl', rb.name); LAB.teamGo('nfl', 1); ok('opening it closes the profile and shows the game', !LAB.state.view.player && LAB.state.view.focus.g === fx[1]); await t.focus(0);
+    LAB.stagedForce(null); ok('rushing and the link are not live yet', LAB.ghostProbe('nfl', 'rushYds', rb.name) === null && !/pp-go/.test(LAB.ppHeadLine('nfl', rb.name, P[rb.name]))); ok('nfl: the live page has it', LAB.ghostProbe('nfl', 'recYds', star.name) !== null && /class="gh/.test(LAB.ppFormTab('nfl', star.name)));
   }
   console.log('\n' + pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })().catch((e) => { console.log('FAIL', e.stack); process.exit(1); });

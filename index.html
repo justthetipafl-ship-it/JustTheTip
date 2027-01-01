@@ -3635,6 +3635,7 @@
     box-shadow:0 30px 80px -20px rgba(0,0,0,.85);}
   body.mk-on .pp-new .pp-hd{padding:20px 24px 16px;gap:14px;background:none;border-bottom:0;}
   body.mk-on .pp-new .pp-nm{font-size:var(--fs-3xl);line-height:.95;}
+  .pp-go{display:inline;padding:4px 0;margin:-4px 0;border:0;background:none;font:inherit;text-align:left;color:var(--text);text-decoration:underline;text-decoration-color:var(--text-3);text-underline-offset:3px;cursor:pointer;} .pp-go:hover,.pp-go:focus-visible{text-decoration-color:currentColor;}
   .pp-line{margin-top:6px;font-size:var(--fs-m);color:var(--text-2);line-height:1.4;}
   body.mk-on .pp-new .pp-x{width:44px;height:44px;flex:none;display:grid;place-items:center;border-radius:50%;font-size:28px;color:var(--text-2);margin-left:auto;padding:0;}
   body.mk-on .pp-new .pp-x:hover{background:var(--paper-dim);color:var(--text);}
@@ -18440,8 +18441,15 @@ function ppHeadLine(key, name, team){
     opp = normTeam(g.home) === normTeam(team) ? g.away : g.home;
     var st = gameStart(g), home = normTeam(g.home) === normTeam(team);
     var past = st.ms != null && st.ms < Date.now() - 6 * 36e5;
-    out += (out ? '. ' : '') + (past ? 'Last game on file: ' : 'Next: ') + (home ? 'v ' : 'at ') + esc(teamName(key, opp) || opp)
+    var said = (home ? 'v ' : 'at ') + esc(teamName(key, opp) || opp)
       + (st.ms != null ? ', ' + esc(localDate(st.ms)) + (st.hasTime ? ' ' + esc(localTime(st.ms)) : '') : '');
+    /* The game is a way in (staging, 1 Jan 2027): tapping it closes the profile and opens the game.
+       The game in view can be a copy from before a data refresh, so it is found again by its teams
+       and its start; a game no longer on the fixture stays plain words. */
+    var fx = asArray(S.data.fixture) || [], at = fx.indexOf(g);
+    if (at < 0) fx.forEach(function(x, i){ if (at < 0 && x && x.home === g.home && x.away === g.away && gameStart(x).ms === st.ms) at = i; });
+    out += (out ? '. ' : '') + (past ? 'Last game on file: ' : 'Next: ')
+      + (at >= 0 && shipped(PPGO_LIVE) ? '<button type="button" class="pp-go" title="Open this game" onclick="LAB.teamGo(\'' + key + '\',' + at + ')">' + said + '</button>' : said);
   }
   return out;
 }
@@ -26890,7 +26898,7 @@ function bkLadder(key, g, mkt, sig, startShut){
    Form and Every Book is a section the Research page already draws, pointed at this one player -
    so there is one definition of each read, and a change to it shows in both places. */
 /* THE GHOST BEHIND A BAR. Basketball points and threes, NFL catches and receiving yards (live
-   1 Jan 2027). Ant asked to see the attempts behind each bar, to tell a bad night from a quiet
+   1 Jan 2027), rushing yards against carries (staging). Ant asked to see the attempts behind each bar, to tell a bad night from a quiet
    one. Two kinds:
      count  the thing itself is tried and made - threes against threes taken, catches against
             targets - so the ghost is the number tried.
@@ -26899,14 +26907,14 @@ function bkLadder(key, g, mkt, sig, startShut){
             total this season per attempt, times the game's attempts. A free throw counts 0.44 of a
             shot (most come in pairs).
    It describes games already played. A rate needs a floor of games and attempts behind it. */
-var GHOST_LIVE = true, GHOST_NFL_LIVE = true;
+var GHOST_LIVE = true, GHOST_NFL_LIVE = true, GHOST_RUSH_LIVE = false, PPGO_LIVE = false;
 var GHOSTS = {
   hoops:{ threes:{ n:'threesAtt' }, points:{ n:'fga', ft:'fta', games:5, min:40 } },
-  nfl:{ receptions:{ n:'targets' }, recYds:{ n:'targets', games:4, min:15 } }
+  nfl:{ receptions:{ n:'targets' }, recYds:{ n:'targets', games:4, min:15 }, rushYds:{ n:'rushAtt', games:4, min:20 } }
 };
 function shotGhost(key, mkt, rows, all){
   var nfl = key === 'nfl', set = nfl ? GHOSTS.nfl : BK_SPORT[key] && BK_SPORT[key].hoops ? GHOSTS.hoops : null, D = set && set.hasOwnProperty(mkt) ? set[mkt] : null;
-  if (!D || !bkOn(key) || !shipped(nfl ? GHOST_NFL_LIVE : GHOST_LIVE)) return null;
+  if (!D || !bkOn(key) || !shipped(mkt === 'rushYds' ? GHOST_RUSH_LIVE : nfl ? GHOST_NFL_LIVE : GHOST_LIVE)) return null;
   var n = function(r, f){ return r && r[f] != null && isFinite(+r[f]) ? +r[f] : null; }, sum = function(a, f){ return a.reduce(function(t, r){ return t + (f(r) || 0); }, 0); };
   var tries = function(r){ var a = n(r, D.n); return a == null ? null : a + (D.ft ? 0.44 * (n(r, D.ft) || 0) : 0); }, made = function(r){ return n(r, mkt); };
   var cs = curSeason(key), S = all.filter(function(r){ return +(r.Year || r.year) === cs && tries(r) != null && (nfl ? tries(r) > 0 : (+r.minutes || 0) > 0); }), t = sum(S, tries), rate = !!D.min;
@@ -26922,13 +26930,14 @@ function shotGhostNote(G, small){
   var key = '<i class="gh-key"></i>', pc = function(v){ return Math.round(v * 100) + '%'; }, last = ' Last ' + G.n + ': ', under = small ? '' : ', with the number under each game';
   if (G.mkt === 'threes') return key + 'Ghost: threes he took' + under + '.' + last + pc(G.now) + ' of them went in' + (G.per != null ? ', season ' + pc(G.per) : '') + '.';
   if (G.mkt === 'receptions') return key + 'Ghost: his targets' + under + '.' + last + 'he caught ' + pc(G.now) + ' of them' + (G.per != null ? ', season ' + pc(G.per) : '') + '.';
+  if (G.mkt === 'rushYds') return key + 'Ghost: the yards that many carries usually bring him this season.' + (small ? '' : ' Carries are under each game.') + ' Under the ghost he made less than usual of the carries he got, over it more.' + last + G.got.toFixed(1) + ' yards a game from carries that usually bring ' + G.want.toFixed(1) + '.';
   if (G.mkt === 'recYds') return key + 'Ghost: the yards that many targets usually bring him this season.' + (small ? '' : ' Targets are under each game.') + ' Under the ghost he made less than usual of the targets he got, over it more.' + last + G.got.toFixed(1) + ' yards a game from targets that usually bring ' + G.want.toFixed(1) + '.';
   return key + 'Ghost: what that many attempts usually brings him this season.' + (small ? '' : ' Shots taken are under each game, and free throws count too.') + ' Under the ghost he scored less than usual for the shots he took, over it more.' + last + G.got.toFixed(1) + ' points a game from attempts that usually bring ' + G.want.toFixed(1) + '.';
 }
 function shotGhostTip(G, i, v){
-  var g = G.g[i], c = function(k, w){ return k + ' ' + w + (k === 1 ? '' : 's'); }; if (!g) return '';
+  var g = G.g[i], c = function(k, w){ return k + ' ' + (k === 1 ? w : w === 'carry' ? 'carries' : w + 's'); }; if (!g) return '';
   return G.mkt === 'threes' ? v + ' of ' + g.n + ' threes' : G.mkt === 'receptions' ? v + ' catches from ' + c(g.n, 'target')
-    : (G.mkt === 'recYds' ? v + ' yards from ' + c(g.n, 'target') : v + ' points from ' + c(g.n, 'shot') + ' and ' + c(g.ft, 'free throw')) + ', usually about ' + Math.round(g.h);
+    : (G.mkt === 'recYds' || G.mkt === 'rushYds' ? v + ' yards from ' + c(g.n, G.mkt === 'recYds' ? 'target' : 'carry') : v + ' points from ' + c(g.n, 'shot') + ' and ' + c(g.ft, 'free throw')) + ', usually about ' + Math.round(g.h);
 }
 function bkXForm(key, mkt, r){
   var logs = bkLogs(key, r.name).filter(function(x){ return bkVal(key, x, mkt) != null; }).slice(0, 10).reverse();   // oldest first
@@ -38378,6 +38387,7 @@ window.LAB = {
   aflReplay: function(on){ try { if (on) localStorage.setItem(AFL_REPLAY, '1'); else localStorage.removeItem(AFL_REPLAY); } catch(e){} location.hash = '#/afl'; location.reload(); },
   aflProbe: function(){ return { on:aflOn(), replay:aflReplay(), pre:AFL_PRE, note:aflNote('afl') }; },
   ppFormTab: ppFormTab,
+  ppHeadLine: ppHeadLine,
   ghostProbe: function(key, mkt, name, k){ var l = bkLogs(key, name); return shotGhost(key, mkt, l.slice(0, k || 10).reverse(), l); },
   svProbe: function(key, name, opp){ return { rows:svRows(key, name, opp), html:svPanel(key, name, opp) }; },
   shotSwingProbe: function(key, name, opp){ return nbaShotSwing(key, name, opp); },
